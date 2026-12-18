@@ -36,6 +36,7 @@ xlib.XGetImage.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes
                            ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int]
 xlib.XGetPixel.restype = ctypes.c_ulong
 xlib.XGetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+xlib.XDestroyImage.argtypes = [ctypes.c_void_p]
 
 # Red in light mode, blue in dark: shows where the preview is on screen and which
 # color scheme WebKit was told.
@@ -141,11 +142,14 @@ class App:
         """Colors of one row of the window's pixels (XWayland reads windows, not the root)."""
         image = xlib.XGetImage(self.d, self.win, x, y, width, 1, 0xFFFFFFFF, 2)  # ZPixmap
         if not image:
-            return []
-        return [xlib.XGetPixel(image, i, 0) & 0xFFFFFF for i in range(width)]
+            raise SystemExit(f"could not read the window's pixels at y={y}")
+        try:
+            return [xlib.XGetPixel(image, i, 0) & 0xFFFFFF for i in range(width)]
+        finally:
+            xlib.XDestroyImage(image)
 
     def pixel(self, x, y):
-        return (self.row(y, x, 1) or [None])[0]
+        return self.row(y, x, 1)[0]
 
     def last_tab_close_button(self):
         """Where to click the last tab's close button. Each column's color at y=8 (above
@@ -363,7 +367,7 @@ def main():
         color.write_text(COLOR_PAGE, encoding="utf-8")
         app = App(d, a, color, title="color.html — Neu Edit")
         time.sleep(1.0)
-        results.append(check("the preview is on screen", app.pixel(300, 300) == RED, hex(app.pixel(300, 300) or 0)))
+        results.append(check("the preview is on screen", app.pixel(300, 300) == RED, hex(app.pixel(300, 300))))
         app.keys("Control_L", "e")
         app.keys("x")
         app.keys("Control_L", "e")
@@ -376,7 +380,7 @@ def main():
         time.sleep(0.5)
         results.append(check("cancelling an unselected tab's close keeps its preview hidden",
                              app.pixel(300, 300) != RED and app.title_has("a.env — Neu Edit"),
-                             hex(app.pixel(300, 300) or 0)))
+                             hex(app.pixel(300, 300))))
         app.stop()
         color.write_text(COLOR_PAGE, encoding="utf-8")
 
@@ -388,7 +392,7 @@ def main():
         app.keys("Control_L", "Tab")
         time.sleep(0.5)
         results.append(check("the preview follows a theme change made in another tab",
-                             app.pixel(300, 300) == BLUE, hex(app.pixel(300, 300) or 0)))
+                             app.pixel(300, 300) == BLUE, hex(app.pixel(300, 300))))
         app.stop()
     finally:
         for app in RUNNING:
