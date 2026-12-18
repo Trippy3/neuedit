@@ -7,19 +7,27 @@
 use std::borrow::Cow;
 use std::path::Path;
 
+use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::{App, Window};
 use gpui_webview::WebView;
+use ne_core::shortcut::Shortcut;
 use ne_core::{bridge, serve};
 use wry::http::{Request, Response, StatusCode, header};
 
 use crate::{linux, timing};
+
+/// A WebView showing an HTML file, and the URL it loaded it from.
+pub struct Preview {
+    pub webview: WebView,
+    pub url: String,
+}
 
 pub fn build(
     file: &Path,
     dark: bool,
     window: &mut Window,
     cx: &mut App,
-) -> anyhow::Result<WebView> {
+) -> anyhow::Result<Preview> {
     let file = file.canonicalize()?;
     let root = file
         .parent()
@@ -39,8 +47,9 @@ pub fn build(
         })
         .with_initialization_script(&script)
         .with_ipc_handler(move |request: Request<String>| {
-            if let Some(url) = bridge::parse_open(request.body(), &token) {
-                open_externally(url);
+            match bridge::parse_open(request.body(), &token) {
+                Some(url) => open_externally(url),
+                None => eprintln!("ignored an IPC message without the page token"),
             }
         })
         .with_navigation_handler(|url| url.starts_with("neuedit:") || url == "about:blank")
@@ -56,9 +65,42 @@ pub fn build(
     set_default_fonts(&webview);
     linux::silence_gtk();
     set_color_scheme(dark);
-    webview.load_url(&serve::url_for(&name));
-    Ok(webview)
+    let url = serve::url_for(&name);
+    webview.load_url(&url);
+    Ok(Preview { webview, url })
 }
+
+/// While the page has the keyboard focus, WebKitGTK gets every key, so GPUI never sees
+/// Neu Edit's shortcuts. Catch them on the page and send them to `shortcuts`; every other
+/// key, Ctrl+C included, stays with the page. (macOS: the menu bar's key equivalents
+/// reach the app whatever has the focus.)
+#[cfg(target_os = "linux")]
+pub fn catch_shortcuts(webview: &WebView, shortcuts: UnboundedSender<Shortcut>) {
+    use gtk::gdk::ModifierType;
+    use gtk::glib::Propagation;
+    use gtk::prelude::*;
+    use wry::WebViewExtUnix as _;
+
+    let page: gtk::Widget = webview.raw().webview().upcast();
+    page.connect_key_press_event(move |_, key| {
+        let state = key.state();
+        let shortcut = key.keyval().to_lower().to_unicode().and_then(|character| {
+            ne_core::shortcut::lookup(
+                character,
+                state.contains(ModifierType::CONTROL_MASK),
+                state.contains(ModifierType::SHIFT_MASK),
+                state.intersects(ModifierType::MOD1_MASK | ModifierType::SUPER_MASK),
+            )
+        });
+        match shortcut {
+            Some(shortcut) if shortcuts.unbounded_send(shortcut).is_ok() => Propagation::Stop,
+            _ => Propagation::Proceed,
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn catch_shortcuts(_: &WebView, _: UnboundedSender<Shortcut>) {}
 
 fn respond_to(root: &Path, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let served = serve::resolve(root, request.uri().path())

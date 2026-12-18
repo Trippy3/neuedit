@@ -26,7 +26,11 @@ impl DocumentView {
             cx.spawn_in(window, async move |this, cx| {
                 let answer = answer.await.ok();
                 this.update_in(cx, |this, window, cx| match answer {
-                    Some(0) => match this.write(false, window, cx) {
+                    Some(0) => match this
+                        .expected_on_disk()
+                        .map(|expected| this.write(expected, window, cx))
+                        .unwrap_or(Ok(()))
+                    {
                         Ok(()) => this.close(window, cx),
                         Err(error) => {
                             this.set_webview_visible(this.mode == Mode::View, cx);

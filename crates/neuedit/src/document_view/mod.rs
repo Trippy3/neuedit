@@ -8,25 +8,35 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::*;
 use gpui_webview::WebView;
-use ne_core::disk::{self, OpenSize, SaveError, Stamp};
+use ne_core::disk::{self, OpenSize, Stamp};
 use ne_core::document::{self, Format};
 use ne_core::kind::{FileKind, Mode};
+use ne_core::shortcut::{BINDINGS, Shortcut};
 
 mod close;
 mod render;
+mod save;
 
 use crate::{html, theme, timing};
 
 actions!(neuedit, [ToggleMode, ToggleTheme, Save]);
 
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("ctrl-e", ToggleMode, None),
-        KeyBinding::new("cmd-e", ToggleMode, None),
-        KeyBinding::new("ctrl-s", Save, None),
-        KeyBinding::new("cmd-s", Save, None),
-        KeyBinding::new("ctrl-shift-t", ToggleTheme, None),
-    ]);
+    let mut bindings = Vec::new();
+    for binding in BINDINGS {
+        for keystrokes in binding.keystrokes() {
+            let action: Box<dyn Action> = match binding.shortcut {
+                Shortcut::ToggleMode => Box::new(ToggleMode),
+                Shortcut::Save => Box::new(Save),
+                Shortcut::ToggleTheme => Box::new(ToggleTheme),
+            };
+            match KeyBinding::load(&keystrokes, action, None, false, None, cx) {
+                Ok(binding) => bindings.push(binding),
+                Err(error) => eprintln!("invalid key binding {keystrokes}: {error}"),
+            }
+        }
+    }
+    cx.bind_keys(bindings);
 }
 
 pub fn window_title(path: &Path, dirty: bool) -> String {
@@ -81,8 +91,11 @@ pub struct DocumentView {
     focus_handle: FocusHandle,
     text_view: Option<Entity<TextViewState>>,
     webview: Option<Entity<WebView>>,
+    /// The URL the preview was first loaded from, reloaded after saving.
+    html_url: Option<String>,
     editor: Option<Entity<EditorState>>,
     subscriptions: Vec<Subscription>,
+    tasks: Vec<Task<()>>,
     first_frame_reported: bool,
 }
 
@@ -101,8 +114,10 @@ impl DocumentView {
             focus_handle: cx.focus_handle(),
             text_view: None,
             webview: None,
+            html_url: None,
             editor: None,
             subscriptions: Vec::new(),
+            tasks: Vec::new(),
             first_frame_reported: false,
         };
         if let Ok(opened) = &this.opened {
@@ -113,7 +128,7 @@ impl DocumentView {
                 }
                 FileKind::Html => {
                     match html::build(&this.path, cx.theme().mode.is_dark(), window, cx) {
-                        Ok(webview) => this.webview = Some(cx.new(|_| webview)),
+                        Ok(preview) => this.show_preview(preview, window, cx),
                         Err(error) => this.opened = Err(format!("WebView を作れません: {error:#}")),
                     }
                 }
@@ -123,12 +138,47 @@ impl DocumentView {
                 }
             }
         }
+        // Shortcuts need a focused element; the view starts with nothing focused.
+        if this.editor.is_none() {
+            this.focus_handle.focus(window, cx);
+        }
         let view = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             view.update(cx, |this, cx| this.request_close(window, cx))
                 .unwrap_or(true)
         });
         this
+    }
+
+    fn show_preview(
+        &mut self,
+        preview: html::Preview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (sender, mut shortcuts) = futures::channel::mpsc::unbounded();
+        html::catch_shortcuts(&preview.webview, sender);
+        self.tasks.push(cx.spawn_in(window, async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(shortcut) = shortcuts.next().await {
+                let ran = this.update_in(cx, |this, window, cx| {
+                    this.run_shortcut(shortcut, window, cx)
+                });
+                if ran.is_err() {
+                    break;
+                }
+            }
+        }));
+        self.html_url = Some(preview.url);
+        self.webview = Some(cx.new(|_| preview.webview));
+    }
+
+    fn run_shortcut(&mut self, shortcut: Shortcut, window: &mut Window, cx: &mut Context<Self>) {
+        match shortcut {
+            Shortcut::ToggleMode => self.toggle_mode(&ToggleMode, window, cx),
+            Shortcut::Save => self.save(&Save, window, cx),
+            Shortcut::ToggleTheme => self.toggle_theme(&ToggleTheme, window, cx),
+        }
     }
 
     fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -155,8 +205,8 @@ impl DocumentView {
             state.default_value(text)
         });
         let subscription = cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
-            if matches!(event, InputEvent::Change) && !this.dirty {
-                this.set_dirty(true, window, cx);
+            if matches!(event, InputEvent::Change) {
+                this.recheck_dirty(window, cx);
             }
         });
         self.subscriptions.push(subscription);
@@ -166,6 +216,21 @@ impl DocumentView {
     fn focus_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = &self.editor {
             editor.read(cx).focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    /// Unsaved means the editor's text differs from the file as last read or saved, so
+    /// undoing back to it clears the mark. The text is compared only when the lengths
+    /// match, chunk by chunk without copying.
+    fn recheck_dirty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(editor), Ok(opened)) = (&self.editor, &self.opened) else {
+            return;
+        };
+        let text = editor.read(cx).text();
+        // ropey compares lengths (O(1)) before any bytes.
+        let dirty = *text != opened.text.as_str();
+        if dirty != self.dirty {
+            self.set_dirty(dirty, window, cx);
         }
     }
 
@@ -234,74 +299,5 @@ impl DocumentView {
         if self.webview.is_some() {
             html::set_color_scheme(dark);
         }
-    }
-
-    fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.dirty {
-            return;
-        }
-        match self.write(false, window, cx) {
-            Ok(()) => {}
-            Err(SaveError::Changed) => {
-                let message = format!(
-                    "ほかのプログラムが {} を変更しました。上書きしますか？",
-                    file_name(&self.path)
-                );
-                let answer = window.prompt(
-                    PromptLevel::Warning,
-                    &message,
-                    None,
-                    &["上書きする", "キャンセル"],
-                    cx,
-                );
-                cx.spawn_in(window, async move |this, cx| {
-                    if answer.await == Ok(0) {
-                        this.update_in(cx, |this, window, cx| {
-                            if let Err(error) = this.write(true, window, cx) {
-                                this.report(&error.to_string(), window, cx);
-                            }
-                        })
-                        .ok();
-                    }
-                })
-                .detach();
-            }
-            Err(error) => self.report(&error.to_string(), window, cx),
-        }
-    }
-
-    /// Save the editor's text in the file's original shape. `force` skips the check
-    /// for changes made by other programs since the file was read.
-    fn write(
-        &mut self,
-        force: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), SaveError> {
-        let text = self
-            .current_text(cx)
-            .ok_or_else(|| SaveError::Io(std::io::Error::other("ファイルを開けていません")))?;
-        let Ok(opened) = &mut self.opened else {
-            return Err(SaveError::Io(std::io::Error::other(
-                "ファイルを開けていません",
-            )));
-        };
-        let bytes = document::encode(&text, opened.format);
-        opened.stamp = disk::save(&self.path, &bytes, (!force).then_some(opened.stamp))?;
-        opened.text = text;
-        if let Some(webview) = &self.webview {
-            let url = ne_core::serve::url_for(&file_name(&self.path));
-            webview.update(cx, |webview, _| webview.load_url(&url));
-        }
-        self.set_dirty(false, window, cx);
-        Ok(())
-    }
-
-    fn report(&self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = window.prompt(PromptLevel::Critical, message, None, &["OK"], cx);
-        cx.spawn(async move |_, _| {
-            let _ = answer.await;
-        })
-        .detach();
     }
 }

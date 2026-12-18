@@ -5,7 +5,8 @@
 
 WORKDIR is a scratch folder; the checks create and edit files there. Keys are sent
 with XTest only while Neu Edit's window is the active one, so a focus mix-up stops
-the run instead of typing into another application.
+the run instead of typing into another application. The app runs without an input
+method (XMODIFIERS=@im=none) so keys arrive as typed.
 """
 import ctypes, os, re, shutil, subprocess, sys, time
 from pathlib import Path
@@ -28,6 +29,14 @@ xlib.XKeysymToKeycode.restype = ctypes.c_ubyte
 xlib.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
 xlib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
 xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+xtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+xtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+
+# A page whose own script tries to open a browser through IPC, without the token.
+IPC_PAGE = """<!doctype html><meta charset="utf-8"><p>ipc</p><script>
+try { window.ipc.postMessage('open\\nhttps://example.invalid/'); } catch (e) {}
+try { window.webkit.messageHandlers.ipc.postMessage('x\\nopen\\nhttps://example.invalid/'); } catch (e) {}
+</script>"""
 
 
 class ClientMessage(ctypes.Structure):
@@ -64,8 +73,11 @@ class App:
     def __init__(self, display, path):
         self.d = display
         self.path = Path(path)
+        # Keys bypass the input method, whose state (e.g. Mozc in hiragana) would turn
+        # them into uncommitted text. Japanese input is checked separately.
+        env = dict(os.environ, XMODIFIERS="@im=none")
         self.proc = subprocess.Popen([BINARY, str(path)], stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.PIPE, text=True)
+                                     stderr=subprocess.PIPE, text=True, env=env)
         self.win = None
         for _ in range(100):
             self.win = find_window(f"{self.path.name} — Neu Edit")
@@ -89,6 +101,22 @@ class App:
             xtst.XTestFakeKeyEvent(self.d, code, False, 0)
         xlib.XFlush(self.d)
         time.sleep(0.3)
+
+    def click(self, dx, dy):
+        """Click at (dx, dy) inside the window."""
+        if active_window() != self.win:
+            self.stop()
+            raise SystemExit("Neu Edit is not the active window; no click was sent")
+        info = subprocess.run(["xwininfo", "-id", hex(self.win)], capture_output=True, text=True).stdout
+        x = int(re.search(r"Absolute upper-left X:\s+(-?\d+)", info).group(1))
+        y = int(re.search(r"Absolute upper-left Y:\s+(-?\d+)", info).group(1))
+        xtst.XTestFakeMotionEvent(self.d, -1, x + dx, y + dy, 0)
+        xlib.XFlush(self.d)
+        time.sleep(0.2)
+        xtst.XTestFakeButtonEvent(self.d, 1, True, 0)
+        xtst.XTestFakeButtonEvent(self.d, 1, False, 0)
+        xlib.XFlush(self.d)
+        time.sleep(0.5)
 
     def title_has(self, text):
         return any(text in title for title in window_titles())
@@ -122,7 +150,7 @@ def check(name, ok, detail=""):
 
 
 def main():
-    work = Path(sys.argv[1])
+    work = Path(sys.argv[1]).resolve()
     work.mkdir(parents=True, exist_ok=True)
     d = ctypes.c_void_p(xlib.XOpenDisplay(None))
     results = []
@@ -159,7 +187,56 @@ def main():
         results.append(check("outside changes are not overwritten", env.read_bytes() == b"CHANGED=1\n"))
         app.stop()
 
-        # 4. Closing an HTML window does not abort (the WebView is released first).
+        # 4. Undoing back to the saved text clears the unsaved mark.
+        env.write_bytes(b"A=1\n")
+        app = App(d, env)
+        app.keys("x")
+        app.keys("Control_L", "z")
+        results.append(check("undo back to the saved text clears the mark", not app.title_has("● bom-crlf.env")))
+        app.stop()
+
+        # 5. Shortcuts work after clicking into the page (the WebView has the keyboard).
+        page = work / "page.html"
+        shutil.copy(SPIKE_FIXTURES / "block-test.html", page)
+        app = App(d, page)
+        time.sleep(1.0)
+        app.click(500, 400)
+        app.keys("Control_L", "e")
+        app.keys("q")
+        app.keys("Control_L", "s")
+        time.sleep(0.5)
+        results.append(check("Ctrl+E and Ctrl+S reach the app from the page", page.read_bytes().startswith(b"q")))
+        app.stop()
+
+        # 6. An HTML file opened through a symlink still shows after saving.
+        (work / "real").mkdir(exist_ok=True)
+        real = work / "real" / "report.html"
+        shutil.copy(SPIKE_FIXTURES / "block-test.html", real)
+        link = work / "link.html"
+        link.unlink(missing_ok=True)
+        link.symlink_to(real)
+        app = App(d, link)
+        time.sleep(1.0)
+        app.keys("Control_L", "e")
+        app.keys("q")
+        app.keys("Control_L", "s")
+        time.sleep(1.0)
+        err = app.stop()
+        results.append(check("saving through a symlink writes the real file", real.read_bytes().startswith(b"q")))
+        # block-test.html itself asks for files that must be refused; only the page matters here.
+        reload_refused = "refused neuedit://localhost/link.html" in err
+        results.append(check("the preview reloads the file it showed", not reload_refused, err[-400:]))
+
+        # 7. Page scripts cannot open a browser through IPC.
+        ipc = work / "ipc.html"
+        ipc.write_text(IPC_PAGE, encoding="utf-8")
+        app = App(d, ipc)
+        time.sleep(1.5)
+        err = app.stop()
+        ignored = err.count("ignored an IPC message without the page token")
+        results.append(check("IPC without the token is ignored", ignored == 2 and "failed to open" not in err, err[-400:]))
+
+        # 8. Closing an HTML window does not abort (the WebView is released first).
         html = work / "block-test.html"
         shutil.copy(SPIKE_FIXTURES / "block-test.html", html)
         app = App(d, html)

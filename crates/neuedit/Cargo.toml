@@ -19,6 +19,7 @@ gpui-fast = ["gpui-kit/gpui-fast", "gpui-webview/gpui-fast"]
 [dependencies]
 ne-core.workspace = true
 anyhow.workspace = true
+futures = "0.3"
 gpui-kit = { version = "=1.0.0", features = [
     "tree-sitter",
     "tree-sitter-bash",

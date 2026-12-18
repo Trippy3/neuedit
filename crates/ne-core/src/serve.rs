@@ -2,8 +2,9 @@
 //!
 //! An HTML file is loaded as `neuedit://localhost/<name>` and may load files from
 //! its own folder and below: never dotfiles (`.env`, `.git/`), never anything
-//! outside the folder (`..`, symlinks out), and only known asset types. Every
-//! response carries [`CSP`], which blocks network access outside the scheme.
+//! outside the folder (`..`, symlinks out), and only the types [`mime`] lists:
+//! pages, scripts, styles, images, fonts and media. Every response carries
+//! [`CSP`], which blocks network access outside the scheme.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -68,7 +69,6 @@ pub fn mime(path: &Path) -> Option<&'static str> {
         "html" | "htm" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
-        "json" => "application/json",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -193,6 +193,8 @@ mod tests {
         assert_eq!(mime(Path::new("a.woff2")), Some("font/woff2"));
         assert_eq!(mime(Path::new("a.svg")), Some("image/svg+xml"));
         assert_eq!(mime(Path::new("a.env")), None);
+        // Pages cannot fetch (CSP `connect-src 'none'`); JSON would only risk exposing settings.
+        assert_eq!(mime(Path::new("settings.json")), None);
         assert_eq!(mime(Path::new("Makefile")), None);
     }
 

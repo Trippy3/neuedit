@@ -7,3 +7,4 @@ pub mod disk;
 pub mod document;
 pub mod kind;
 pub mod serve;
+pub mod shortcut;
