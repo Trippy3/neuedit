@@ -5,7 +5,8 @@ use gpui_kit::*;
 use ne_core::disk::{self, Expected, SaveError, Stamp};
 use ne_core::document;
 
-use super::{DocumentView, Save, file_name};
+use super::{DocumentView, file_name};
+use crate::actions::Save;
 
 impl DocumentView {
     pub(super) fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
@@ -46,16 +47,14 @@ impl DocumentView {
             "ほかのプログラムが {} を{what}しました。上書きしますか？",
             file_name(&self.path)
         );
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &message,
-            None,
-            &["上書きする", "キャンセル"],
-            cx,
-        );
+        let answers = [
+            PromptButton::new("上書きする"),
+            PromptButton::Cancel("キャンセル".into()),
+        ];
+        let answer = self.ask(PromptLevel::Warning, &message, &answers, window, cx);
         let expected = now.map_or(Expected::Missing, Expected::Unchanged);
         cx.spawn_in(window, async move |this, cx| {
-            if answer.await == Ok(0) {
+            if answer.await == Some(0) {
                 this.update_in(cx, |this, window, cx| {
                     this.save_expecting(expected, window, cx)
                 })
@@ -89,11 +88,9 @@ impl DocumentView {
         Ok(())
     }
 
-    pub(super) fn report(&self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = window.prompt(PromptLevel::Critical, message, None, &["OK"], cx);
-        cx.spawn(async move |_, _| {
-            let _ = answer.await;
-        })
-        .detach();
+    pub(super) fn report(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let answers = [PromptButton::Ok("OK".into())];
+        self.ask(PromptLevel::Critical, message, &answers, window, cx)
+            .detach();
     }
 }

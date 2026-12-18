@@ -1,4 +1,4 @@
-//! Drawing a document window: toolbar and content.
+//! Drawing a document: toolbar and content.
 
 use std::path::Path;
 
@@ -10,8 +10,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
-use super::{DocumentView, ToggleTheme, file_name};
+use super::{DocumentView, file_name};
+use crate::actions::ToggleTheme;
 use crate::{mermaid::MermaidPlugin, timing};
+
+/// The widest the rendered Markdown text gets, for comfortable reading.
+const TEXT_COLUMN: Pixels = px(860.);
 
 impl DocumentView {
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -25,15 +29,18 @@ impl DocumentView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
+                // In a tab bar the tab shows the name and the unsaved mark already.
                 h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_1()
+                    .gap_1p5()
                     .text_sm()
-                    .when(self.dirty, |this| {
-                        this.child(div().text_color(cx.theme().warning).child("●"))
+                    .when(!self.in_tabs && self.dirty, |this| {
+                        this.child(unsaved_dot(cx))
                     })
-                    .child(div().truncate().child(name)),
+                    .when(!self.in_tabs, |this| {
+                        this.child(div().truncate().child(name))
+                    }),
             )
             .when(self.kind.renderable() && self.opened.is_ok(), |this| {
                 this.child(
@@ -75,7 +82,7 @@ impl DocumentView {
             )
     }
 
-    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if let Err(error) = &self.opened {
             return div()
                 .p_4()
@@ -93,20 +100,17 @@ impl DocumentView {
                     .parent()
                     .map(Path::to_path_buf)
                     .unwrap_or_default();
-                div()
+                // The view scrolls across the whole window, so its scrollbar sits at the
+                // window's edge; side padding keeps the text in a readable column.
+                let side = ((window.viewport_size().width - TEXT_COLUMN) / 2.).max(px(24.));
+                TextView::new(state)
+                    .plugin(MermaidPlugin)
+                    .image_source(move |uri| resolve_image(&base, uri))
+                    .on_link_click(|url, _, _, cx| cx.open_url(url))
+                    .selectable(true)
+                    .scrollable(true)
                     .size_full()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div().h_full().w_full().max_w(px(860.)).px_6().child(
-                            TextView::new(state)
-                                .plugin(MermaidPlugin)
-                                .image_source(move |uri| resolve_image(&base, uri))
-                                .on_link_click(|url, _, _, cx| cx.open_url(url))
-                                .selectable(true)
-                                .scrollable(true),
-                        ),
-                    )
+                    .px(side)
                     .into_any_element()
             }
             (Mode::View, FileKind::Html) => match &self.webview {
@@ -119,6 +123,15 @@ impl DocumentView {
             },
         }
     }
+}
+
+/// The unsaved mark: a small dot. A "●" glyph comes out large in the CJK UI font.
+pub fn unsaved_dot(cx: &App) -> Div {
+    div()
+        .flex_none()
+        .size(px(6.))
+        .rounded_full()
+        .bg(cx.theme().warning)
 }
 
 /// Images resolve against the document's folder; remote and data URLs pass through.
@@ -158,6 +171,6 @@ impl Render for DocumentView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.toolbar(cx))
-            .child(div().flex_1().min_h_0().child(self.content(cx)))
+            .child(div().flex_1().min_h_0().child(self.content(window, cx)))
     }
 }

@@ -31,6 +31,19 @@ xlib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctype
 xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
 xtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
 xtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+xlib.XGetImage.restype = ctypes.c_void_p
+xlib.XGetImage.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                           ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int]
+xlib.XGetPixel.restype = ctypes.c_ulong
+xlib.XGetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+
+# Red in light mode, blue in dark: shows where the preview is on screen and which
+# color scheme WebKit was told.
+COLOR_PAGE = """<!doctype html><meta charset="utf-8"><style>
+html, body { margin: 0; height: 100%; background: #ff0000; }
+@media (prefers-color-scheme: dark) { html, body { background: #0000ff; } }
+</style><p>color</p>"""
+RED, BLUE = 0xFF0000, 0x0000FF
 
 # A page whose own script tries to open a browser through IPC, without the token.
 IPC_PAGE = """<!doctype html><meta charset="utf-8"><p>ipc</p><script>
@@ -69,24 +82,30 @@ def active_window():
     return int(match.group(1), 16) if match else None
 
 
+RUNNING = []
+
+
 class App:
-    def __init__(self, display, path):
+    def __init__(self, display, path, *more, title=None, env=None):
         self.d = display
         self.path = Path(path)
+        paths = [str(path), *map(str, more)]
+        title = title or f"{self.path.name} — Neu Edit"
         # Keys bypass the input method, whose state (e.g. Mozc in hiragana) would turn
         # them into uncommitted text. Japanese input is checked separately.
-        env = dict(os.environ, XMODIFIERS="@im=none")
-        self.proc = subprocess.Popen([BINARY, str(path)], stdout=subprocess.DEVNULL,
+        env = dict(os.environ, XMODIFIERS="@im=none", **(env or {}))
+        self.proc = subprocess.Popen([BINARY, *paths], stdout=subprocess.DEVNULL,
                                      stderr=subprocess.PIPE, text=True, env=env)
+        RUNNING.append(self)
         self.win = None
         for _ in range(100):
-            self.win = find_window(f"{self.path.name} — Neu Edit")
+            self.win = find_window(title)
             if self.win:
                 break
             time.sleep(0.1)
         if not self.win:
             self.stop()
-            raise SystemExit(f"window for {self.path.name} not found")
+            raise SystemExit(f"window {title!r} not found")
         time.sleep(1.0)
 
     def keys(self, *names):
@@ -117,6 +136,26 @@ class App:
         xtst.XTestFakeButtonEvent(self.d, 1, False, 0)
         xlib.XFlush(self.d)
         time.sleep(0.5)
+
+    def row(self, y, x=0, width=1100):
+        """Colors of one row of the window's pixels (XWayland reads windows, not the root)."""
+        image = xlib.XGetImage(self.d, self.win, x, y, width, 1, 0xFFFFFFFF, 2)  # ZPixmap
+        if not image:
+            return []
+        return [xlib.XGetPixel(image, i, 0) & 0xFFFFFF for i in range(width)]
+
+    def pixel(self, x, y):
+        return (self.row(y, x, 1) or [None])[0]
+
+    def last_tab_close_button(self):
+        """Where to click the last tab's close button. Each column's color at y=8 (above
+        the labels) is its background; the rightmost marks below it are that button.
+        Tab borders run the full height, so they are not marks."""
+        background = self.row(8)
+        marks = [x for y in range(10, 24) for x, color in enumerate(self.row(y)) if color != background[x]]
+        right = max(marks)
+        button = [x for x in marks if x >= right - 14]
+        return (min(button) + max(button)) // 2, 17
 
     def title_has(self, text):
         return any(text in title for title in window_titles())
@@ -160,12 +199,12 @@ def main():
         env.write_bytes(b"\xef\xbb\xbfKEY=\xe5\x80\xa4\r\nOTHER=2\r\n")
         app = App(d, env)
         app.keys("x")
-        results.append(check("typing marks the window unsaved", app.title_has("● bom-crlf.env")))
+        results.append(check("typing marks the window unsaved", app.title_has("• bom-crlf.env")))
         app.keys("Control_L", "s")
         time.sleep(0.5)
         saved = env.read_bytes()
         results.append(check("save keeps BOM and CRLF", saved == b"\xef\xbb\xbfxKEY=\xe5\x80\xa4\r\nOTHER=2\r\n", repr(saved)))
-        results.append(check("saving clears the unsaved mark", not app.title_has("● bom-crlf.env")))
+        results.append(check("saving clears the unsaved mark", not app.title_has("• bom-crlf.env")))
         app.request_close()
         results.append(check("a saved window closes and the app exits", app.wait(5) == 0))
         app.stop()
@@ -192,7 +231,7 @@ def main():
         app = App(d, env)
         app.keys("x")
         app.keys("Control_L", "z")
-        results.append(check("undo back to the saved text clears the mark", not app.title_has("● bom-crlf.env")))
+        results.append(check("undo back to the saved text clears the mark", not app.title_has("• bom-crlf.env")))
         app.stop()
 
         # 5. Shortcuts work after clicking into the page (the WebView has the keyboard).
@@ -236,16 +275,124 @@ def main():
         ignored = err.count("ignored an IPC message without the page token")
         results.append(check("IPC without the token is ignored", ignored == 2 and "failed to open" not in err, err[-400:]))
 
-        # 8. Closing an HTML window does not abort (the WebView is released first).
+        # 8. Two files open as two tabs of one window; Ctrl+Tab switches between them.
+        a, b = work / "a.env", work / "b.env"
+        a.write_bytes(b"A=1\n")
+        b.write_bytes(b"B=1\n")
+        app = App(d, a, b, title="b.env — Neu Edit")
+        app.keys("Control_L", "Tab")
+        results.append(check("Ctrl+Tab selects the other tab", app.title_has("a.env — Neu Edit")))
+        app.keys("x")
+        app.keys("Control_L", "Tab")
+        results.append(check("the window title follows the selected tab", app.title_has("b.env — Neu Edit")))
+        app.request_close()
+        results.append(check("an unsaved tab keeps the window open", app.wait(2) is None))
+        results.append(check("the unsaved tab is shown to ask about it", app.title_has("• a.env")))
+        app.stop()
+        results.append(check("files are untouched without saving", a.read_bytes() == b"A=1\n"))
+
+        # 9. Ctrl+W closes tabs; closing the last one closes the window.
+        app = App(d, a, b, title="b.env — Neu Edit")
+        app.keys("Control_L", "w")
+        results.append(check("Ctrl+W closes the selected tab", app.title_has("a.env — Neu Edit")))
+        app.keys("Control_L", "w")
+        results.append(check("closing the last tab exits", app.wait(5) == 0))
+        app.stop()
+
+        # 10. The same file named twice opens once.
+        alias = work / "alias.env"
+        alias.unlink(missing_ok=True)
+        alias.symlink_to(a)
+        app = App(d, a, alias, title="a.env — Neu Edit")
+        app.keys("Control_L", "w")
+        results.append(check("a file named twice opens one tab", app.wait(5) == 0))
+        app.stop()
+
+        # 11. window = "windows" opens a window per file.
+        config_home = work / "config"
+        (config_home / "neuedit").mkdir(parents=True, exist_ok=True)
+        (config_home / "neuedit" / "config.toml").write_text('window = "windows"\n')
+        app = App(d, a, b, title="b.env — Neu Edit", env={"XDG_CONFIG_HOME": str(config_home)})
+        results.append(check("window = \"windows\" opens a window per file",
+                             find_window("a.env — Neu Edit") is not None))
+        app.stop()
+
+        # 12. Closing a window with HTML tabs does not abort (WebViews are released first).
         html = work / "block-test.html"
         shutil.copy(SPIKE_FIXTURES / "block-test.html", html)
-        app = App(d, html)
+        second = work / "second.html"
+        shutil.copy(SPIKE_FIXTURES / "block-test.html", second)
+        app = App(d, html, second, title="second.html — Neu Edit")
         time.sleep(1.5)
+        app.keys("Control_L", "Tab")
+        time.sleep(0.5)
         app.request_close()
         code = app.wait(5)
         err = app.stop()
-        results.append(check("an HTML window closes cleanly", code == 0, f"exit {code}: {err[-400:]}"))
+        results.append(check("a window with two HTML tabs closes cleanly", code == 0, f"exit {code}: {err[-400:]}"))
+
+        # 13. Closing an HTML tab while the window stays open does not abort either.
+        app = App(d, html, a, title="a.env — Neu Edit")
+        time.sleep(1.0)
+        app.keys("Control_L", "Tab")
+        app.keys("Control_L", "w")
+        time.sleep(1.0)
+        results.append(check("closing an HTML tab keeps the app running", app.wait(1) is None))
+        results.append(check("closing an HTML tab selects the other tab", app.title_has("a.env — Neu Edit")))
+        app.keys("Control_L", "w")
+        code = app.wait(5)
+        err = app.stop()
+        results.append(check("closing an HTML tab does not abort", code == 0 and "Gdk-ERROR" not in err,
+                             f"exit {code}: {err[-400:]}"))
+
+        # 14. A second close request while the first is being asked about is ignored,
+        # and Escape cancels: the keyboard still works afterwards.
+        app = App(d, a, b, title="b.env — Neu Edit")
+        app.keys("x")
+        app.request_close()
+        time.sleep(0.3)
+        app.request_close()
+        time.sleep(0.5)
+        app.keys("Escape")
+        app.keys("Control_L", "Tab")
+        results.append(check("after a doubled close and Escape, Ctrl+Tab still works", app.title_has("a.env — Neu Edit")))
+        app.stop()
+
+        # 15. Cancelling the close of an unselected HTML tab does not put its page on screen.
+        color = work / "color.html"
+        color.write_text(COLOR_PAGE, encoding="utf-8")
+        app = App(d, a, color, title="color.html — Neu Edit")
+        time.sleep(1.0)
+        results.append(check("the preview is on screen", app.pixel(300, 300) == RED, hex(app.pixel(300, 300) or 0)))
+        app.keys("Control_L", "e")
+        app.keys("x")
+        app.keys("Control_L", "e")
+        app.keys("Control_L", "Tab")
+        time.sleep(0.3)
+        results.append(check("an unselected tab's preview is hidden", app.pixel(300, 300) != RED))
+        app.click(*app.last_tab_close_button())
+        time.sleep(0.5)
+        app.keys("Escape")
+        time.sleep(0.5)
+        results.append(check("cancelling an unselected tab's close keeps its preview hidden",
+                             app.pixel(300, 300) != RED and app.title_has("a.env — Neu Edit"),
+                             hex(app.pixel(300, 300) or 0)))
+        app.stop()
+        color.write_text(COLOR_PAGE, encoding="utf-8")
+
+        # 16. Switching the theme from another tab reaches the HTML preview too.
+        app = App(d, a, color, title="color.html — Neu Edit")
+        time.sleep(1.0)
+        app.keys("Control_L", "Tab")
+        app.keys("Control_L", "Shift_L", "t")
+        app.keys("Control_L", "Tab")
+        time.sleep(0.5)
+        results.append(check("the preview follows a theme change made in another tab",
+                             app.pixel(300, 300) == BLUE, hex(app.pixel(300, 300) or 0)))
+        app.stop()
     finally:
+        for app in RUNNING:
+            app.stop()
         xlib.XCloseDisplay(d)
     print(f"{sum(results)}/{len(results)} passed")
     sys.exit(0 if all(results) else 1)

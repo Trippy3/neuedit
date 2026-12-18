@@ -1,54 +1,36 @@
-//! One file in one window: rendered view or source editor, saving, and closing.
+//! One file, shown in a tab: rendered view or source editor, and saving.
 
 use std::path::{Path, PathBuf};
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::highlighter::Language;
 use gpui_kit::component::input::{EditorState, InputEvent};
 use gpui_kit::component::text::TextViewState;
-use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::*;
 use gpui_webview::WebView;
 use ne_core::disk::{self, OpenSize, Stamp};
 use ne_core::document::{self, Format};
 use ne_core::kind::{FileKind, Mode};
-use ne_core::shortcut::{BINDINGS, Shortcut};
+use ne_core::shortcut::Shortcut;
 
 mod close;
 mod render;
+
+pub use render::unsaved_dot;
 mod save;
 
+use crate::actions::{ToggleMode, ToggleTheme, action_for};
 use crate::{html, theme, timing};
 
-actions!(neuedit, [ToggleMode, ToggleTheme, Save]);
-
-pub fn bind_keys(cx: &mut App) {
-    let mut bindings = Vec::new();
-    for binding in BINDINGS {
-        for keystrokes in binding.keystrokes() {
-            let action: Box<dyn Action> = match binding.shortcut {
-                Shortcut::ToggleMode => Box::new(ToggleMode),
-                Shortcut::Save => Box::new(Save),
-                Shortcut::ToggleTheme => Box::new(ToggleTheme),
-            };
-            match KeyBinding::load(&keystrokes, action, None, false, None, cx) {
-                Ok(binding) => bindings.push(binding),
-                Err(error) => eprintln!("invalid key binding {keystrokes}: {error}"),
-            }
-        }
-    }
-    cx.bind_keys(bindings);
+/// Emitted when the tab's label or the window title may need to change.
+pub enum DocumentEvent {
+    Changed,
+    /// A prompt about this document opened (`true`) or closed. The window hides the
+    /// selected tab's WebView meanwhile: the prompt is drawn in the window, beneath it.
+    Prompt(bool),
 }
 
-pub fn window_title(path: &Path, dirty: bool) -> String {
-    let name = file_name(path);
-    if dirty {
-        format!("● {name} — Neu Edit")
-    } else {
-        format!("{name} — Neu Edit")
-    }
-}
-
-fn file_name(path: &Path) -> String {
+pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -83,11 +65,18 @@ fn open(path: &Path) -> Result<Opened, String> {
 
 pub struct DocumentView {
     path: PathBuf,
+    /// The file's identity (`disk::identity`), to find a file that is already open.
+    identity: PathBuf,
     kind: FileKind,
     mode: Mode,
     opened: Result<Opened, String>,
     dirty: bool,
-    closing: bool,
+    /// Whether the window shows a tab bar, which then carries the file name.
+    in_tabs: bool,
+    /// Whether this is the window's selected tab.
+    active: bool,
+    /// Whether a prompt covers the window, which the WebView would hide.
+    covered: bool,
     focus_handle: FocusHandle,
     text_view: Option<Entity<TextViewState>>,
     webview: Option<Entity<WebView>>,
@@ -105,12 +94,15 @@ impl DocumentView {
         let opened = open(&path);
         timing::mark("file_read");
         let mut this = Self {
+            identity: disk::identity(&path),
             path,
             kind,
             mode: kind.initial_mode(),
             opened,
             dirty: false,
-            closing: false,
+            in_tabs: false,
+            active: false,
+            covered: false,
             focus_handle: cx.focus_handle(),
             text_view: None,
             webview: None,
@@ -142,12 +134,58 @@ impl DocumentView {
         if this.editor.is_none() {
             this.focus_handle.focus(window, cx);
         }
-        let view = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
-            view.update(cx, |this, cx| this.request_close(window, cx))
-                .unwrap_or(true)
-        });
         this
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn identity(&self) -> &Path {
+        &self.identity
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// Called when the tab is selected or deselected: only the selected tab's WebView
+    /// may be on screen, and the selected tab takes the keyboard.
+    pub fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.active = active;
+        self.refresh_webview(cx);
+        if active {
+            match (self.mode, &self.editor) {
+                (Mode::Source, Some(_)) => self.focus_editor(window, cx),
+                _ => self.focus_handle.focus(window, cx),
+            }
+        }
+    }
+
+    /// Called by the window while a prompt covers it.
+    pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
+        if self.covered != covered {
+            self.covered = covered;
+            self.refresh_webview(cx);
+        }
+    }
+
+    pub fn set_in_tabs(&mut self, in_tabs: bool, cx: &mut Context<Self>) {
+        if self.in_tabs != in_tabs {
+            self.in_tabs = in_tabs;
+            cx.notify();
+        }
+    }
+
+    pub fn has_webview(&self) -> bool {
+        self.webview.is_some()
+    }
+
+    /// Take the WebView out, for the window to release before it closes.
+    pub fn take_webview(&mut self, cx: &mut Context<Self>) -> Option<WeakEntity<WebView>> {
+        let webview = self.webview.take()?;
+        cx.notify();
+        Some(webview.downgrade())
     }
 
     fn show_preview(
@@ -173,12 +211,13 @@ impl DocumentView {
         self.webview = Some(cx.new(|_| preview.webview));
     }
 
+    /// A shortcut caught in the page goes the way a key press would: from the focused
+    /// element up, so tab shortcuts reach the window's workspace.
     fn run_shortcut(&mut self, shortcut: Shortcut, window: &mut Window, cx: &mut Context<Self>) {
-        match shortcut {
-            Shortcut::ToggleMode => self.toggle_mode(&ToggleMode, window, cx),
-            Shortcut::Save => self.save(&Save, window, cx),
-            Shortcut::ToggleTheme => self.toggle_theme(&ToggleTheme, window, cx),
+        if !self.focus_handle.contains_focused(window, cx) {
+            self.focus_handle.focus(window, cx);
         }
+        window.dispatch_action(action_for(shortcut), cx);
     }
 
     fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -234,9 +273,9 @@ impl DocumentView {
         }
     }
 
-    fn set_dirty(&mut self, dirty: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_dirty(&mut self, dirty: bool, _: &mut Window, cx: &mut Context<Self>) {
         self.dirty = dirty;
-        window.set_window_title(&window_title(&self.path, dirty));
+        cx.emit(DocumentEvent::Changed);
         cx.notify();
     }
 
@@ -265,7 +304,7 @@ impl DocumentView {
         match mode {
             Mode::Source => {
                 self.ensure_editor(window, cx);
-                self.set_webview_visible(false, cx);
+                self.refresh_webview(cx);
                 self.focus_editor(window, cx);
             }
             Mode::View => {
@@ -274,14 +313,17 @@ impl DocumentView {
                 {
                     self.text_view = Some(cx.new(|cx| TextViewState::markdown(text.as_str(), cx)));
                 }
-                self.set_webview_visible(true, cx);
+                self.refresh_webview(cx);
                 self.focus_handle.focus(window, cx);
             }
         }
         cx.notify();
     }
 
-    fn set_webview_visible(&self, visible: bool, cx: &mut Context<Self>) {
+    /// The one place that shows or hides the WebView: on screen only for the selected
+    /// tab, in the rendered view, with no prompt covering the window.
+    fn refresh_webview(&self, cx: &mut Context<Self>) {
+        let visible = self.active && self.mode == Mode::View && !self.covered;
         if let Some(webview) = &self.webview {
             webview.update(cx, |webview, _| {
                 if visible {
@@ -293,11 +335,28 @@ impl DocumentView {
         }
     }
 
+    /// Show a prompt, telling the window while it is open. Resolves to the chosen answer,
+    /// or `None` if the prompt went away unanswered.
+    fn ask(
+        &mut self,
+        level: PromptLevel,
+        message: &str,
+        answers: &[PromptButton],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<usize>> {
+        cx.emit(DocumentEvent::Prompt(true));
+        let answer = window.prompt(level, message, None, answers, cx);
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await.ok();
+            let _ = this.update(cx, |_, cx| cx.emit(DocumentEvent::Prompt(false)));
+            answer
+        })
+    }
+
     fn toggle_theme(&mut self, _: &ToggleTheme, window: &mut Window, cx: &mut Context<Self>) {
-        let dark = !cx.theme().mode.is_dark();
-        Theme::change(theme::mode(dark), Some(window), cx);
-        if self.webview.is_some() {
-            html::set_color_scheme(dark);
-        }
+        theme::toggle(window, cx);
     }
 }
+
+impl EventEmitter<DocumentEvent> for DocumentView {}

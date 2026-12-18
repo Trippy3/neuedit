@@ -1,0 +1,47 @@
+//! Neu Edit's actions and their key bindings, from `ne_core::shortcut::BINDINGS`.
+
+use gpui_kit::*;
+use ne_core::shortcut::{BINDINGS, Shortcut};
+
+actions!(
+    neuedit,
+    [
+        ToggleMode,
+        ToggleTheme,
+        Save,
+        CloseTab,
+        NextTab,
+        PreviousTab
+    ]
+);
+
+pub fn action_for(shortcut: Shortcut) -> Box<dyn Action> {
+    match shortcut {
+        Shortcut::ToggleMode => Box::new(ToggleMode),
+        Shortcut::Save => Box::new(Save),
+        Shortcut::ToggleTheme => Box::new(ToggleTheme),
+        Shortcut::CloseTab => Box::new(CloseTab),
+        Shortcut::NextTab => Box::new(NextTab),
+        Shortcut::PreviousTab => Box::new(PreviousTab),
+    }
+}
+
+pub fn bind_keys(cx: &mut App) {
+    let mut bindings = Vec::new();
+    for binding in BINDINGS {
+        for keystrokes in binding.keystrokes() {
+            match KeyBinding::load(
+                &keystrokes,
+                action_for(binding.shortcut),
+                None,
+                false,
+                None,
+                cx,
+            ) {
+                Ok(binding) => bindings.push(binding),
+                Err(error) => eprintln!("invalid key binding {keystrokes}: {error}"),
+            }
+        }
+    }
+    cx.bind_keys(bindings);
+}

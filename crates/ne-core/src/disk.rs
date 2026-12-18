@@ -62,6 +62,13 @@ pub fn read(path: &Path) -> io::Result<Loaded> {
     Ok(Loaded { bytes, stamp })
 }
 
+/// The path that identifies a file however it was named: symlinks and `..` resolved.
+/// A path that cannot be resolved (missing) is made absolute instead.
+pub fn identity(path: &Path) -> PathBuf {
+    fs::canonicalize(path)
+        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
 /// What the file on disk must look like for a save to go ahead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expected {
@@ -326,6 +333,22 @@ mod tests {
         drop(file);
         fs::remove_file(&temporary).unwrap();
         assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_same_file_has_one_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.md");
+        fs::write(&real, "").unwrap();
+        let link = dir.path().join("link.md");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let dotted = dir.path().join("sub").join("..").join("real.md");
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        assert_eq!(identity(&link), identity(&real));
+        assert_eq!(identity(&dotted), identity(&real));
+        let missing = dir.path().join("missing.md");
+        assert_eq!(identity(&missing), missing);
     }
 
     #[cfg(unix)]

@@ -42,3 +42,12 @@ pub fn mode(dark: bool) -> ThemeMode {
         ThemeMode::Light
     }
 }
+
+/// Switch between Light and Dark everywhere: GPUI and every HTML preview. The theme is
+/// the app's, not a document's, so this is the only place that changes it.
+pub fn toggle(window: &mut gpui_kit::Window, cx: &mut App) {
+    use gpui_kit::component::ActiveTheme as _;
+    let dark = !cx.theme().mode.is_dark();
+    Theme::change(mode(dark), Some(window), cx);
+    crate::html::set_color_scheme(dark);
+}

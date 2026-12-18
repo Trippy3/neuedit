@@ -84,14 +84,18 @@ pub fn catch_shortcuts(webview: &WebView, shortcuts: UnboundedSender<Shortcut>) 
     let page: gtk::Widget = webview.raw().webview().upcast();
     page.connect_key_press_event(move |_, key| {
         let state = key.state();
-        let shortcut = key.keyval().to_lower().to_unicode().and_then(|character| {
-            ne_core::shortcut::lookup(
-                character,
-                state.contains(ModifierType::CONTROL_MASK),
-                state.contains(ModifierType::SHIFT_MASK),
-                state.intersects(ModifierType::MOD1_MASK | ModifierType::SUPER_MASK),
-            )
-        });
+        let name = key.keyval().name();
+        let shortcut = name
+            .as_deref()
+            .and_then(ne_core::shortcut::Key::from_gtk_name)
+            .and_then(|key| {
+                ne_core::shortcut::lookup(
+                    key,
+                    state.contains(ModifierType::CONTROL_MASK),
+                    state.contains(ModifierType::SHIFT_MASK),
+                    state.intersects(ModifierType::MOD1_MASK | ModifierType::SUPER_MASK),
+                )
+            });
         match shortcut {
             Some(shortcut) if shortcuts.unbounded_send(shortcut).is_ok() => Propagation::Stop,
             _ => Propagation::Proceed,

@@ -4,13 +4,16 @@
 
 extern crate gpui_kit as gpui;
 
+mod actions;
 mod document_view;
 mod fonts;
 mod html;
 mod linux;
 mod mermaid;
+mod prompt;
 mod theme;
 mod timing;
+mod workspace;
 
 use std::path::PathBuf;
 
@@ -63,37 +66,16 @@ fn main() {
     app.with_assets(gpui_kit::assets::Assets).run(move |cx| {
         timing::mark("app_ready");
         gpui_kit::init(cx);
+        prompt::init(cx);
         theme::init(theme_choice, cx);
-        document_view::bind_keys(cx);
+        actions::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
-        for file in files {
-            open_window(file, cx);
-        }
+        workspace::open_paths(files, config.window, cx);
         cx.activate(true);
     });
-}
-
-fn open_window(file: PathBuf, cx: &mut App) {
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1100.), px(820.)),
-            cx,
-        ))),
-        titlebar: Some(TitlebarOptions {
-            title: Some(document_view::window_title(&file, false).into()),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    gpui_kit::open_window(options, cx, move |window, cx| {
-        timing::mark("window_created");
-        cx.new(|cx| document_view::DocumentView::new(file, window, cx))
-    })
-    .detach_and_log_err(cx);
 }

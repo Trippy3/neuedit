@@ -8,3 +8,4 @@ pub mod document;
 pub mod kind;
 pub mod serve;
 pub mod shortcut;
+pub mod tabs;
