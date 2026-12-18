@@ -1,0 +1,163 @@
+//! Drawing a document window: toolbar and content.
+
+use std::path::Path;
+
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::input::Editor;
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ne_core::kind::{FileKind, Mode};
+
+use super::{DocumentView, ToggleTheme, file_name};
+use crate::{mermaid::MermaidPlugin, timing};
+
+impl DocumentView {
+    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = file_name(&self.path);
+        h_flex()
+            .flex_none()
+            .h(px(40.))
+            .px_3()
+            .gap_2()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .text_sm()
+                    .when(self.dirty, |this| {
+                        this.child(div().text_color(cx.theme().warning).child("●"))
+                    })
+                    .child(div().truncate().child(name)),
+            )
+            .when(self.kind.renderable() && self.opened.is_ok(), |this| {
+                this.child(
+                    ButtonGroup::new("mode")
+                        .small()
+                        .outline()
+                        .child(
+                            Button::new("view")
+                                .label("閲覧")
+                                .selected(self.mode == Mode::View),
+                        )
+                        .child(
+                            Button::new("source")
+                                .label("ソース")
+                                .selected(self.mode == Mode::Source),
+                        )
+                        .on_click(cx.listener(|this, selected: &Vec<usize>, window, cx| {
+                            let mode = if selected.contains(&1) {
+                                Mode::Source
+                            } else {
+                                Mode::View
+                            };
+                            this.set_mode(mode, window, cx);
+                        })),
+                )
+            })
+            .child(
+                Button::new("theme")
+                    .small()
+                    .ghost()
+                    .label(if cx.theme().mode.is_dark() {
+                        "Dark"
+                    } else {
+                        "Light"
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_theme(&ToggleTheme, window, cx)
+                    })),
+            )
+    }
+
+    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let Err(error) = &self.opened {
+            return div()
+                .p_4()
+                .text_color(cx.theme().danger)
+                .child(error.clone())
+                .into_any_element();
+        }
+        match (self.mode, self.kind) {
+            (Mode::View, FileKind::Markdown) => {
+                let Some(state) = &self.text_view else {
+                    return div().into_any_element();
+                };
+                let base = self
+                    .path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_default();
+                div()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div().h_full().w_full().max_w(px(860.)).px_6().child(
+                            TextView::new(state)
+                                .plugin(MermaidPlugin)
+                                .image_source(move |uri| resolve_image(&base, uri))
+                                .on_link_click(|url, _, _, cx| cx.open_url(url))
+                                .selectable(true)
+                                .scrollable(true),
+                        ),
+                    )
+                    .into_any_element()
+            }
+            (Mode::View, FileKind::Html) => match &self.webview {
+                Some(webview) => div().size_full().child(webview.clone()).into_any_element(),
+                None => div().into_any_element(),
+            },
+            _ => match &self.editor {
+                Some(editor) => Editor::new(editor).size_full().into_any_element(),
+                None => div().into_any_element(),
+            },
+        }
+    }
+}
+
+/// Images resolve against the document's folder; remote and data URLs pass through.
+fn resolve_image(base: &Path, uri: &SharedUri) -> ImageSource {
+    let text = uri.as_ref();
+    if text.contains("://") || text.starts_with("data:") {
+        return ImageSource::Resource(Resource::Uri(uri.clone()));
+    }
+    ImageSource::Resource(Resource::Path(base.join(text).into()))
+}
+
+impl Focusable for DocumentView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for DocumentView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.first_frame_reported {
+            self.first_frame_reported = true;
+            let kind = self.kind;
+            window.on_next_frame(move |_, _| {
+                timing::mark("first_frame");
+                if kind != FileKind::Html {
+                    timing::exit_if_requested();
+                }
+            });
+        }
+        v_flex()
+            .id("document")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::toggle_mode))
+            .on_action(cx.listener(Self::toggle_theme))
+            .on_action(cx.listener(Self::save))
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.toolbar(cx))
+            .child(div().flex_1().min_h_0().child(self.content(cx)))
+    }
+}

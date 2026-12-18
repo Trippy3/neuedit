@@ -1,0 +1,138 @@
+//! HTML preview in an embedded WebView, served through the private scheme.
+//!
+//! What may be served is decided by `ne_core::serve`; links leave the page only
+//! through `ne_core::bridge`. Navigation away from the scheme and new windows
+//! are refused.
+
+use std::borrow::Cow;
+use std::path::Path;
+
+use gpui_kit::{App, Window};
+use gpui_webview::WebView;
+use ne_core::{bridge, serve};
+use wry::http::{Request, Response, StatusCode, header};
+
+use crate::{linux, timing};
+
+pub fn build(
+    file: &Path,
+    dark: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> anyhow::Result<WebView> {
+    let file = file.canonicalize()?;
+    let root = file
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("HTML file has no parent folder"))?
+        .to_path_buf();
+    let name = file
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("HTML file has no name"))?
+        .to_string_lossy()
+        .into_owned();
+    let token = bridge::new_token();
+    let script = bridge::script(&token);
+
+    let builder = wry::WebViewBuilder::new()
+        .with_custom_protocol(serve::SCHEME.into(), move |_id, request| {
+            respond_to(&root, &request)
+        })
+        .with_initialization_script(&script)
+        .with_ipc_handler(move |request: Request<String>| {
+            if let Some(url) = bridge::parse_open(request.body(), &token) {
+                open_externally(url);
+            }
+        })
+        .with_navigation_handler(|url| url.starts_with("neuedit:") || url == "about:blank")
+        .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
+        .with_on_page_load_handler(|event, _url| {
+            if matches!(event, wry::PageLoadEvent::Finished) {
+                timing::mark("html_loaded");
+                timing::exit_if_requested();
+            }
+        });
+    let mut webview = WebView::build(builder, window, cx)?;
+    // Fonts must be set before the first load, so the URL is loaded only now.
+    set_default_fonts(&webview);
+    linux::silence_gtk();
+    set_color_scheme(dark);
+    webview.load_url(&serve::url_for(&name));
+    Ok(webview)
+}
+
+fn respond_to(root: &Path, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let served = serve::resolve(root, request.uri().path())
+        .map_err(|refusal| (StatusCode::FORBIDDEN, format!("{refusal:?}")))
+        .and_then(|path| {
+            let mime = serve::mime(&path).unwrap_or("application/octet-stream");
+            std::fs::read(&path)
+                .map(|bytes| (mime, bytes))
+                .map_err(|error| (StatusCode::NOT_FOUND, error.to_string()))
+        });
+    let (status, mime, body) = match served {
+        Ok((mime, bytes)) => (StatusCode::OK, mime, bytes),
+        Err((status, reason)) => {
+            eprintln!("refused {}: {reason}", request.uri());
+            (status, "text/plain", Vec::new())
+        }
+    };
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_SECURITY_POLICY, serve::CSP)
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Cow::Owned(body))
+        .expect("static response parts are valid")
+}
+
+fn open_externally(url: &str) {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    if let Err(error) = std::process::Command::new(opener).arg(url).spawn() {
+        eprintln!("failed to open {url}: {error}");
+    }
+}
+
+/// Page-independent default fonts, like a browser's font preferences. Pages that name
+/// their own fonts keep them. Without a CJK default, WebKitGTK falls back glyph by glyph
+/// for Japanese text, which doubled the load time of a real 5,000-character report.
+#[cfg(target_os = "linux")]
+fn set_default_fonts(webview: &WebView) {
+    use webkit2gtk::{SettingsExt as _, WebViewExt as _};
+    use wry::WebViewExtUnix as _;
+
+    // `system-ui` resolves to GTK's font, which on Ubuntu has no Japanese glyphs.
+    // This changes GTK's settings for this process only.
+    if let Some(gtk_settings) = gtk::Settings::default() {
+        use gtk::prelude::GtkSettingsExt as _;
+        gtk_settings.set_gtk_font_name(Some("Noto Sans CJK JP 11"));
+    }
+    let Some(settings) = webview.raw().webview().settings() else {
+        return;
+    };
+    settings.set_default_font_family("Noto Sans CJK JP");
+    settings.set_sans_serif_font_family("Noto Sans CJK JP");
+    settings.set_serif_font_family("Noto Serif CJK JP");
+    settings.set_monospace_font_family("Noto Sans Mono CJK JP");
+}
+
+/// WKWebView already cascades to Hiragino for Japanese.
+#[cfg(not(target_os = "linux"))]
+fn set_default_fonts(_: &WebView) {}
+
+/// Tell WebKit the app's theme so pages with `prefers-color-scheme` follow it. WebKitGTK
+/// derives the preference from GTK's settings; this changes them for this process only.
+#[cfg(target_os = "linux")]
+pub fn set_color_scheme(dark: bool) {
+    use gtk::prelude::GtkSettingsExt as _;
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(dark);
+    }
+}
+
+/// WKWebView follows the window's appearance.
+#[cfg(not(target_os = "linux"))]
+pub fn set_color_scheme(_: bool) {}

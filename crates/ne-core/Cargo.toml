@@ -1,0 +1,14 @@
+[package]
+name = "ne-core"
+version = "0.1.0"
+description = "Neu Edit's platform-independent core: documents, files, HTML serving rules, settings."
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

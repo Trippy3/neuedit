@@ -1,0 +1,9 @@
+//! Neu Edit's core, free of GPUI so it can be tested on its own.
+
+pub mod bridge;
+pub mod cli;
+pub mod config;
+pub mod disk;
+pub mod document;
+pub mod kind;
+pub mod serve;

@@ -1,0 +1,5 @@
+[toolchain]
+# GPUI 0.3.0 pins the same toolchain; keep this project on it so the global default stays untouched.
+channel = "1.100.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

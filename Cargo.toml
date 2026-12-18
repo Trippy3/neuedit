@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/ne-core", "crates/neuedit"]
+# The spike is a throwaway measurement harness with its own lockfile.
+exclude = ["spike"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+license = "UNLICENSED"
+
+[workspace.dependencies]
+ne-core = { path = "crates/ne-core" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+tempfile = "3"
+
+[profile.release]
+debug = "line-tables-only"
+
+[patch.crates-io]
+# gpui-fast-linux 0.1.23 resolves zed-xim 0.4.0-zed from crates.io, which uses
+# xim-ctext 0.3.0. Its decoder restarts from the first byte when the output
+# buffer grows, so Japanese preedit/commit text is duplicated
+# ("てすてす" -> "てすててすてす"). Use the fixed decoder that GPUI's git
+# dependency pins. Remove once gpui-fast publishes a release with
+# longbridge/gpui-fast#284. See docs/investigations/2026-12-18-ime-preedit-gpui-fast.md.
+xim-ctext = { git = "https://github.com/zed-industries/xim-rs.git", rev = "16f35a2c881b815a2b6cdfd6687988e84f8447d8" }

@@ -1,0 +1,43 @@
+[package]
+name = "neuedit"
+version = "0.1.0"
+description = "Neu Edit: open, read and lightly edit the files an AI agent leaves behind."
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ne"
+path = "src/main.rs"
+
+[features]
+# GPUI Fast (longbridge's GPUI fork) draws menus above the WebView. Build with
+# `--no-default-features` to check that official GPUI still works.
+default = ["gpui-fast"]
+gpui-fast = ["gpui-kit/gpui-fast", "gpui-webview/gpui-fast"]
+
+[dependencies]
+ne-core.workspace = true
+anyhow.workspace = true
+gpui-kit = { version = "=1.0.0", features = [
+    "tree-sitter",
+    "tree-sitter-bash",
+    "tree-sitter-css",
+    "tree-sitter-html",
+    "tree-sitter-javascript",
+    "tree-sitter-markdown",
+    "tree-sitter-markdown-inline",
+    "tree-sitter-python",
+    "tree-sitter-rust",
+    "tree-sitter-toml",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+] }
+gpui-webview = "=1.0.0"
+merman = "=0.12.4"
+wry = "0.57.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Same major as wry's own dependency.
+webkit2gtk = "2.0"
+gtk = "0.18"
