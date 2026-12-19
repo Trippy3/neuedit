@@ -15,15 +15,23 @@ use ne_core::tabs::Tabs;
 pub use open::open_paths;
 
 use crate::actions::{NextTab, PreviousTab};
-use crate::document_view::{DocumentEvent, DocumentView, file_name, unsaved_dot};
+use crate::document_view::{
+    DiskStatus, DocumentEvent, DocumentView, file_name, name_label, unsaved_dot,
+};
 use close::CloseState;
 
-fn window_title(path: Option<&Path>, dirty: bool) -> String {
-    match path {
-        Some(path) if dirty => format!("• {} — Neu Edit", file_name(path)),
-        Some(path) => format!("{} — Neu Edit", file_name(path)),
-        None => "Neu Edit".into(),
-    }
+/// "• name（外部で変更）— Neu Edit": the dot for unsaved edits, the word for a file
+/// another program changed or deleted.
+fn window_title(path: Option<&Path>, dirty: bool, disk: &DiskStatus) -> String {
+    let Some(path) = path else {
+        return "Neu Edit".into();
+    };
+    let dot = if dirty { "• " } else { "" };
+    let word = disk
+        .title_word()
+        .map(|word| format!("（{word}）"))
+        .unwrap_or_default();
+    format!("{dot}{}{word} — Neu Edit", file_name(path))
 }
 
 struct TabEntry {
@@ -134,9 +142,13 @@ impl Workspace {
         let title = match self.tabs.active_item() {
             Some(tab) => {
                 let document = tab.document.read(cx);
-                window_title(Some(document.path()), document.is_dirty())
+                window_title(
+                    Some(document.path()),
+                    document.is_dirty(),
+                    document.disk_status(),
+                )
             }
-            None => window_title(None, false),
+            None => window_title(None, false, &DiskStatus::InSync),
         };
         window.set_window_title(&title);
     }
@@ -170,13 +182,21 @@ impl Workspace {
                     })
             };
             // The tab's prefix sits outside the tab, so the mark goes with the close button.
-            Tab::new().label(label).suffix(
-                h_flex()
-                    .gap_1()
-                    .items_center()
-                    .when(dirty, |this| this.child(unsaved_dot(cx)))
-                    .child(close),
-            )
+            Tab::new()
+                .aria_label(label.clone())
+                .child(name_label(
+                    ("tab-name", index),
+                    label,
+                    document.disk_status(),
+                    cx,
+                ))
+                .suffix(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .when(dirty, |this| this.child(unsaved_dot(cx)))
+                        .child(close),
+                )
         });
         TabBar::new("tabs")
             .selected_index(self.tabs.active().unwrap_or_default())

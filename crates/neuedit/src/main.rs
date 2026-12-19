@@ -5,6 +5,7 @@
 extern crate gpui_kit as gpui;
 
 mod actions;
+mod disk_watch;
 mod document_view;
 mod fonts;
 mod html;

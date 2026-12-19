@@ -1,14 +1,14 @@
 //! Opening files into windows, and finding a file that is already open.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::*;
 use ne_core::config::WindowMode;
-use ne_core::disk;
 
 use super::{Workspace, window_title};
+use crate::document_view::{DiskStatus, FileName};
 use crate::timing;
 
 /// Every open window's workspace, to find a file that is already open somewhere.
@@ -50,7 +50,7 @@ pub async fn open_paths(
         pending = cx.update(|cx| {
             pending
                 .into_iter()
-                .filter(|path| !is_open(&disk::identity(path), cx))
+                .filter(|path| !is_open(&FileName::of(path), cx))
                 .collect()
         });
         if pending.is_empty() {
@@ -79,11 +79,11 @@ fn place(paths: Vec<PathBuf>, mode: WindowMode, cx: &mut App) -> Placement {
     let mut seen = HashSet::new();
     let mut fresh = Vec::new();
     for path in paths {
-        let identity = disk::identity(&path);
-        if !seen.insert(identity.clone()) {
+        let name = FileName::of(&path);
+        if !seen.insert(name.identity.clone()) {
             continue;
         }
-        match reveal(&identity, cx) {
+        match reveal(&name, cx) {
             Some(handle) => {
                 placement.used.insert(handle);
             }
@@ -144,17 +144,39 @@ async fn next_frames(handles: HashSet<AnyWindowHandle>, cx: &mut AsyncApp) {
     futures::future::select(futures::future::join_all(frames), Box::pin(limit)).await;
 }
 
-/// Whether `identity` is open in a live window that is not closing.
-fn is_open(identity: &Path, cx: &mut App) -> bool {
-    workspaces(cx).into_iter().any(|(handle, workspace)| {
-        let workspace_ref = workspace.read(cx);
-        workspace_ref.keeps_files()
-            && workspace_ref
-                .tabs
-                .position(|tab| tab.document.read(cx).identity() == identity)
-                .is_some()
-            && handle.update(cx, |_, _, _| ()).is_ok()
-    })
+/// Whether the file `name` is open in a live window that is not closing.
+fn is_open(name: &FileName, cx: &mut App) -> bool {
+    tabs_named(name, cx)
+        .into_iter()
+        .any(|(handle, _, _)| handle.update(cx, |_, _, _| ()).is_ok())
+}
+
+/// The tabs that show the file `name`, in windows that are not closing, best first: the
+/// tabs opened by the same path, then those of the same file. A link that came to lead to
+/// a file open in another tab is then not taken for that tab. Each window gives at most
+/// one tab of each kind.
+fn tabs_named(name: &FileName, cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Workspace>, usize)> {
+    let workspaces: Vec<_> = workspaces(cx)
+        .into_iter()
+        .filter(|(_, workspace)| workspace.read(cx).keeps_files())
+        .collect();
+    let mut found = Vec::new();
+    for same_path in [true, false] {
+        for (handle, workspace) in &workspaces {
+            let index = workspace.read(cx).tabs.position(|tab| {
+                let document = tab.document.read(cx);
+                if same_path {
+                    document.opened_as(name)
+                } else {
+                    document.is_file(name)
+                }
+            });
+            if let Some(index) = index {
+                found.push((*handle, workspace.clone(), index));
+            }
+        }
+    }
+    found
 }
 
 /// Live workspaces, oldest first.
@@ -170,22 +192,12 @@ fn workspaces(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
         .collect()
 }
 
-/// Bring the file `identity` to the front, if it is open in a window that is not going
+/// Bring the file `name` to the front, if it is open in a window that is not going
 /// away. In a window asking about unsaved edits before closing, only the window comes to
 /// the front: selecting a tab there would disturb the questions.
-fn reveal(identity: &Path, cx: &mut App) -> Option<AnyWindowHandle> {
-    for (handle, workspace) in workspaces(cx) {
-        let workspace_ref = workspace.read(cx);
-        if !workspace_ref.keeps_files() {
-            continue;
-        }
-        let Some(index) = workspace_ref
-            .tabs
-            .position(|tab| tab.document.read(cx).identity() == identity)
-        else {
-            continue;
-        };
-        let select = workspace_ref.accepts_files();
+fn reveal(name: &FileName, cx: &mut App) -> Option<AnyWindowHandle> {
+    for (handle, workspace, index) in tabs_named(name, cx) {
+        let select = workspace.read(cx).accepts_files();
         let revealed = handle.update(cx, |_, window, cx| {
             if select {
                 workspace.update(cx, |workspace, cx| workspace.select(index, window, cx));
@@ -210,7 +222,14 @@ fn open_window(
             cx,
         ))),
         titlebar: Some(TitlebarOptions {
-            title: Some(window_title(paths.first().map(PathBuf::as_path), false).into()),
+            title: Some(
+                window_title(
+                    paths.first().map(PathBuf::as_path),
+                    false,
+                    &DiskStatus::InSync,
+                )
+                .into(),
+            ),
             ..Default::default()
         }),
         ..Default::default()

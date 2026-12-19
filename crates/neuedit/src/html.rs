@@ -3,9 +3,17 @@
 //! What may be served is decided by `ne_core::serve`; links leave the page only
 //! through `ne_core::bridge`. Navigation away from the scheme and new windows
 //! are refused.
+//!
+//! The page's own file is served from [`PageBytes`], the bytes the document last took
+//! from disk or saved, not read again: reloading then never shows a change the document
+//! refused (made under unsaved edits, or not readable as text). The page is known by
+//! the URL it was loaded from, not by the file that URL now leads to, so this holds
+//! when the file is deleted or replaced by a link. The files it loads (styles, scripts,
+//! images) come from disk.
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::{App, Window};
@@ -16,19 +24,57 @@ use wry::http::{Request, Response, StatusCode, header};
 
 use crate::{linux, timing};
 
+/// The page is the document, opened as HTML: its file's own name (a link named `.html`
+/// may lead to any file) does not decide its type.
+const PAGE_MIME: &str = "text/html; charset=utf-8";
+
+/// The bytes of the page's own file as the document holds them, shared with the
+/// WebView's scheme handler.
+#[derive(Clone)]
+pub struct PageBytes(Arc<Mutex<Arc<[u8]>>>);
+
+impl PageBytes {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(Arc::new(Mutex::new(bytes.into())))
+    }
+
+    /// The document took (or saved) these bytes: serve them from now on.
+    pub fn set(&self, bytes: Vec<u8>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = bytes.into();
+    }
+
+    fn get(&self) -> Arc<[u8]> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
 /// A WebView showing an HTML file, and the URL it loaded it from.
 pub struct Preview {
     pub webview: WebView,
     pub url: String,
 }
 
+/// Show the HTML file `file`, whose own bytes are served from `page`. `file` is the
+/// file those bytes were read from, as `disk::leads_to` names it (canonical): it is not
+/// looked up again, as a link may have moved on since, or the file gone.
 pub fn build(
     file: &Path,
+    page: PageBytes,
     dark: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> anyhow::Result<Preview> {
-    let file = file.canonicalize()?;
+    anyhow::ensure!(file.is_absolute(), "{} is not absolute", file.display());
+    let file = file.to_path_buf();
+    // Served from memory under its name, the page skips `serve::resolve`'s type check.
+    anyhow::ensure!(
+        serve::may_be_page(&file),
+        "{} is not an HTML file",
+        file.display()
+    );
     let root = file
         .parent()
         .ok_or_else(|| anyhow::anyhow!("HTML file has no parent folder"))?
@@ -42,8 +88,9 @@ pub fn build(
     let script = bridge::script(&token);
 
     let builder = wry::WebViewBuilder::new()
-        .with_custom_protocol(serve::SCHEME.into(), move |_id, request| {
-            respond_to(&root, &request)
+        .with_custom_protocol(serve::SCHEME.into(), {
+            let name = name.clone();
+            move |_id, request| respond_to(&root, &name, &page, &request)
         })
         .with_initialization_script(&script)
         .with_ipc_handler(move |request: Request<String>| {
@@ -106,15 +153,27 @@ pub fn catch_shortcuts(webview: &WebView, shortcuts: UnboundedSender<Shortcut>) 
 #[cfg(not(target_os = "linux"))]
 pub fn catch_shortcuts(_: &WebView, _: UnboundedSender<Shortcut>) {}
 
-fn respond_to(root: &Path, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
-    let served = serve::resolve(root, request.uri().path())
-        .map_err(|refusal| (StatusCode::FORBIDDEN, format!("{refusal:?}")))
-        .and_then(|path| {
-            let mime = serve::mime(&path).unwrap_or("application/octet-stream");
-            std::fs::read(&path)
-                .map(|bytes| (mime, bytes))
-                .map_err(|error| (StatusCode::NOT_FOUND, error.to_string()))
-        });
+/// Answer a request from the page. The page itself (`page_name`, the name it was loaded
+/// as) comes from `page`; any other file is served only if `serve` allows it.
+fn respond_to(
+    root: &Path,
+    page_name: &str,
+    page: &PageBytes,
+    request: &Request<Vec<u8>>,
+) -> Response<Cow<'static, [u8]>> {
+    let request_path = request.uri().path();
+    let served = if serve::is_page(request_path, page_name) {
+        Ok((PAGE_MIME, page.get().to_vec()))
+    } else {
+        serve::resolve(root, request_path)
+            .map_err(|refusal| (StatusCode::FORBIDDEN, format!("{refusal:?}")))
+            .and_then(|path| {
+                let mime = serve::mime(&path).unwrap_or("application/octet-stream");
+                std::fs::read(&path)
+                    .map(|bytes| (mime, bytes))
+                    .map_err(|error| (StatusCode::NOT_FOUND, error.to_string()))
+            })
+    };
     let (status, mime, body) = match served {
         Ok((mime, bytes)) => (StatusCode::OK, mime, bytes),
         Err((status, reason)) => {

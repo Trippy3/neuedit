@@ -63,10 +63,63 @@ pub fn read(path: &Path) -> io::Result<Loaded> {
 }
 
 /// The path that identifies a file however it was named: symlinks and `..` resolved.
-/// A path that cannot be resolved (missing) is made absolute instead.
+/// A file not there (or a link to one) is named by where it would be, as [`leads_to`]
+/// gives it, so the documents watching it and the paths naming it agree. Links in a
+/// loop leave the path as given, made absolute.
 pub fn identity(path: &Path) -> PathBuf {
-    fs::canonicalize(path)
-        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+    leads_to(path)
+        .unwrap_or_else(|| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// Where `path` leads now: the file itself, or through symbolic links the file they
+/// point to, with symlinks and `..` resolved. A file not there yet (or any more) leads
+/// to where it would be, so it can be watched for. `None` if there are more links than
+/// Linux follows (a loop) or one cannot be read.
+pub fn leads_to(path: &Path) -> Option<PathBuf> {
+    /// As many links as Linux follows before giving up (`ELOOP`).
+    const MOST_LINKS: usize = 40;
+    let mut path = std::path::absolute(path).ok()?;
+    let mut followed = 0;
+    loop {
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                if followed == MOST_LINKS {
+                    return None;
+                }
+                followed += 1;
+                // A relative target counts from the link's folder; joining an absolute
+                // one replaces the folder.
+                let target = fs::read_link(&path).ok()?;
+                path = path.parent()?.join(target);
+            }
+            Ok(_) => return fs::canonicalize(&path).ok(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Some(resolve_missing(&path));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+/// A path to a file that is not there, resolved as far as its folders exist.
+fn resolve_missing(path: &Path) -> PathBuf {
+    let mut missing = Vec::new();
+    let mut existing = path;
+    loop {
+        if let Ok(real) = fs::canonicalize(existing) {
+            return missing
+                .iter()
+                .rev()
+                .fold(real, |path, name| path.join(name));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name.to_owned());
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
 }
 
 /// What the file on disk must look like for a save to go ahead.
@@ -87,6 +140,9 @@ pub enum SaveError {
     Changed {
         now: Option<Stamp>,
     },
+    /// The file the path leads to is not one the caller may replace ([`save_if`]):
+    /// nothing was written.
+    NotAllowed(PathBuf),
     Io(io::Error),
 }
 
@@ -99,6 +155,7 @@ impl fmt::Display for SaveError {
             SaveError::Changed { now: None } => {
                 f.write_str("ほかのプログラムがファイルを削除しました")
             }
+            SaveError::NotAllowed(file) => write!(f, "{} には保存できません", file.display()),
             SaveError::Io(error) => write!(f, "保存できません: {error}"),
         }
     }
@@ -119,17 +176,33 @@ impl From<io::Error> for SaveError {
 /// which another program's write could be lost down to the check and the rename.
 /// It cannot be closed: AI agents and other editors take no locks.
 pub fn save(path: &Path, bytes: &[u8], expected: Expected) -> Result<Stamp, SaveError> {
-    save_with_hook(path, bytes, expected, || {})
+    save_with_hook(path, bytes, expected, |_| true, || {})
 }
 
-/// [`save`], running `before_check` between writing and checking (for tests).
+/// [`save`], if `may_replace` accepts the file `path` leads to. The file it is asked
+/// about is the one written: a link that moves meanwhile cannot send the bytes to a
+/// file it was not asked about.
+pub fn save_if(
+    path: &Path,
+    bytes: &[u8],
+    expected: Expected,
+    may_replace: impl FnOnce(&Path) -> bool,
+) -> Result<Stamp, SaveError> {
+    save_with_hook(path, bytes, expected, may_replace, || {})
+}
+
+/// [`save_if`], running `before_check` between writing and checking (for tests).
 fn save_with_hook(
     path: &Path,
     bytes: &[u8],
     expected: Expected,
+    may_replace: impl FnOnce(&Path) -> bool,
     before_check: impl FnOnce(),
 ) -> Result<Stamp, SaveError> {
     let target = real_path(path)?;
+    if !may_replace(&target) {
+        return Err(SaveError::NotAllowed(target));
+    }
     let temporary = write_temporary(&target, bytes)?;
     before_check();
     // The new contents stay private until the check passes; only then do they take the
@@ -298,9 +371,15 @@ mod tests {
         let path = dir.path().join(".env");
         fs::write(&path, "A=1\n").unwrap();
         let loaded = read(&path).unwrap();
-        let result = save_with_hook(&path, b"A=2\n", Expected::Unchanged(loaded.stamp), || {
-            fs::write(&path, "AGENT=1\n").unwrap();
-        });
+        let result = save_with_hook(
+            &path,
+            b"A=2\n",
+            Expected::Unchanged(loaded.stamp),
+            |_| true,
+            || {
+                fs::write(&path, "AGENT=1\n").unwrap();
+            },
+        );
         assert!(matches!(result, Err(SaveError::Changed { now: Some(_) })));
         assert_eq!(fs::read(&path).unwrap(), b"AGENT=1\n");
         assert_eq!(names_in(dir.path()), vec![".env"]);
@@ -348,7 +427,35 @@ mod tests {
         assert_eq!(identity(&link), identity(&real));
         assert_eq!(identity(&dotted), identity(&real));
         let missing = dir.path().join("missing.md");
-        assert_eq!(identity(&missing), missing);
+        assert_eq!(
+            identity(&missing),
+            dir.path().canonicalize().unwrap().join("missing.md")
+        );
+    }
+
+    /// A link to a file not there names that file, as the watch does (`leads_to`), so
+    /// naming the link again finds the document open on it.
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_link_is_the_file_it_points_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("go.txt");
+        std::os::unix::fs::symlink("missing.txt", &link).unwrap();
+        assert_eq!(
+            identity(&link),
+            dir.path().canonicalize().unwrap().join("missing.txt")
+        );
+        assert_eq!(identity(&link), leads_to(&link).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_in_a_loop_are_named_as_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.txt");
+        std::os::unix::fs::symlink("b.txt", &a).unwrap();
+        std::os::unix::fs::symlink("a.txt", dir.path().join("b.txt")).unwrap();
+        assert_eq!(identity(&a), a);
     }
 
     #[cfg(unix)]
@@ -370,6 +477,7 @@ mod tests {
             &path,
             b"SECRET=2\n",
             Expected::Unchanged(loaded.stamp),
+            |_| true,
             || {
                 for entry in fs::read_dir(dir.path()).unwrap() {
                     let entry = entry.unwrap();
@@ -409,5 +517,170 @@ mod tests {
             fs::metadata(&target).unwrap().permissions().mode() & 0o777,
             0o750
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_file_the_caller_may_not_replace_and_writes_nothing() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data.json");
+        fs::write(&data, "\"same\"").unwrap();
+        let link = dir.path().join("main.html");
+        symlink(&data, &link).unwrap();
+        let loaded = read(&link).unwrap();
+        let is_html = |file: &Path| file.extension().is_some_and(|ext| ext == "html");
+
+        let refused = save_if(&link, b"x", Expected::Unchanged(loaded.stamp), is_html);
+
+        let Err(SaveError::NotAllowed(file)) = refused else {
+            panic!("expected a refusal, got {refused:?}");
+        };
+        assert_eq!(file, data.canonicalize().unwrap());
+        assert_eq!(fs::read(&data).unwrap(), b"\"same\"");
+        assert_eq!(names_in(dir.path()), vec!["data.json", "main.html"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writes_a_file_the_caller_may_replace() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.html");
+        fs::write(&real, "<p>").unwrap();
+        let link = dir.path().join("main.html");
+        symlink(&real, &link).unwrap();
+        let loaded = read(&link).unwrap();
+        let mut asked = None;
+
+        save_if(&link, b"<p>x", Expected::Unchanged(loaded.stamp), |file| {
+            asked = Some(file.to_path_buf());
+            true
+        })
+        .unwrap();
+
+        assert_eq!(asked, Some(real.canonicalize().unwrap()));
+        assert_eq!(fs::read(&real).unwrap(), b"<p>x");
+    }
+
+    #[cfg(unix)]
+    mod leads_to {
+        use super::super::*;
+        use std::os::unix::fs::symlink;
+
+        fn real(dir: &tempfile::TempDir) -> PathBuf {
+            dir.path().canonicalize().unwrap()
+        }
+
+        #[test]
+        fn a_file_leads_to_itself() {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("a.env"), "A=1").unwrap();
+            assert_eq!(
+                leads_to(&dir.path().join("a.env")),
+                Some(real(&dir).join("a.env"))
+            );
+        }
+
+        #[test]
+        fn a_deleted_file_leads_to_where_it_was() {
+            let dir = tempfile::tempdir().unwrap();
+            assert_eq!(
+                leads_to(&dir.path().join("gone.env")),
+                Some(real(&dir).join("gone.env"))
+            );
+        }
+
+        #[test]
+        fn a_link_leads_to_its_file() {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("real.env"), "A=1").unwrap();
+            symlink(dir.path().join("real.env"), dir.path().join("alias.env")).unwrap();
+            assert_eq!(
+                leads_to(&dir.path().join("alias.env")),
+                Some(real(&dir).join("real.env"))
+            );
+        }
+
+        #[test]
+        fn a_relative_link_counts_from_its_own_folder() {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir(dir.path().join("a")).unwrap();
+            fs::create_dir(dir.path().join("b")).unwrap();
+            fs::write(dir.path().join("b/real.env"), "A=1").unwrap();
+            symlink("../b/real.env", dir.path().join("a/alias.env")).unwrap();
+            assert_eq!(
+                leads_to(&dir.path().join("a/alias.env")),
+                Some(real(&dir).join("b/real.env"))
+            );
+        }
+
+        #[test]
+        fn a_link_to_a_file_not_there_yet_leads_to_where_it_will_be() {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir(dir.path().join("b")).unwrap();
+            symlink("b/new.env", dir.path().join("alias.env")).unwrap();
+            assert_eq!(
+                leads_to(&dir.path().join("alias.env")),
+                Some(real(&dir).join("b/new.env"))
+            );
+        }
+
+        #[test]
+        fn links_are_followed_through_a_chain() {
+            let dir = tempfile::tempdir().unwrap();
+            symlink("second.env", dir.path().join("first.env")).unwrap();
+            symlink("missing.env", dir.path().join("second.env")).unwrap();
+            assert_eq!(
+                leads_to(&dir.path().join("first.env")),
+                Some(real(&dir).join("missing.env"))
+            );
+        }
+
+        #[test]
+        fn a_link_into_a_missing_folder_leads_there() {
+            let dir = tempfile::tempdir().unwrap();
+            symlink("nowhere/new.env", dir.path().join("alias.env")).unwrap();
+            assert_eq!(
+                leads_to(&dir.path().join("alias.env")),
+                Some(real(&dir).join("nowhere/new.env"))
+            );
+        }
+
+        /// `first` -> link1 -> ... -> link{n-1} -> real.env: `n` links to follow.
+        fn chain(dir: &tempfile::TempDir, n: usize) -> PathBuf {
+            fs::write(dir.path().join("real.env"), "A=1").unwrap();
+            for i in (0..n).rev() {
+                let target = if i + 1 == n {
+                    "real.env".to_string()
+                } else {
+                    format!("link{}", i + 1)
+                };
+                symlink(target, dir.path().join(format!("link{i}"))).unwrap();
+            }
+            dir.path().join("link0")
+        }
+
+        #[test]
+        fn forty_links_are_followed() {
+            let dir = tempfile::tempdir().unwrap();
+            let first = chain(&dir, 40);
+            assert_eq!(leads_to(&first), Some(real(&dir).join("real.env")));
+        }
+
+        #[test]
+        fn forty_one_links_are_too_many() {
+            let dir = tempfile::tempdir().unwrap();
+            let first = chain(&dir, 41);
+            assert_eq!(leads_to(&first), None);
+        }
+
+        #[test]
+        fn links_in_a_loop_lead_nowhere() {
+            let dir = tempfile::tempdir().unwrap();
+            symlink("b.env", dir.path().join("a.env")).unwrap();
+            symlink("a.env", dir.path().join("b.env")).unwrap();
+            assert_eq!(leads_to(&dir.path().join("a.env")), None);
+        }
     }
 }

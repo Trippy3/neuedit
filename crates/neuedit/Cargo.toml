@@ -36,6 +36,8 @@ gpui-kit = { version = "=1.0.0", features = [
 ] }
 gpui-webview = "=1.0.0"
 merman = "=0.12.4"
+# Already built for gpui-component; watches open files for outside changes.
+notify = "9.0.0"
 wry = "0.57.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]

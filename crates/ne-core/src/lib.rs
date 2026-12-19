@@ -8,6 +8,7 @@ pub mod document;
 #[cfg(unix)]
 pub mod instance;
 pub mod kind;
+pub mod outside;
 pub mod serve;
 pub mod shortcut;
 pub mod tabs;

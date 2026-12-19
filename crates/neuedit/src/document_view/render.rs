@@ -5,12 +5,13 @@ use std::path::Path;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::Editor;
 use gpui_kit::component::text::TextView;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
-use super::{DocumentView, file_name};
+use super::{DiskStatus, DocumentView, file_name};
 use crate::actions::ToggleTheme;
 use crate::{mermaid::MermaidPlugin, timing};
 
@@ -39,7 +40,7 @@ impl DocumentView {
                         this.child(unsaved_dot(cx))
                     })
                     .when(!self.in_tabs, |this| {
-                        this.child(div().truncate().child(name))
+                        this.child(name_label("name", name, &self.disk, cx))
                     }),
             )
             .when(self.kind.renderable() && self.opened.is_ok(), |this| {
@@ -132,6 +133,26 @@ pub fn unsaved_dot(cx: &App) -> Div {
         .size(px(6.))
         .rounded_full()
         .bg(cx.theme().warning)
+}
+
+/// The file name, marked when the file on disk has moved on: struck through when it
+/// was deleted, in the warning color when it changed. Hovering it tells what happened.
+pub fn name_label(
+    id: impl Into<ElementId>,
+    name: String,
+    disk: &DiskStatus,
+    cx: &App,
+) -> Stateful<Div> {
+    let label = div().id(id).min_w_0().truncate().child(name);
+    let label = match disk {
+        DiskStatus::InSync => label,
+        DiskStatus::Deleted => label.line_through().text_color(cx.theme().muted_foreground),
+        DiskStatus::Changed | DiskStatus::Unreadable(_) => label.text_color(cx.theme().warning),
+    };
+    match disk.note() {
+        Some(note) => label.tooltip(move |window, cx| Tooltip::new(note.clone()).build(window, cx)),
+        None => label,
+    }
 }
 
 /// Images resolve against the document's folder; remote and data URLs pass through.

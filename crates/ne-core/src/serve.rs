@@ -49,6 +49,29 @@ pub fn resolve(root: &Path, request_path: &str) -> Result<PathBuf, Refusal> {
     Ok(path)
 }
 
+/// Whether a request asks for the page itself: `page_name`, the name it was loaded as
+/// ([`url_for`]). What that name now leads to on disk does not matter, as the page's own
+/// bytes are the ones its document holds. A dotfile is never the page, as [`resolve`]
+/// refuses it.
+pub fn is_page(request_path: &str, page_name: &str) -> bool {
+    let Some(decoded) = percent_decode(request_path) else {
+        return false;
+    };
+    let relative = decoded.trim_start_matches('/');
+    relative == page_name && check_components(Path::new(relative)).is_ok()
+}
+
+/// Whether the file `path` may be shown as a page: an HTML file by its own name, not a
+/// dotfile. As the page is then served from memory under that name ([`is_page`]), this
+/// is checked when its bytes are taken, which is where [`resolve`] would refuse a data
+/// file (a link named `.html` may lead to one).
+pub fn may_be_page(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    !name.starts_with('.') && mime(path).is_some_and(|mime| mime.starts_with("text/html"))
+}
+
 fn check_components(relative: &Path) -> Result<(), Refusal> {
     for component in relative.components() {
         match component {
@@ -185,6 +208,42 @@ mod tests {
         fs::write(root.join(".git/secret.css"), "").unwrap();
         std::os::unix::fs::symlink(root.join(".git/secret.css"), root.join("style.css")).unwrap();
         assert_eq!(resolve(&root, "/style.css"), Err(Refusal::Dotfile));
+    }
+
+    #[test]
+    fn the_page_is_known_by_the_name_it_was_loaded_as() {
+        let name = "週次レポート 1.html";
+        let url = url_for(name);
+        let path = url.strip_prefix("neuedit://localhost").unwrap();
+        assert!(is_page(path, name));
+        assert!(is_page("/main.html", "main.html"));
+        // Nothing on disk is consulted: the file may be gone, or lead elsewhere.
+        assert!(is_page("/gone.html", "gone.html"));
+    }
+
+    #[test]
+    fn other_requests_are_not_the_page() {
+        assert!(!is_page("/other.html", "main.html"));
+        assert!(!is_page("/sub/main.html", "main.html"));
+        assert!(!is_page("/./main.html", "main.html"));
+        assert!(!is_page("/main.html/", "main.html"));
+        assert!(!is_page("/main.htm", "main.html"));
+        assert!(!is_page("/%E3%81", "main.html"));
+        // A dotfile page stays refused, as `resolve` refuses it.
+        assert!(!is_page("/.secret.html", ".secret.html"));
+    }
+
+    #[test]
+    fn only_html_files_may_be_pages() {
+        assert!(may_be_page(Path::new("/site/main.html")));
+        assert!(may_be_page(Path::new("/site/REPORT.HTM")));
+        assert!(may_be_page(Path::new("/site/週次レポート 1.html")));
+        assert!(!may_be_page(Path::new("/site/data.json")));
+        assert!(!may_be_page(Path::new("/site/data.txt")));
+        assert!(!may_be_page(Path::new("/site/main")));
+        assert!(!may_be_page(Path::new("/site/main.html.env")));
+        assert!(!may_be_page(Path::new("/site/.secret.html")));
+        assert!(!may_be_page(Path::new("/")));
     }
 
     #[test]

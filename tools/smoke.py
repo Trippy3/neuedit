@@ -8,7 +8,7 @@ with XTest only while Neu Edit's window is the active one, so a focus mix-up sto
 the run instead of typing into another application. The app runs without an input
 method (XMODIFIERS=@im=none) so keys arrive as typed.
 """
-import ctypes, os, re, shutil, signal, subprocess, sys, tempfile, time
+import ctypes, os, re, select, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,6 +52,10 @@ html, body { margin: 0; height: 100%; background: #ff0000; }
 @media (prefers-color-scheme: dark) { html, body { background: #0000ff; } }
 </style><p>color</p>"""
 RED, BLUE = 0xFF0000, 0x0000FF
+GREEN_PAGE = """<!doctype html><meta charset="utf-8"><style>
+html, body { margin: 0; height: 100%; background: #00ff00; }
+</style><p>green</p>"""
+GREEN = 0x00FF00
 
 # A page whose own script tries to open a browser through IPC, without the token.
 IPC_PAGE = """<!doctype html><meta charset="utf-8"><p>ipc</p><script>
@@ -199,6 +203,37 @@ class App:
         button = [x for x in marks if x >= right - 14]
         return (min(button) + max(button)) // 2, 17
 
+    def size(self):
+        info = subprocess.run(["xwininfo", "-id", hex(self.win)], capture_output=True, text=True).stdout
+        return (int(re.search(r"Width:\s+(\d+)", info).group(1)),
+                int(re.search(r"Height:\s+(\d+)", info).group(1)))
+
+    def button_after_default(self):
+        """Where to click the prompt button right of the default one. The default button
+        is the longest run of one color in the card that is not the card itself and is
+        filled: the same color 4px above and below (the other buttons' 1px borders are
+        not). Text is short. The next button starts 8px after it."""
+        width, height = self.size()
+        left, top = width // 2 - 210, height // 2 - 120
+        card = self.pixel(width // 2, height // 2)
+        best = (0, 0, 0)  # run length, right end, y
+        for y in range(top, top + 240, 2):
+            row = self.row(y, left, 420)
+            above, below = None, None
+            start = 0
+            for x in range(1, 421):
+                if x == 420 or row[x] != row[start]:
+                    run = x - start
+                    if row[start] not in (card, None) and run < 300 and run > best[0]:
+                        if above is None:
+                            above, below = self.row(y - 4, left, 420), self.row(y + 4, left, 420)
+                        inside = min(start + 2, 419)
+                        if above[inside] == row[start] == below[inside]:
+                            best = (run, left + x - 1, y)
+                    start = x
+        run, right, y = best
+        return (right + 8 + 20, y) if run >= 40 else None
+
     def title_has(self, text):
         return any(text in title for title in window_titles())
 
@@ -297,8 +332,9 @@ def main():
 
         # 3. A file changed by another program is not overwritten silently.
         app = App(d, env)
-        env.write_bytes(b"CHANGED=1\n")
         app.keys("z")
+        env.write_bytes(b"CHANGED=1\n")
+        time.sleep(0.6)
         app.keys("Control_L", "s")
         time.sleep(0.5)
         results.append(check("outside changes are not overwritten", env.read_bytes() == b"CHANGED=1\n"))
@@ -592,7 +628,7 @@ def main():
         code, _ = run_ne(b)
         time.sleep(0.5)
         results.append(check("a handed-over file does not take the tab behind an open prompt",
-                             code == 0 and app.win in windows_titled("• a.env — Neu Edit")
+                             code == 0 and app.win in windows_titled("• a.env（外部で変更） — Neu Edit")
                              and len(windows_titled("b.env — Neu Edit")) == 1,
                              f"exit {code}"))
         app.stop()
@@ -629,6 +665,8 @@ def main():
         results.append(check("the preview follows a theme change made in another tab",
                              app.pixel(300, 300) == BLUE, repr(app.pixel(300, 300))))
         app.stop()
+
+        results += outside_changes(d, work)
     finally:
         for app in RUNNING:
             app.stop()
@@ -636,6 +674,612 @@ def main():
         shutil.rmtree(INSTANCE_DIR, ignore_errors=True)
     print(f"{sum(results)}/{len(results)} passed")
     sys.exit(0 if all(results) else 1)
+
+
+def outside_changes(d, work):
+    """Stage 2c: files other programs change while they are open."""
+    results = []
+    a = work / "a.env"
+    settle = 0.6  # the watcher waits 100ms for writes to settle, then reads
+
+    # 25. An unedited file takes what another program wrote, and stays in sync: an edit
+    # made after it saves without asking.
+    a.write_bytes(b"A=1\n")
+    app = App(d, a)
+    a.write_bytes(b"A=2\n")
+    time.sleep(settle)
+    results.append(check("an unedited file changed outside shows no mark", app.title_has("a.env — Neu Edit")
+                         and not app.title_has("外部")))
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("an unedited file reloads what another program wrote", a.read_bytes() == b"xA=2\n",
+                         repr(a.read_bytes())))
+    time.sleep(settle)
+    results.append(check("its own save does not mark the file", app.title_has("a.env — Neu Edit")
+                         and not app.title_has("外部")))
+
+    # 26. A file replaced by renaming a new one over it (as many programs save).
+    temporary = work / ".a.env.tmp"
+    temporary.write_bytes(b"A=3\n")
+    os.replace(temporary, a)
+    time.sleep(settle)
+    app.keys("Control_L", "Home")
+    app.keys("y")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("a file replaced by rename reloads", a.read_bytes() == b"yA=3\n", repr(a.read_bytes())))
+
+    # 27. Edited, then changed outside: the edits stay, the title says so, and saving
+    # asks. The second answer drops the edits and shows the file.
+    app.keys("Control_L", "Home")
+    app.keys("z")
+    a.write_bytes(b"A=4\n")
+    time.sleep(settle)
+    results.append(check("edits under an outside change are kept and marked",
+                         app.title_has("• a.env（外部で変更） — Neu Edit")))
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    button = app.button_after_default()
+    if button:
+        app.click(*button)
+    time.sleep(0.5)
+    results.append(check("\"discard edits and reload\" leaves the file and clears the marks",
+                         button is not None and a.read_bytes() == b"A=4\n" and app.title_has("a.env — Neu Edit")
+                         and not app.title_has("外部"), f"button {button}, {a.read_bytes()!r}"))
+    app.keys("Control_L", "Home")
+    app.keys("w")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("…and shows what the other program wrote", a.read_bytes() == b"wA=4\n",
+                         repr(a.read_bytes())))
+
+    # 28. Overwriting, the default answer.
+    app.keys("Control_L", "Home")
+    app.keys("v")
+    a.write_bytes(b"A=5\n")
+    time.sleep(settle)
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    app.keys("Return")
+    time.sleep(0.5)
+    results.append(check("overwriting saves the edits over the outside change",
+                         a.read_bytes() == b"vwA=4\n" and app.title_has("a.env — Neu Edit")
+                         and not app.title_has("外部"), repr(a.read_bytes())))
+
+    # 29. Undoing back to the file as read, after it changed outside: now it reloads.
+    app.keys("Control_L", "Home")
+    app.keys("u")
+    a.write_bytes(b"A=6\n")
+    time.sleep(settle)
+    app.keys("Control_L", "z")
+    time.sleep(settle)
+    results.append(check("undoing the edits under an outside change reloads", app.title_has("a.env — Neu Edit")
+                         and not app.title_has("外部")))
+    app.keys("Control_L", "Home")
+    app.keys("t")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("…the file as the other program wrote it", a.read_bytes() == b"tA=6\n",
+                         repr(a.read_bytes())))
+
+    # 30. Deleted: the tab stays, marked; the file coming back clears the mark.
+    a.unlink()
+    time.sleep(settle)
+    results.append(check("a deleted file keeps its window, marked", app.proc.poll() is None
+                         and app.title_has("a.env（削除済み） — Neu Edit")))
+    a.write_bytes(b"A=7\n")
+    time.sleep(settle)
+    app.keys("Control_L", "Home")
+    app.keys("s")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("a file that comes back reloads", a.read_bytes() == b"sA=7\n"
+                         and not app.title_has("削除"), repr(a.read_bytes())))
+
+    # 31. Not UTF-8: not taken in, marked.
+    a.write_bytes(b"A=\xff\n")
+    time.sleep(settle)
+    results.append(check("a change that is not UTF-8 is marked, not reloaded", app.proc.poll() is None
+                         and app.title_has("a.env（外部で変更） — Neu Edit")))
+    app.stop()
+
+    # 32. HTML: the shown page reloads; a hidden one reloads when its tab is selected.
+    color = work / "watch.html"
+    color.write_text(COLOR_PAGE, encoding="utf-8")
+    a.write_bytes(b"A=1\n")
+    app = App(d, color, title="watch.html — Neu Edit")
+    time.sleep(1.0)
+    color.write_text(GREEN_PAGE, encoding="utf-8")
+    time.sleep(1.0)
+    results.append(check("the shown HTML page reloads", app.pixel(300, 300) == GREEN, repr(app.pixel(300, 300))))
+    app.stop()
+    color.write_text(COLOR_PAGE, encoding="utf-8")
+    app = App(d, a, color, title="watch.html — Neu Edit")
+    time.sleep(1.0)
+    app.keys("Control_L", "Tab")
+    color.write_text(GREEN_PAGE, encoding="utf-8")
+    time.sleep(1.0)
+    hidden = app.pixel(300, 300)
+    app.keys("Control_L", "Tab")
+    time.sleep(1.0)
+    results.append(check("a hidden HTML page reloads when its tab is selected",
+                         hidden is not None and hidden != GREEN and app.pixel(300, 300) == GREEN,
+                         f"{hidden!r} -> {app.pixel(300, 300)!r}"))
+    app.stop()
+    results += outside_changes_more(d, work)
+    return results
+
+
+libc = ctypes.CDLL(None, use_errno=True)
+IN_CLOSE_NOWRITE = 0x10
+
+
+def when_read(path, action):
+    """Run `action` right after something first reads `path` (closes it unwritten), from
+    a thread; returns the thread."""
+    fd = libc.inotify_init1(0)
+    libc.inotify_add_watch(fd, str(path).encode(), IN_CLOSE_NOWRITE)
+
+    def wait_and_act():
+        try:
+            if select.select([fd], [], [], 10)[0]:
+                os.read(fd, 4096)
+                action()
+        finally:
+            os.close(fd)
+
+    thread = threading.Thread(target=wait_and_act)
+    thread.start()
+    return thread
+
+
+def write_when_read(path, data):
+    """Write `data` to `path` right after something first reads it; returns the thread."""
+    return when_read(path, lambda: path.write_bytes(data))
+
+
+def replace_link(link, target):
+    """Point the symbolic link `link` at `target` in one step, as `ln -sfn` does not."""
+    temporary = link.with_name(f".{link.name}.tmp")
+    temporary.unlink(missing_ok=True)
+    temporary.symlink_to(target)
+    os.replace(temporary, link)
+
+
+def outside_changes_more(d, work):
+    """Stage 2c, after review: the gap before watching, folders and links that change."""
+    results = []
+    settle = 0.6
+    a = work / "a.env"
+
+    # 33. An unedited file another program deleted: Ctrl+S makes it again (after asking).
+    a.write_bytes(b"A=1\n")
+    app = App(d, a)
+    a.unlink()
+    time.sleep(settle)
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    app.keys("Return")
+    time.sleep(0.5)
+    results.append(check("Ctrl+S makes a deleted, unedited file again", a.exists() and a.read_bytes() == b"A=1\n"
+                         and app.title_has("a.env — Neu Edit") and not app.title_has("削除"),
+                         repr(a.read_bytes() if a.exists() else None)))
+    app.stop()
+
+    # 34. Changed between being read and being watched: still taken in.
+    for attempt in range(2):
+        a.write_bytes(b"A=1\n")
+        writer = write_when_read(a, b"B=22\n")
+        app = App(d, a)
+        writer.join()
+        time.sleep(settle)
+        app.keys("Control_L", "Home")
+        app.keys("x")
+        app.keys("Control_L", "s")
+        time.sleep(0.5)
+        results.append(check(f"a change made just after opening is taken in ({attempt + 1})",
+                             a.read_bytes() == b"xB=22\n", repr(a.read_bytes())))
+        app.stop()
+
+    # 35. The folder deleted and made again, then moved away and back: watched again.
+    sub = work / "sub"
+    shutil.rmtree(sub, ignore_errors=True)
+    sub.mkdir()
+    b = sub / "b.env"
+    b.write_bytes(b"B=1\n")
+    app = App(d, b)
+    b.unlink()
+    sub.rmdir()
+    time.sleep(settle)
+    results.append(check("a file whose folder was deleted is marked deleted", app.title_has("b.env（削除済み）")))
+    sub.mkdir()
+    b.write_bytes(b"B=22\n")
+    time.sleep(1.6)  # folders without a watch are tried again every second
+    results.append(check("…and reloads when the folder and file come back", app.title_has("b.env — Neu Edit")
+                         and not app.title_has("削除")))
+    b.write_bytes(b"B=333\n")
+    time.sleep(settle)
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("…and the folder is watched again", b.read_bytes() == b"xB=333\n", repr(b.read_bytes())))
+    away = work / "sub-away"
+    shutil.rmtree(away, ignore_errors=True)
+    sub.rename(away)
+    time.sleep(settle)
+    moved = app.title_has("b.env（削除済み）")
+    away.rename(sub)
+    time.sleep(1.6)
+    b.write_bytes(b"B=4444\n")
+    time.sleep(settle)
+    app.keys("Control_L", "Home")
+    app.keys("y")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("a folder moved away and back is watched again", moved and b.read_bytes() == b"yB=4444\n",
+                         f"marked {moved}, {b.read_bytes()!r}"))
+    app.stop()
+
+    # 36. A symbolic link replaced by another file under unsaved edits: marked.
+    real = work / "real.env"
+    alias = work / "alias.env"
+    real.write_bytes(b"R=1\n")
+    alias.unlink(missing_ok=True)
+    alias.symlink_to(real)
+    app = App(d, alias)
+    app.keys("Control_L", "Home")
+    app.keys("z")
+    alias.unlink()
+    alias.write_bytes(b"OTHER=1\n")
+    time.sleep(settle)
+    results.append(check("a link replaced under edits is marked", app.title_has("• alias.env（外部で変更） — Neu Edit")))
+    app.stop()
+
+    # 37. A link pointed at a file in another folder: followed, and that file watched.
+    other = work / "other"
+    other.mkdir(exist_ok=True)
+    real2 = other / "real2.env"
+    real2.write_bytes(b"T=1\n")
+    alias.unlink()
+    alias.symlink_to(real)
+    app = App(d, alias)
+    replace_link(alias, real2)
+    time.sleep(settle)
+    real2.write_bytes(b"T=22\n")
+    time.sleep(settle)
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("a link pointed elsewhere is followed, and its new file watched",
+                         real2.read_bytes() == b"xT=22\n" and real.read_bytes() == b"R=1\n",
+                         f"{real2.read_bytes()!r}, {real.read_bytes()!r}"))
+    code, _ = run_ne(real2)
+    time.sleep(0.5)
+    results.append(check("…and naming that file selects its tab", code == 0 and app.title_has("alias.env — Neu Edit")
+                         and not app.title_has("real2.env"), f"exit {code}"))
+    app.stop()
+
+    # 38. An HTML link pointed at a page in another folder: the preview shows that page.
+    (work / "pages1").mkdir(exist_ok=True)
+    (work / "pages2").mkdir(exist_ok=True)
+    page1 = work / "pages1" / "page.html"
+    page2 = work / "pages2" / "page2.html"
+    page1.write_text(COLOR_PAGE, encoding="utf-8")
+    page2.write_text(GREEN_PAGE, encoding="utf-8")
+    link = work / "link.html"
+    link.unlink(missing_ok=True)
+    link.symlink_to(page1)
+    app = App(d, link, title="link.html — Neu Edit")
+    time.sleep(1.0)
+    before = app.pixel(300, 300)
+    replace_link(link, page2)
+    time.sleep(1.5)
+    after = app.pixel(300, 300)
+    results.append(check("an HTML link pointed at another folder shows the new page",
+                         before == RED and after == GREEN, f"{before!r} -> {after!r}"))
+    app.stop()
+
+    # 39. The same under unsaved edits: the page stays until the edits are dropped.
+    replace_link(link, page1)
+    app = App(d, link, title="link.html — Neu Edit")
+    time.sleep(1.0)
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    app.keys("Control_L", "e")
+    time.sleep(0.5)
+    replace_link(link, page2)
+    time.sleep(1.5)
+    kept = app.pixel(300, 300)
+    results.append(check("an HTML link moved under edits keeps the page shown, marked",
+                         kept == RED and app.title_has("• link.html（外部で変更） — Neu Edit"), repr(kept)))
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    button = app.button_after_default()
+    if button:
+        app.click(*button)
+    time.sleep(1.5)
+    after = app.pixel(300, 300)
+    results.append(check("…and dropping the edits shows the new page", button is not None and after == GREEN
+                         and app.title_has("link.html — Neu Edit") and not app.title_has("外部"),
+                         f"button {button}, {after!r}"))
+    app.stop()
+
+    # 40. A link moved to a page that is not UTF-8: not shown, marked.
+    (work / "pages3").mkdir(exist_ok=True)
+    page3 = work / "pages3" / "page3.html"
+    page3.write_bytes(GREEN_PAGE.encode() + b"\xff")
+    replace_link(link, page1)
+    app = App(d, link, title="link.html — Neu Edit")
+    time.sleep(1.0)
+    replace_link(link, page3)
+    time.sleep(1.5)
+    kept = app.pixel(300, 300)
+    results.append(check("an HTML link moved to a page that is not UTF-8 keeps the page shown, marked",
+                         kept == RED and app.title_has("link.html（外部で変更） — Neu Edit"), repr(kept)))
+    app.stop()
+
+    # 41. A link moved to a file not made yet, in a folder that is there and one that is
+    # not: the file is taken in once it is made, and watched from then on.
+    old_file = work / "old.env"
+    old_file.write_bytes(b"O=1\n")
+    entry = work / "entry.env"
+    entry.unlink(missing_ok=True)
+    entry.symlink_to(old_file)
+    later = work / "later"
+    shutil.rmtree(later, ignore_errors=True)
+    later.mkdir()
+    app = App(d, entry)
+    replace_link(entry, later / "new.env")
+    time.sleep(settle)
+    missing = app.title_has("entry.env（削除済み）")
+    (later / "new.env").write_bytes(b"N=1\n")
+    time.sleep(settle)
+    made = app.title_has("entry.env — Neu Edit") and not app.title_has("削除")
+    (later / "new.env").write_bytes(b"N=22\n")
+    time.sleep(settle)
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("a link moved to a file not made yet takes it in once made",
+                         missing and made and (later / "new.env").read_bytes() == b"xN=22\n",
+                         f"marked {missing}, then clear {made}, {(later / 'new.env').read_bytes()!r}"))
+    later2 = work / "later2"
+    shutil.rmtree(later2, ignore_errors=True)
+    replace_link(entry, later2 / "new.env")
+    time.sleep(settle)
+    missing = app.title_has("entry.env（削除済み）")
+    later2.mkdir()
+    (later2 / "new.env").write_bytes(b"M=1\n")
+    time.sleep(1.6)  # the folder is watched on the next try, within a second
+    app.keys("Control_L", "Home")
+    app.keys("y")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("…and one in a folder not made yet", missing and (later2 / "new.env").read_bytes() == b"yM=1\n",
+                         f"marked {missing}, {(later2 / 'new.env').read_bytes()!r}"))
+    app.stop()
+
+    # 42. A hidden page taken in, then changed to something not UTF-8: shown again, it
+    # shows what the document took, not the file it refused.
+    main_page = work / "main.html"
+    main_page.write_text(COLOR_PAGE, encoding="utf-8")
+    a.write_bytes(b"A=1\n")
+    app = App(d, a, main_page, title="main.html — Neu Edit")
+    time.sleep(1.0)
+    app.keys("Control_L", "Tab")
+    main_page.write_text(COLOR_PAGE + "<!-- taken -->", encoding="utf-8")
+    time.sleep(1.0)
+    main_page.write_bytes(GREEN_PAGE.encode() + b"\xff")
+    time.sleep(1.0)
+    app.keys("Control_L", "Tab")
+    time.sleep(1.0)
+    shown = app.pixel(300, 300)
+    results.append(check("a hidden page shows what was taken in, not a change refused later",
+                         shown == RED and app.title_has("main.html（外部で変更） — Neu Edit"), repr(shown)))
+    app.stop()
+
+    # 43. A link that leads nowhere, named again: the open tab is selected, both after
+    # the watch told the document and before.
+    origin = work / "origin.txt"
+    origin.write_bytes(b"origin\n")
+    go = work / "go.txt"
+    go.unlink(missing_ok=True)
+    go.symlink_to(origin)
+    app = App(d, go)
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    replace_link(go, work / "missing.txt")
+    time.sleep(settle)
+    code, _ = run_ne(go)
+    time.sleep(0.5)
+    results.append(check("a broken link named again selects its tab", code == 0
+                         and app.title_has("• go.txt（削除済み） — Neu Edit"), f"exit {code}"))
+    replace_link(go, work / "missing2.txt")
+    code, _ = run_ne(go)
+    time.sleep(0.5)
+    results.append(check("…also before the watch tells it the link moved", code == 0
+                         and app.title_has("• go.txt"), f"exit {code}"))
+    app.stop()
+
+    # 44, 45. A hidden page taken in, then replaced by a link to a page that is not UTF-8,
+    # or deleted: shown again, it shows what the document took. The page is known by its
+    # URL, not by the file that URL now leads to.
+    other_page = work / "other.html"
+    other_page.write_bytes(GREEN_PAGE.encode() + b"\xff")
+    for name, change, mark in [
+        ("replaced by a link", lambda: replace_link(main_page, other_page), "外部で変更"),
+        ("deleted", main_page.unlink, "削除済み"),
+    ]:
+        main_page.unlink(missing_ok=True)
+        main_page.write_text(COLOR_PAGE, encoding="utf-8")
+        app = App(d, a, main_page, title="main.html — Neu Edit")
+        time.sleep(1.0)
+        app.keys("Control_L", "Tab")
+        main_page.write_text(COLOR_PAGE + "<!-- taken -->", encoding="utf-8")
+        time.sleep(1.0)
+        change()
+        time.sleep(1.0)
+        app.keys("Control_L", "Tab")
+        time.sleep(1.0)
+        shown = app.pixel(300, 300)
+        results.append(check(f"a hidden page {name} shows what was taken in",
+                             shown == RED and app.title_has(f"main.html（{mark}） — Neu Edit"), repr(shown)))
+        app.stop()
+
+    # 46. A link that came to lead to a file open in another tab: naming that file selects
+    # its own tab, not the link's.
+    new_file = work / "new.txt"
+    new_file.write_bytes(b"new\n")
+    replace_link(go, origin)
+    app = App(d, go, new_file, title="new.txt — Neu Edit")
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    time.sleep(0.3)
+    edited = app.title_has("• new.txt — Neu Edit")
+    app.keys("Control_L", "Tab")
+    time.sleep(0.3)
+    replace_link(go, new_file)
+    time.sleep(settle)
+    on_link = app.title_has("go.txt — Neu Edit")
+    code, _ = run_ne(new_file)
+    time.sleep(0.5)
+    results.append(check("a file that a link came to lead to selects its own tab",
+                         edited and on_link and code == 0 and app.title_has("• new.txt — Neu Edit"),
+                         f"edited {edited}, on the link {on_link}, exit {code}"))
+    app.stop()
+
+    # 47, 48. A link named `.html` that leads to a data file is not shown as a page:
+    # neither when opened, nor when it comes to lead there while a page is shown.
+    data = work / "data.json"
+    data.write_text(COLOR_PAGE, encoding="utf-8")
+    shown_page = work / "shown.html"
+    shown_page.unlink(missing_ok=True)
+    shown_page.symlink_to(data)
+    app = App(d, shown_page)
+    time.sleep(1.0)
+    shown = app.pixel(300, 300)
+    results.append(check("a page link that leads to a data file is not shown",
+                         shown is not None and shown != RED, repr(shown)))
+    # 49. Named on its own, that data file opens in a tab of its own.
+    code, _ = run_ne(data)
+    time.sleep(0.8)
+    results.append(check("…and the data file named on its own opens in its own tab",
+                         code == 0 and app.title_has("data.json — Neu Edit"), f"exit {code}"))
+    app.stop()
+    real_page = work / "real.html"
+    real_page.write_text(COLOR_PAGE, encoding="utf-8")
+    data.write_text(GREEN_PAGE, encoding="utf-8")
+    replace_link(shown_page, real_page)
+    app = App(d, shown_page)
+    time.sleep(1.0)
+    before = app.pixel(300, 300)
+    replace_link(shown_page, data)
+    time.sleep(1.5)
+    after = app.pixel(300, 300)
+    results.append(check("…nor once the link comes to lead to one", before == RED and after == RED
+                         and app.title_has("shown.html（外部で変更） — Neu Edit"), f"{before!r} → {after!r}"))
+    # 50. That data file named on its own opens in a tab of its own too.
+    code, _ = run_ne(data)
+    time.sleep(0.8)
+    results.append(check("…and the data file it came to lead to opens in its own tab",
+                         code == 0 and app.title_has("data.json — Neu Edit"), f"exit {code}"))
+    app.stop()
+
+    results += saving_through_moved_links(d, work)
+    return results
+
+
+def saving_through_moved_links(d, work):
+    """Stage 2c, 7th review: what a page saves to, and what it is made from, when its
+    link moves."""
+    return saving_to_moved_links(d, work) + making_pages_of_moved_links(d, work)
+
+
+def edited_page_led_to_data(d, work):
+    """Open an HTML link, edit it, and point the link at a data file holding the bytes
+    the page was read from. Returns the app and the data file."""
+    keep = work / "keep.html"
+    same = work / "same.json"
+    keep.write_text('"<p>same</p>"', encoding="utf-8")
+    same.write_text('"<p>same</p>"', encoding="utf-8")
+    edited_page = work / "edited.html"
+    edited_page.unlink(missing_ok=True)
+    edited_page.symlink_to(keep)
+    app = App(d, edited_page)
+    time.sleep(1.0)
+    app.keys("Control_L", "e")
+    app.keys("x")
+    replace_link(edited_page, same)
+    time.sleep(0.6)
+    return app, same
+
+
+def saving_to_moved_links(d, work):
+    """51, 52. Neither Ctrl+S nor "save and close" writes a data file an edited page's
+    link came to lead to, holding the same bytes; the edits stay."""
+    results = []
+    app, same = edited_page_led_to_data(d, work)
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    untouched = same.read_bytes() == b'"<p>same</p>"'
+    if untouched:
+        app.keys("Return")  # the report
+        time.sleep(0.5)
+    results.append(check("saving a page whose link leads to a data file leaves it alone",
+                         untouched and app.title_has("• edited.html"), repr(same.read_bytes())))
+    app.stop()
+
+    app, same = edited_page_led_to_data(d, work)
+    app.keys("Control_L", "w")
+    time.sleep(0.5)
+    app.keys("Return")  # save and close
+    time.sleep(0.5)
+    kept = app.wait(1) is None
+    if kept:
+        app.keys("Return")  # the report
+        time.sleep(0.5)
+    results.append(check("…and so does saving it to close, which keeps the tab and its edits",
+                         same.read_bytes() == b'"<p>same</p>"' and kept and app.title_has("• edited.html"),
+                         f"open {kept}, {same.read_bytes()!r}"))
+    app.stop()
+    return results
+
+
+def making_pages_of_moved_links(d, work):
+    """53. A link that moves to a data file right after the page is read, then back: the
+    page shows what was read, is watched, and takes the next change. The page is large,
+    so that the link moves before the page is made."""
+    results = []
+    big = work / "big.html"
+    big.write_text(COLOR_PAGE + "<!--" + "x" * 6_000_000 + "-->", encoding="utf-8")
+    moved = work / "moved.json"
+    moved.write_text('"x"', encoding="utf-8")
+    racing = work / "racing.html"
+    racing.unlink(missing_ok=True)
+    racing.symlink_to(big)
+    mover = when_read(big, lambda: replace_link(racing, moved))
+    app = App(d, racing)
+    mover.join()
+    time.sleep(1.0)
+    first = app.pixel(300, 300)
+    replace_link(racing, big)
+    time.sleep(1.5)
+    back = app.pixel(300, 300)
+    big.write_text(GREEN_PAGE, encoding="utf-8")
+    time.sleep(1.5)
+    changed = app.pixel(300, 300)
+    results.append(check("a link moved just after the page was read is followed back",
+                         first == RED and back == RED and changed == GREEN
+                         and app.title_has("racing.html — Neu Edit") and not app.title_has("外部"),
+                         f"{first!r}, {back!r}, {changed!r}"))
+    app.stop()
+    return results
 
 
 if __name__ == "__main__":

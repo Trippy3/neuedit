@@ -3,7 +3,7 @@
 use futures::channel::oneshot;
 use gpui_kit::*;
 
-use super::{DocumentView, file_name};
+use super::{DocumentView, file_name, save};
 
 impl DocumentView {
     /// Ask whether the tab may close. Resolves `true` right away without unsaved edits;
@@ -51,7 +51,10 @@ impl DocumentView {
             Ok(()) => true,
             Err(error) => {
                 self.report(
-                    &format!("保存できなかったので、閉じませんでした。{error}"),
+                    &format!(
+                        "保存できなかったので、閉じませんでした。{}",
+                        save::save_error_message(&error)
+                    ),
                     window,
                     cx,
                 );

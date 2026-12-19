@@ -11,13 +11,16 @@ use gpui_webview::WebView;
 use ne_core::disk::{self, OpenSize, Stamp};
 use ne_core::document::{self, Format};
 use ne_core::kind::{FileKind, Mode};
+use ne_core::serve;
 use ne_core::shortcut::Shortcut;
 
 mod close;
+mod outside;
 mod render;
-
-pub use render::unsaved_dot;
 mod save;
+
+pub use outside::DiskStatus;
+pub use render::{name_label, unsaved_dot};
 
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
 use crate::{html, theme, timing};
@@ -28,6 +31,24 @@ pub enum DocumentEvent {
     /// A prompt about this document opened (`true`) or closed. The window hides the
     /// selected tab's WebView meanwhile: the prompt is drawn in the window, beneath it.
     Prompt(bool),
+}
+
+/// How a path names a file, to find the file's document if it is open.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FileName {
+    /// The file it leads to (`disk::identity`).
+    pub identity: PathBuf,
+    /// The path itself, made absolute.
+    pub opened_by: PathBuf,
+}
+
+impl FileName {
+    pub fn of(path: &Path) -> Self {
+        Self {
+            identity: disk::identity(path),
+            opened_by: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+        }
+    }
 }
 
 pub fn file_name(path: &Path) -> String {
@@ -41,6 +62,14 @@ struct Opened {
     text: String,
     format: Format,
     stamp: Stamp,
+}
+
+/// Whether a document of `kind` may hold the file `file` (where its path leads): read
+/// it, be found as it, save to it. An HTML document only holds files it may show as a
+/// page, as it serves them as one (`serve::may_be_page`). Every place that takes a
+/// file from disk or writes one asks this, about the file it reads or writes.
+pub(super) fn may_hold(kind: FileKind, file: &Path) -> bool {
+    kind != FileKind::Html || serve::may_be_page(file)
 }
 
 fn open(path: &Path) -> Result<Opened, String> {
@@ -65,12 +94,27 @@ fn open(path: &Path) -> Result<Opened, String> {
 
 pub struct DocumentView {
     path: PathBuf,
+    /// `path` made absolute: the path the file was named by.
+    opened_by: PathBuf,
     /// The file's identity (`disk::identity`), to find a file that is already open.
+    /// Follows a symbolic link that comes to lead elsewhere.
     identity: PathBuf,
     kind: FileKind,
     mode: Mode,
     opened: Result<Opened, String>,
     dirty: bool,
+    /// The file on disk against the document, as last checked.
+    disk: DiskStatus,
+    /// Counts saves and reloads, so a check that read the file before one is discarded.
+    generation: u64,
+    /// The file's watch, while it is followed.
+    watch: Option<crate::disk_watch::WatchId>,
+    /// Asks this document's own watch task to check the file.
+    ping: Option<crate::disk_watch::Ping>,
+    /// A check came while text was being composed, and waits for it to end.
+    waits_for_ime: bool,
+    /// The file changed while the WebView was hidden: reload it when shown.
+    html_stale: bool,
     /// Whether the window shows a tab bar, which then carries the file name.
     in_tabs: bool,
     /// Whether this is the window's selected tab.
@@ -80,8 +124,13 @@ pub struct DocumentView {
     focus_handle: FocusHandle,
     text_view: Option<Entity<TextViewState>>,
     webview: Option<Entity<WebView>>,
-    /// The URL the preview was first loaded from, reloaded after saving.
+    /// The URL the preview was loaded from, reloaded after saving.
     html_url: Option<String>,
+    /// The page's own bytes as the document holds them, which the preview serves.
+    page: Option<html::PageBytes>,
+    /// The file (`identity`) the preview was made from. A link that moves on to another
+    /// file gets a new preview once the document takes that file.
+    preview_from: Option<PathBuf>,
     editor: Option<Entity<EditorState>>,
     subscriptions: Vec<Subscription>,
     tasks: Vec<Task<()>>,
@@ -91,15 +140,25 @@ pub struct DocumentView {
 impl DocumentView {
     pub fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let kind = FileKind::from_path(&path);
-        let opened = open(&path);
+        // Read by the file's own path, so what is read is the file it is known as. A link
+        // that moves meanwhile is followed on the check that comes with watching.
+        let identity = disk::identity(&path);
+        let opened = open(&identity);
         timing::mark("file_read");
         let mut this = Self {
-            identity: disk::identity(&path),
+            identity,
+            opened_by: std::path::absolute(&path).unwrap_or_else(|_| path.clone()),
             path,
             kind,
             mode: kind.initial_mode(),
             opened,
             dirty: false,
+            disk: DiskStatus::InSync,
+            generation: 0,
+            watch: None,
+            ping: None,
+            waits_for_ime: false,
+            html_stale: false,
             in_tabs: false,
             active: false,
             covered: false,
@@ -107,6 +166,8 @@ impl DocumentView {
             text_view: None,
             webview: None,
             html_url: None,
+            preview_from: None,
+            page: None,
             editor: None,
             subscriptions: Vec::new(),
             tasks: Vec::new(),
@@ -118,9 +179,25 @@ impl DocumentView {
                     let text = opened.text.clone();
                     this.text_view = Some(cx.new(|cx| TextViewState::markdown(text.as_str(), cx)));
                 }
+                FileKind::Html if !may_hold(kind, &this.identity) => {
+                    let name = this
+                        .identity
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy();
+                    this.opened = Err(format!("リンク先の {name} は HTML として表示できません。"));
+                }
                 FileKind::Html => {
-                    match html::build(&this.path, cx.theme().mode.is_dark(), window, cx) {
-                        Ok(preview) => this.show_preview(preview, window, cx),
+                    let page = html::PageBytes::new(document::encode(&opened.text, opened.format));
+                    let dark = cx.theme().mode.is_dark();
+                    // Made from the file read, not by following the link again.
+                    let file = this.identity.clone();
+                    match html::build(&file, page.clone(), dark, window, cx) {
+                        Ok(preview) => {
+                            this.show_preview(preview, window, cx);
+                            this.preview_from = Some(this.identity.clone());
+                            this.page = Some(page);
+                        }
                         Err(error) => this.opened = Err(format!("WebView を作れません: {error:#}")),
                     }
                 }
@@ -129,6 +206,9 @@ impl DocumentView {
                     this.focus_editor(window, cx);
                 }
             }
+        }
+        if this.opened.is_ok() {
+            this.follow_disk(window, cx);
         }
         // Shortcuts need a focused element; the view starts with nothing focused.
         if this.editor.is_none() {
@@ -141,8 +221,18 @@ impl DocumentView {
         &self.path
     }
 
-    pub fn identity(&self) -> &Path {
-        &self.identity
+    /// Whether this document was opened by the path `name` was given as. This counts on
+    /// its own for a link that moved on before the watch told this document.
+    pub fn opened_as(&self, name: &FileName) -> bool {
+        self.opened_by == name.opened_by
+    }
+
+    /// Whether this document is the file `name` leads to, and can show it. Two documents
+    /// can be: a link may come to lead to a file open in another tab. An HTML document
+    /// whose link leads to a file it may not show (`serve::may_be_page`) only follows
+    /// that file, waiting for the link to come back; named, the file opens on its own.
+    pub fn is_file(&self, name: &FileName) -> bool {
+        self.identity == name.identity && may_hold(self.kind, &self.identity)
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -249,6 +339,9 @@ impl DocumentView {
             }
         });
         self.subscriptions.push(subscription);
+        // Composing text sends no change event; its end shows only as a notify.
+        let subscription = cx.observe(&editor, |this, _, cx| this.on_editor_notify(cx));
+        self.subscriptions.push(subscription);
         self.editor = Some(editor);
     }
 
@@ -270,6 +363,11 @@ impl DocumentView {
         let dirty = *text != opened.text.as_str();
         if dirty != self.dirty {
             self.set_dirty(dirty, window, cx);
+            // Undone back to the file as read, while the file changed: now it can be
+            // reloaded.
+            if !dirty && self.disk != DiskStatus::InSync {
+                self.recheck_disk();
+            }
         }
     }
 
@@ -322,14 +420,20 @@ impl DocumentView {
 
     /// The one place that shows or hides the WebView: on screen only for the selected
     /// tab, in the rendered view, with no prompt covering the window.
-    fn refresh_webview(&self, cx: &mut Context<Self>) {
+    /// A page whose file changed while it was hidden is reloaded as it comes back.
+    fn refresh_webview(&mut self, cx: &mut Context<Self>) {
         let visible = self.active && self.mode == Mode::View && !self.covered;
+        let reload = visible && std::mem::take(&mut self.html_stale);
         if let Some(webview) = &self.webview {
             webview.update(cx, |webview, _| {
                 if visible {
-                    webview.show()
+                    webview.show();
                 } else {
-                    webview.hide()
+                    webview.hide();
+                }
+                // Reloading, unlike loading the URL again, keeps the scroll position.
+                if reload && let Err(error) = webview.raw().reload() {
+                    eprintln!("failed to reload the page: {error}");
                 }
             });
         }
