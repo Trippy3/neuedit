@@ -85,6 +85,23 @@ impl<T> Tabs<T> {
         Some(item)
     }
 
+    /// Move the tab at `from` to `to`, shifting the tabs between; the selection stays on
+    /// the tab it was on. Indexes out of range are ignored.
+    pub fn move_item(&mut self, from: usize, to: usize) {
+        let len = self.items.len();
+        if from >= len || to >= len || from == to {
+            return;
+        }
+        let item = self.items.remove(from);
+        self.items.insert(to, item);
+        self.active = self.active.map(|active| match active {
+            _ if active == from => to,
+            _ if from < active && active <= to => active - 1,
+            _ if to <= active && active < from => active + 1,
+            _ => active,
+        });
+    }
+
     pub fn position(&self, predicate: impl FnMut(&T) -> bool) -> Option<usize> {
         self.items.iter().position(predicate)
     }
@@ -136,6 +153,48 @@ mod tests {
         let mut tabs = self::tabs(&["a", "b", "c"], 0);
         tabs.remove(2);
         assert_eq!(tabs.active_item(), Some(&"a"));
+    }
+
+    fn names(tabs: &Tabs<&'static str>) -> Vec<&'static str> {
+        tabs.iter().copied().collect()
+    }
+
+    #[test]
+    fn a_moved_tab_takes_the_place_it_is_moved_to() {
+        let mut tabs = tabs(&["a", "b", "c", "d"], 0);
+        tabs.move_item(0, 2);
+        assert_eq!(names(&tabs), ["b", "c", "a", "d"]);
+        tabs.move_item(3, 0);
+        assert_eq!(names(&tabs), ["d", "b", "c", "a"]);
+        tabs.move_item(1, 1);
+        assert_eq!(names(&tabs), ["d", "b", "c", "a"]);
+    }
+
+    #[test]
+    fn the_selection_stays_on_the_same_tab_when_tabs_move() {
+        // The selected tab itself moves.
+        let mut tabs = tabs(&["a", "b", "c"], 0);
+        tabs.move_item(0, 2);
+        assert_eq!(tabs.active_item(), Some(&"a"));
+        // Another tab moves past it, either way.
+        let mut tabs = self::tabs(&["a", "b", "c"], 1);
+        tabs.move_item(0, 2);
+        assert_eq!(tabs.active_item(), Some(&"b"));
+        tabs.move_item(2, 0);
+        assert_eq!(tabs.active_item(), Some(&"b"));
+        // A move that does not cross it.
+        let mut tabs = self::tabs(&["a", "b", "c", "d"], 0);
+        tabs.move_item(2, 3);
+        assert_eq!(tabs.active_item(), Some(&"a"));
+    }
+
+    #[test]
+    fn moves_out_of_range_are_ignored() {
+        let mut tabs = tabs(&["a", "b"], 1);
+        tabs.move_item(2, 0);
+        tabs.move_item(0, 2);
+        assert_eq!(names(&tabs), ["a", "b"]);
+        assert_eq!(tabs.active_item(), Some(&"b"));
     }
 
     #[test]

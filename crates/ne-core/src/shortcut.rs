@@ -11,6 +11,8 @@ pub enum Shortcut {
     CloseTab,
     NextTab,
     PreviousTab,
+    /// Move the selected tab into a window of its own.
+    MoveToNewWindow,
 }
 
 /// A key pressed together with Ctrl (Cmd on macOS).
@@ -47,6 +49,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(Shortcut::PreviousTab, Key::Tab, true),
     bind(Shortcut::NextTab, Key::PageDown, false),
     bind(Shortcut::PreviousTab, Key::PageUp, false),
+    bind(Shortcut::MoveToNewWindow, Key::Char('n'), true),
 ];
 
 impl Binding {
@@ -134,6 +137,10 @@ mod tests {
             lookup(Key::PageUp, true, false, false),
             Some(Shortcut::PreviousTab)
         );
+        assert_eq!(
+            lookup(Key::Char('n'), true, true, false),
+            Some(Shortcut::MoveToNewWindow)
+        );
     }
 
     #[test]
@@ -144,6 +151,7 @@ mod tests {
         assert_eq!(lookup(Key::Char('e'), true, true, false), None);
         assert_eq!(lookup(Key::Char('e'), true, false, true), None);
         assert_eq!(lookup(Key::Tab, false, false, false), None);
+        assert_eq!(lookup(Key::Char('n'), true, false, false), None);
     }
 
     #[test]

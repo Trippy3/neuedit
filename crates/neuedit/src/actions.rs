@@ -11,7 +11,8 @@ actions!(
         Save,
         CloseTab,
         NextTab,
-        PreviousTab
+        PreviousTab,
+        MoveToNewWindow
     ]
 );
 
@@ -23,6 +24,7 @@ pub fn action_for(shortcut: Shortcut) -> Box<dyn Action> {
         Shortcut::CloseTab => Box::new(CloseTab),
         Shortcut::NextTab => Box::new(NextTab),
         Shortcut::PreviousTab => Box::new(PreviousTab),
+        Shortcut::MoveToNewWindow => Box::new(MoveToNewWindow),
     }
 }
 

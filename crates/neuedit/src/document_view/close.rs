@@ -44,8 +44,10 @@ impl DocumentView {
     }
 
     fn save_before_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Asked only about unsaved edits: with nothing to save them against, they stay.
         let Some(expected) = self.expected_on_disk() else {
-            return true;
+            self.report("保存できないので、閉じませんでした。", window, cx);
+            return false;
         };
         match self.write(expected, window, cx) {
             Ok(()) => true,

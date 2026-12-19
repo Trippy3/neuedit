@@ -14,6 +14,7 @@ use ne_core::kind::{FileKind, Mode};
 use ne_core::serve;
 use ne_core::shortcut::Shortcut;
 
+mod carry;
 mod close;
 mod outside;
 mod render;
@@ -58,6 +59,7 @@ pub fn file_name(path: &Path) -> String {
 }
 
 /// The file as last read from or written to disk.
+#[derive(Clone)]
 struct Opened {
     text: String,
     format: Format,
@@ -145,34 +147,7 @@ impl DocumentView {
         let identity = disk::identity(&path);
         let opened = open(&identity);
         timing::mark("file_read");
-        let mut this = Self {
-            identity,
-            opened_by: std::path::absolute(&path).unwrap_or_else(|_| path.clone()),
-            path,
-            kind,
-            mode: kind.initial_mode(),
-            opened,
-            dirty: false,
-            disk: DiskStatus::InSync,
-            generation: 0,
-            watch: None,
-            ping: None,
-            waits_for_ime: false,
-            html_stale: false,
-            in_tabs: false,
-            active: false,
-            covered: false,
-            focus_handle: cx.focus_handle(),
-            text_view: None,
-            webview: None,
-            html_url: None,
-            preview_from: None,
-            page: None,
-            editor: None,
-            subscriptions: Vec::new(),
-            tasks: Vec::new(),
-            first_frame_reported: false,
-        };
+        let mut this = Self::empty(path, identity, kind, opened, cx);
         if let Ok(opened) = &this.opened {
             match kind {
                 FileKind::Markdown => {
@@ -215,6 +190,44 @@ impl DocumentView {
             this.focus_handle.focus(window, cx);
         }
         this
+    }
+
+    /// A document of `opened`, showing nothing yet and not following the disk.
+    fn empty(
+        path: PathBuf,
+        identity: PathBuf,
+        kind: FileKind,
+        opened: Result<Opened, String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            identity,
+            opened_by: std::path::absolute(&path).unwrap_or_else(|_| path.clone()),
+            path,
+            kind,
+            mode: kind.initial_mode(),
+            opened,
+            dirty: false,
+            disk: DiskStatus::InSync,
+            generation: 0,
+            watch: None,
+            ping: None,
+            waits_for_ime: false,
+            html_stale: false,
+            in_tabs: false,
+            active: false,
+            covered: false,
+            focus_handle: cx.focus_handle(),
+            text_view: None,
+            webview: None,
+            html_url: None,
+            preview_from: None,
+            page: None,
+            editor: None,
+            subscriptions: Vec::new(),
+            tasks: Vec::new(),
+            first_frame_reported: false,
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -318,6 +331,11 @@ impl DocumentView {
             return;
         };
         let text = opened.text.clone();
+        self.make_editor(text, window, cx);
+    }
+
+    /// Make the source editor, holding `text`.
+    fn make_editor(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let language = match self.kind {
             FileKind::Markdown => Some(Language::Markdown),
             FileKind::Html => Some(Language::Html),

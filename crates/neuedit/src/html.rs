@@ -13,9 +13,11 @@
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::channel::mpsc::UnboundedSender;
+use futures::channel::oneshot;
 use gpui_kit::{App, Window};
 use gpui_webview::WebView;
 use ne_core::shortcut::Shortcut;
@@ -55,6 +57,50 @@ impl PageBytes {
 pub struct Preview {
     pub webview: WebView,
     pub url: String,
+    /// Resolves when the page has first finished loading, for whoever takes it.
+    pub loaded: Option<oneshot::Receiver<()>>,
+}
+
+/// Where a page is scrolled to: `scrollX` and `scrollY`, in CSS pixels.
+pub type PageScroll = (f64, f64);
+
+/// Ask the page where it is scrolled to. Resolves to `None` if the page does not say.
+pub fn page_scroll(webview: &WebView) -> oneshot::Receiver<Option<PageScroll>> {
+    let (sender, receiver) = oneshot::channel();
+    let sender = Mutex::new(Some(sender));
+    let asked = webview.raw().evaluate_script_with_callback(
+        "[window.scrollX, window.scrollY]",
+        move |json| {
+            let sender = sender.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(sender) = sender {
+                let _ = sender.send(parse_scroll(&json));
+            }
+        },
+    );
+    if let Err(error) = asked {
+        eprintln!("cannot ask the page where it is scrolled to: {error}");
+    }
+    receiver
+}
+
+/// Scroll the page to `scroll`.
+pub fn scroll_page(webview: &WebView, (x, y): PageScroll) {
+    if let Err(error) = webview
+        .raw()
+        .evaluate_script(&format!("window.scrollTo({x}, {y})"))
+    {
+        eprintln!("cannot scroll the page: {error}");
+    }
+}
+
+/// The scroll position in the JSON the page answered with: `[x, y]`.
+fn parse_scroll(json: &str) -> Option<PageScroll> {
+    let inner = json.trim().strip_prefix('[')?.strip_suffix(']')?;
+    let mut numbers = inner.split(',').map(|number| number.trim().parse::<f64>());
+    match (numbers.next(), numbers.next(), numbers.next()) {
+        (Some(Ok(x)), Some(Ok(y)), None) if x.is_finite() && y.is_finite() => Some((x, y)),
+        _ => None,
+    }
 }
 
 /// Show the HTML file `file`, whose own bytes are served from `page`. `file` is the
@@ -67,6 +113,7 @@ pub fn build(
     window: &mut Window,
     cx: &mut App,
 ) -> anyhow::Result<Preview> {
+    fail_for_tests()?;
     anyhow::ensure!(file.is_absolute(), "{} is not absolute", file.display());
     let file = file.to_path_buf();
     // Served from memory under its name, the page skips `serve::resolve`'s type check.
@@ -86,6 +133,7 @@ pub fn build(
         .into_owned();
     let token = bridge::new_token();
     let script = bridge::script(&token);
+    let (loaded_sender, loaded) = oneshot::channel();
 
     let builder = wry::WebViewBuilder::new()
         .with_custom_protocol(serve::SCHEME.into(), {
@@ -101,10 +149,17 @@ pub fn build(
         })
         .with_navigation_handler(|url| url.starts_with("neuedit:") || url == "about:blank")
         .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
-        .with_on_page_load_handler(|event, _url| {
-            if matches!(event, wry::PageLoadEvent::Finished) {
-                timing::mark("html_loaded");
-                timing::exit_if_requested();
+        .with_on_page_load_handler({
+            let loaded = Mutex::new(Some(loaded_sender));
+            move |event, _url| {
+                if matches!(event, wry::PageLoadEvent::Finished) {
+                    timing::mark("html_loaded");
+                    timing::exit_if_requested();
+                    let first = loaded.lock().unwrap_or_else(PoisonError::into_inner).take();
+                    if let Some(first) = first {
+                        let _ = first.send(());
+                    }
+                }
             }
         });
     let mut webview = WebView::build(builder, window, cx)?;
@@ -114,7 +169,26 @@ pub fn build(
     set_color_scheme(dark);
     let url = serve::url_for(&name);
     webview.load_url(&url);
-    Ok(Preview { webview, url })
+    Ok(Preview {
+        webview,
+        url,
+        loaded: Some(loaded),
+    })
+}
+
+/// For `tools/smoke.py`: with `NE_TEST_FAIL_WEBVIEW_AFTER=<n>`, every page after the
+/// first `n` fails to be made, as a WebView that cannot be made would.
+fn fail_for_tests() -> anyhow::Result<()> {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let Some(limit) = std::env::var("NE_TEST_FAIL_WEBVIEW_AFTER")
+        .ok()
+        .and_then(|limit| limit.parse::<usize>().ok())
+    else {
+        return Ok(());
+    };
+    let made = MADE.fetch_add(1, Ordering::Relaxed);
+    anyhow::ensure!(made < limit, "NE_TEST_FAIL_WEBVIEW_AFTER={limit}");
+    Ok(())
 }
 
 /// While the page has the keyboard focus, WebKitGTK gets every key, so GPUI never sees
@@ -246,3 +320,18 @@ pub fn set_color_scheme(dark: bool) {
 /// WKWebView follows the window's appearance.
 #[cfg(not(target_os = "linux"))]
 pub fn set_color_scheme(_: bool) {}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_scroll;
+
+    #[test]
+    fn reads_the_scroll_position_the_page_answers() {
+        assert_eq!(parse_scroll("[0,120]"), Some((0.0, 120.0)));
+        assert_eq!(parse_scroll(" [12.5, 3] "), Some((12.5, 3.0)));
+        assert_eq!(parse_scroll("\"[0,120]\""), None);
+        assert_eq!(parse_scroll("[0]"), None);
+        assert_eq!(parse_scroll("[0,1,2]"), None);
+        assert_eq!(parse_scroll("null"), None);
+    }
+}

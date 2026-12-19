@@ -20,6 +20,8 @@ pub(super) enum CloseState {
     Confirming,
     /// Releasing WebViews before the window goes (see [`Workspace::close_window`]).
     Releasing,
+    /// Moving a tab into a window of its own (see [`Workspace::detach`]).
+    Moving,
 }
 
 pub(super) fn watch_close_button(window: &mut Window, cx: &mut Context<Workspace>) {
@@ -78,7 +80,7 @@ impl Workspace {
         .detach();
     }
 
-    fn remove_document(
+    pub(super) fn remove_document(
         &mut self,
         document: &Entity<DocumentView>,
         window: &mut Window,

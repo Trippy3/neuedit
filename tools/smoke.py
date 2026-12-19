@@ -180,6 +180,36 @@ class App:
         xlib.XFlush(self.d)
         time.sleep(0.5)
 
+    def origin(self):
+        info = subprocess.run(["xwininfo", "-id", hex(self.win)], capture_output=True, text=True).stdout
+        return (int(re.search(r"Absolute upper-left X:\s+(-?\d+)", info).group(1)),
+                int(re.search(r"Absolute upper-left Y:\s+(-?\d+)", info).group(1)))
+
+    def drag(self, dx, dy, to_x, to_y):
+        """Press at (dx, dy) inside the window and release at (to_x, to_y) on the screen,
+        moving in steps. The press is inside the window, so the server gives the window
+        the pointer until the release, wherever that is: nothing else is clicked."""
+        if active_window() != self.win:
+            self.stop()
+            raise SystemExit("Neu Edit is not the active window; no drag was sent")
+        x, y = self.origin()
+        start_x, start_y = x + dx, y + dy
+        xtst.XTestFakeMotionEvent(self.d, -1, start_x, start_y, 0)
+        xlib.XFlush(self.d)
+        time.sleep(0.2)
+        xtst.XTestFakeButtonEvent(self.d, 1, True, 0)
+        xlib.XFlush(self.d)
+        steps = 20
+        for step in range(1, steps + 1):
+            xtst.XTestFakeMotionEvent(self.d, -1, start_x + (to_x - start_x) * step // steps,
+                                      start_y + (to_y - start_y) * step // steps, 0)
+            xlib.XFlush(self.d)
+            time.sleep(0.03)
+        time.sleep(0.2)
+        xtst.XTestFakeButtonEvent(self.d, 1, False, 0)
+        xlib.XFlush(self.d)
+        time.sleep(0.5)
+
     def row(self, y, x=0, width=1100):
         """Colors of one row of the window's pixels (XWayland reads windows, not the root)."""
         image = xlib.XGetImage(self.d, self.win, x, y, width, 1, 0xFFFFFFFF, 2)  # ZPixmap
@@ -667,6 +697,7 @@ def main():
         app.stop()
 
         results += outside_changes(d, work)
+        results += detaching_tabs(d, work)
     finally:
         for app in RUNNING:
             app.stop()
@@ -1278,6 +1309,158 @@ def making_pages_of_moved_links(d, work):
                          first == RED and back == RED and changed == GREEN
                          and app.title_has("racing.html — Neu Edit") and not app.title_has("外部"),
                          f"{first!r}, {back!r}, {changed!r}"))
+    app.stop()
+    return results
+
+
+TALL_PAGE = """<!doctype html><meta charset="utf-8"><style>
+html, body { margin: 0 } .top { height: 3000px; background: #f00 } .bottom { height: 3000px; background: #0f0 }
+</style><div class="top"></div><div class="bottom"></div>"""
+
+
+def screen_size():
+    info = subprocess.run(["xwininfo", "-root"], capture_output=True, text=True).stdout
+    return (int(re.search(r"Width:\s+(\d+)", info).group(1)),
+            int(re.search(r"Height:\s+(\d+)", info).group(1)))
+
+
+def new_window(d, app, title):
+    """The window titled `title` that `app`'s process opened, driven as an App."""
+    if not wait_for(lambda: find_window(title) is not None, 5.0):
+        return None
+    win = find_window(title)
+    wait_for(lambda: active_window() == win, 2.0)
+    return App.attach(d, app.proc, win)
+
+
+def detaching_tabs(d, work):
+    """Stage 2d: moving a tab into a window of its own, and reordering tabs."""
+    results = []
+    a, b = work / "a.env", work / "b.env"
+
+    # 54. Ctrl+Shift+N moves the selected tab, unsaved edits and all, into a new window,
+    # where it saves; the old window keeps its other tab.
+    a.write_bytes(b"A=1\n")
+    b.write_bytes(b"B=1\n")
+    app = App(d, a, b, title="b.env — Neu Edit")
+    app.keys("x")
+    app.keys("Control_L", "Shift_L", "n")
+    moved = new_window(d, app, "• b.env — Neu Edit")
+    left = app.title_has("a.env — Neu Edit")
+    saved = False
+    if moved:
+        moved.keys("Control_L", "s")
+        time.sleep(0.5)
+        saved = b.read_bytes() == b"xB=1\n"
+    results.append(check("Ctrl+Shift+N moves a tab with unsaved edits into a new window, where it saves",
+                         moved is not None and left and saved, f"moved {moved is not None}, left {left}, {b.read_bytes()!r}"))
+
+    # 55. That window still follows the file: a change another program makes is taken in.
+    taken = False
+    if moved:
+        b.write_bytes(b"B=9\n")
+        time.sleep(0.6)
+        moved.keys("Control_L", "Home")
+        moved.keys("z")
+        moved.keys("Control_L", "s")
+        time.sleep(0.5)
+        taken = b.read_bytes() == b"zB=9\n"
+    results.append(check("…and follows the file there", taken, repr(b.read_bytes())))
+    app.stop()
+
+    # 56. The only tab of a window stays where it is.
+    app = App(d, a)
+    app.keys("Control_L", "Shift_L", "n")
+    time.sleep(1.0)
+    results.append(check("the only tab of a window is not moved", len(windows_titled("a.env — Neu Edit")) == 1))
+    app.stop()
+
+    # 57. A Markdown tab in the editor stays in the editor.
+    c = work / "c.md"
+    c.write_text("# 見出し\n\n本文\n", encoding="utf-8")
+    app = App(d, a, c, title="c.md — Neu Edit")
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "Shift_L", "n")
+    moved = new_window(d, app, "c.md — Neu Edit")
+    typed = False
+    if moved and wait_for(lambda: active_window() == moved.win, 2.0):
+        moved.keys("y")
+        typed = moved.title_has("• c.md — Neu Edit")
+    results.append(check("a tab moved from the editor stays in the editor", moved is not None and typed,
+                         f"moved {moved is not None}"))
+    app.stop()
+
+    # 58. A page moved into a new window is scrolled where it was.
+    tall = work / "tall.html"
+    tall.write_text(TALL_PAGE, encoding="utf-8")
+    app = App(d, a, tall, title="tall.html — Neu Edit")
+    time.sleep(1.0)
+    app.click(500, 400)
+    app.keys("End")
+    time.sleep(0.5)
+    scrolled = app.pixel(300, 300)
+    app.keys("Control_L", "Shift_L", "n")
+    moved = new_window(d, app, "tall.html — Neu Edit")
+    shown = None
+    if moved:
+        time.sleep(1.5)
+        shown = moved.pixel(300, 300)
+    results.append(check("a page moved into a new window is scrolled where it was",
+                         scrolled == GREEN and shown == GREEN, f"before {scrolled!r}, after {shown!r}"))
+    app.stop()
+
+    # 59. Dragging a tab out of the window moves it into a new window. (Where that window
+    # opens is up to the window manager: GPUI asks for the place it is dropped, but on
+    # X11 without a position hint, which GNOME's mutter then overrides.)
+    a.write_bytes(b"A=1\n")
+    b.write_bytes(b"B=1\n")
+    app = App(d, a, b, title="b.env — Neu Edit")
+    x, y = app.origin()
+    width, height = app.size()
+    screen_width, _ = screen_size()
+    to_x = x + width + 150 if x + width + 300 < screen_width else max(x - 150, 10)
+    to_y = y + 120
+    app.drag(40, 17, to_x, to_y)
+    moved = new_window(d, app, "a.env — Neu Edit")
+    placed = moved.origin() if moved else None
+    results.append(check("a tab dragged out of the window opens in a new window",
+                         moved is not None and app.title_has("b.env — Neu Edit"),
+                         f"dropped at {(to_x, to_y)}, window at {placed}, from {(x, y)} {(width, height)}"))
+    app.stop()
+
+    # 60. Dragging a tab onto another tab puts it there; the selection stays on its tab.
+    app = App(d, a, b, title="b.env — Neu Edit")
+    selected_color = app.pixel(app.last_tab_close_button()[0] - 40, 8)
+    first_before = app.pixel(40, 8)
+    app.drag(40, 17, *(lambda o: (o[0] + app.last_tab_close_button()[0] - 40, o[1] + 17))(app.origin()))
+    first_after = app.pixel(40, 8)
+    results.append(check("a tab dragged onto another tab takes its place",
+                         first_before != selected_color and first_after == selected_color
+                         and app.title_has("b.env — Neu Edit"),
+                         f"{first_before!r} → {first_after!r}, selected {selected_color!r}"))
+    app.stop()
+
+    # 61. A page that cannot be made in the new window keeps the tab, unsaved edits and
+    # all, where it was, and says so; it still saves there.
+    stays = work / "stays.html"
+    stays.write_text(COLOR_PAGE, encoding="utf-8")
+    app = App(d, a, stays, title="stays.html — Neu Edit", env={"NE_TEST_FAIL_WEBVIEW_AFTER": "1"})
+    time.sleep(1.0)
+    app.keys("Control_L", "e")
+    app.keys("x")
+    app.keys("Control_L", "Shift_L", "n")
+    time.sleep(1.5)
+    edited = windows_titled("• stays.html — Neu Edit")
+    stayed = edited == [app.win] and wait_for(lambda: active_window() == app.win, 2.0)
+    saved = False
+    if stayed:
+        app.keys("Return")  # the report
+        time.sleep(0.5)
+        app.keys("Control_L", "s")
+        time.sleep(0.5)
+        saved = stays.read_text(encoding="utf-8") == "x" + COLOR_PAGE
+    results.append(check("a tab whose page cannot be made in a new window stays, and still saves",
+                         stayed and saved, f"windows {edited} (this {app.win}), saved {saved}"))
     app.stop()
     return results
 

@@ -1,6 +1,7 @@
 //! A window and its tabs.
 
 mod close;
+mod detach;
 mod open;
 
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ use crate::document_view::{
     DiskStatus, DocumentEvent, DocumentView, file_name, name_label, unsaved_dot,
 };
 use close::CloseState;
+use detach::DraggedTab;
 
 /// "• name（外部で変更）— Neu Edit": the dot for unsaved edits, the word for a file
 /// another program changed or deleted.
@@ -44,6 +46,9 @@ pub struct Workspace {
     close_state: CloseState,
     /// Prompts open in this window. While any is, the selected WebView stays hidden.
     prompts: usize,
+    /// The document whose tab is being dragged (`detach`). Cleared by any release inside
+    /// the window, so it never outlives its drag.
+    dragging: Option<Entity<DocumentView>>,
 }
 
 impl Workspace {
@@ -54,11 +59,22 @@ impl Workspace {
             tabs: Tabs::default(),
             close_state: CloseState::Idle,
             prompts: 0,
+            dragging: None,
         }
     }
 
     fn add(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let document = cx.new(|cx| DocumentView::new(path, window, cx));
+        self.insert(document, window, cx);
+    }
+
+    /// Add `document` as the last tab, and select it.
+    fn insert(
+        &mut self,
+        document: Entity<DocumentView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let subscription = cx.subscribe_in(&document, window, Self::on_document_event);
         self.show_active(false, window, cx);
         self.tabs.push(TabEntry {
@@ -181,9 +197,19 @@ impl Workspace {
                             this.update(cx, |this, cx| this.close_document(document, window, cx));
                     })
             };
+            let dragged = DraggedTab::new(tab.document.clone(), label.clone());
+            let (start, drop) = (this.clone(), this.clone());
             // The tab's prefix sits outside the tab, so the mark goes with the close button.
             Tab::new()
                 .aria_label(label.clone())
+                .on_drag(dragged, move |dragged, _, _, cx| {
+                    let _ = start.update(cx, |this, _| this.start_tab_drag(dragged));
+                    dragged.view(cx)
+                })
+                .drag_over::<DraggedTab>(|style, _, _, cx| style.bg(cx.theme().drop_target))
+                .on_drop(move |dragged: &DraggedTab, _, cx| {
+                    let _ = drop.update(cx, |this, cx| this.drop_tab(dragged, index, cx));
+                })
                 .child(name_label(
                     ("tab-name", index),
                     label,
@@ -215,6 +241,10 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))
+            .on_action(cx.listener(Self::move_to_new_window))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up_outside))
+            // Released inside, a tab's drag is over: dropped on a tab or nowhere.
+            .capture_any_mouse_up(cx.listener(|this, _, _, _| this.dragging = None))
             .size_full()
             .bg(cx.theme().background)
             .when(self.tabs.len() > 1, |this| this.child(self.tab_bar(cx)))

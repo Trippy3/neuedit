@@ -1,0 +1,203 @@
+//! Moving a document into another window.
+//!
+//! A view cannot move between windows: the editor, the WebView and the subscriptions
+//! belong to the window they were made in. So the document's state is carried
+//! ([`Carried`]) and its view made again there ([`DocumentView::adopt`]):
+//!
+//! - kept as they are: the paths, the file as read (text, format, stamp), the unsaved
+//!   mark, the disk status, the page's bytes (`html::PageBytes`) and the file the page
+//!   was made from, the mode;
+//! - moved whole: the Markdown view, which belongs to no window, with its scroll;
+//! - made again: the editor, holding the unsaved text, with its cursor and scroll (not
+//!   its undo history, which the editor keeps to itself); the WebView, from the page's
+//!   bytes, scrolled where it was. The WebView is made first ([`Carried::make_page`]),
+//!   as it can fail: then the document does not move, and keeps its edits where it is;
+//! - set up again: the watch, the subscriptions and the focus. The watch checks the
+//!   file once it is set up, so the status carried is brought up to date.
+
+use std::path::PathBuf;
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::text::TextViewState;
+use gpui_kit::*;
+use ne_core::kind::{FileKind, Mode};
+
+use super::{DiskStatus, DocumentView, Opened};
+use crate::html::{self, PageScroll};
+
+/// A document's state, on its way to another window.
+pub struct Carried {
+    path: PathBuf,
+    opened_by: PathBuf,
+    identity: PathBuf,
+    kind: FileKind,
+    mode: Mode,
+    opened: Result<Opened, String>,
+    dirty: bool,
+    disk: DiskStatus,
+    editor: Option<EditorPlace>,
+    text_view: Option<Entity<TextViewState>>,
+    page: Option<html::PageBytes>,
+    preview_from: Option<PathBuf>,
+    page_scroll: Option<PageScroll>,
+    /// The page made in the new window ([`Carried::make_page`]).
+    preview: Option<html::Preview>,
+}
+
+impl Carried {
+    /// Make the page in `window`, the window the document moves into, before the
+    /// document is made there. A document without a page has nothing to make.
+    pub fn make_page(&mut self, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
+        let (Ok(_), Some(page), Some(file)) = (&self.opened, &self.page, &self.preview_from) else {
+            return Ok(());
+        };
+        let dark = cx.theme().mode.is_dark();
+        self.preview = Some(html::build(file, page.clone(), dark, window, cx)?);
+        Ok(())
+    }
+}
+
+/// The editor's text, and where its cursor and view were.
+struct EditorPlace {
+    text: String,
+    cursor: usize,
+    scroll: Point<Pixels>,
+}
+
+impl DocumentView {
+    /// Ask the page where it is scrolled to, to carry that along. Resolves to `None`
+    /// at once without a page.
+    pub fn page_scroll(&self, cx: &App) -> futures::channel::oneshot::Receiver<Option<PageScroll>> {
+        match &self.webview {
+            Some(webview) => html::page_scroll(webview.read(cx)),
+            None => {
+                let (sender, receiver) = futures::channel::oneshot::channel();
+                let _ = sender.send(None);
+                receiver
+            }
+        }
+    }
+
+    /// Whether the document may move into another window now: not while text is being
+    /// composed, which belongs to this window's input method.
+    pub fn can_move(&self, cx: &App) -> bool {
+        !self.is_composing(cx)
+    }
+
+    /// The document's state, to move it into another window; `None` when it may not move
+    /// ([`Self::can_move`]).
+    pub fn carry(&self, page_scroll: Option<PageScroll>, cx: &App) -> Option<Carried> {
+        if !self.can_move(cx) {
+            return None;
+        }
+        let editor = self.editor.as_ref().map(|editor| {
+            let editor = editor.read(cx);
+            EditorPlace {
+                text: editor.value().to_string(),
+                cursor: editor.cursor(),
+                scroll: editor.scroll_offset(),
+            }
+        });
+        Some(Carried {
+            path: self.path.clone(),
+            opened_by: self.opened_by.clone(),
+            identity: self.identity.clone(),
+            kind: self.kind,
+            mode: self.mode,
+            opened: self.opened.clone(),
+            dirty: self.dirty,
+            disk: self.disk.clone(),
+            editor,
+            text_view: self.text_view.clone(),
+            page: self.page.clone(),
+            preview_from: self.preview_from.clone(),
+            page_scroll,
+            preview: None,
+        })
+    }
+
+    /// The document `carried` brought, shown in `window`, with the page made for it
+    /// there ([`Carried::make_page`]).
+    pub fn adopt(carried: Carried, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Carried {
+            path,
+            opened_by,
+            identity,
+            kind,
+            mode,
+            opened,
+            dirty,
+            disk,
+            editor,
+            text_view,
+            page,
+            preview_from,
+            page_scroll,
+            preview,
+        } = carried;
+        let mut this = Self::empty(path, identity, kind, opened, cx);
+        this.opened_by = opened_by;
+        this.mode = mode;
+        this.dirty = dirty;
+        this.disk = disk;
+        this.text_view = text_view;
+        if let Some(place) = editor {
+            this.make_editor(place.text, window, cx);
+            if let Some(editor) = &this.editor {
+                editor.update(cx, |editor, cx| {
+                    editor.set_selected_range(place.cursor..place.cursor, cx);
+                    editor.set_scroll_offset(place.scroll, cx);
+                });
+            }
+        }
+        if let (Some(mut preview), Some(page), Some(file)) = (preview, page, preview_from) {
+            if let (Some(scroll), Some(loaded)) = (page_scroll, preview.loaded.take()) {
+                this.scroll_when_loaded(loaded, scroll, window, cx);
+            }
+            this.show_preview(preview, window, cx);
+            this.preview_from = Some(file);
+            this.page = Some(page);
+        }
+        if this.opened.is_ok() {
+            this.follow_disk(window, cx);
+        }
+        // Plain text is always in the editor (`FileKind::initial_mode`).
+        if this.mode == Mode::Source && this.editor.is_some() {
+            this.focus_editor(window, cx);
+        } else {
+            this.focus_handle.focus(window, cx);
+        }
+        this
+    }
+
+    /// Tell the user the document stayed in this window, and why.
+    pub fn report_not_moved(&mut self, reason: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.report(
+            &format!(
+                "新しいウィンドウにページを作れなかったので、タブを移しませんでした。{reason}"
+            ),
+            window,
+            cx,
+        );
+    }
+
+    /// Scroll the page to `scroll` once it has loaded.
+    fn scroll_when_loaded(
+        &mut self,
+        loaded: futures::channel::oneshot::Receiver<()>,
+        scroll: PageScroll,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tasks.push(cx.spawn_in(window, async move |this, cx| {
+            if loaded.await.is_err() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                if let Some(webview) = &this.webview {
+                    html::scroll_page(webview.read(cx), scroll);
+                }
+            });
+        }));
+    }
+}

@@ -215,21 +215,30 @@ fn open_window(
     paths: Vec<PathBuf>,
     cx: &mut App,
 ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Workspace>)>> {
+    let bounds = Bounds::centered(None, size(px(1100.), px(820.)), cx);
+    let title = window_title(
+        paths.first().map(PathBuf::as_path),
+        false,
+        &DiskStatus::InSync,
+    );
+    open_window_with(bounds, title, cx, move |workspace, window, cx| {
+        for path in paths {
+            workspace.add(path, window, cx);
+        }
+    })
+}
+
+/// Open a window at `bounds`, titled `title`, whose workspace `fill` gives its tabs.
+pub(super) fn open_window_with(
+    bounds: Bounds<Pixels>,
+    title: String,
+    cx: &mut App,
+    fill: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Workspace>)>> {
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1100.), px(820.)),
-            cx,
-        ))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some(
-                window_title(
-                    paths.first().map(PathBuf::as_path),
-                    false,
-                    &DiskStatus::InSync,
-                )
-                .into(),
-            ),
+            title: Some(title.into()),
             ..Default::default()
         }),
         ..Default::default()
@@ -238,9 +247,7 @@ fn open_window(
         timing::mark("window_created");
         cx.new(|cx| {
             let mut workspace = Workspace::new(window, cx);
-            for path in paths {
-                workspace.add(path, window, cx);
-            }
+            fill(&mut workspace, window, cx);
             workspace
         })
     })
