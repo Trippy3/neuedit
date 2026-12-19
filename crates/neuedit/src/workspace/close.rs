@@ -31,9 +31,15 @@ pub(super) fn watch_close_button(window: &mut Window, cx: &mut Context<Workspace
 }
 
 impl Workspace {
-    /// New files may become tabs here only while nothing is closing.
+    /// New files may become tabs, and tabs be selected, only while nothing is closing
+    /// and no prompt is open: the keyboard must stay with the prompt.
     pub(super) fn accepts_files(&self) -> bool {
-        self.close_state == CloseState::Idle
+        self.close_state == CloseState::Idle && self.prompts == 0
+    }
+
+    /// Files open here stay open (the window is not releasing its WebViews to close).
+    pub(super) fn keeps_files(&self) -> bool {
+        self.close_state != CloseState::Releasing
     }
 
     /// Something is being closed or asked about; a new close must wait.

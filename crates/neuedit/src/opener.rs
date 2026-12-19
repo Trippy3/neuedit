@@ -1,0 +1,83 @@
+//! One queue for opening files and for quitting, so they happen in order: the files a
+//! later `ne` hands over, the ones given at start, and the last window closing.
+//!
+//! - Each request is done (tabs selected or added, new windows created) before the
+//!   next starts, so two `ne` started together share a window instead of each making one.
+//! - The sender hears back only once its files are open (and stay open, see
+//!   [`workspace::open_paths`]), or that they could not be opened.
+//! - When the last window closes, the app stops serving first; requests still waiting
+//!   are answered "retry", and their senders serve in its place once it has gone.
+
+use futures::StreamExt as _;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use gpui_kit::*;
+use ne_core::config::WindowMode;
+use ne_core::instance::{Reply, Request, Stopper};
+
+use crate::{theme, workspace};
+
+pub enum Job {
+    Open {
+        request: Request,
+        /// Where the sending `ne` waits for its answer (none for the files given at start).
+        done: Option<std::sync::mpsc::Sender<Reply>>,
+    },
+    WindowClosed,
+}
+
+pub fn queue() -> (UnboundedSender<Job>, UnboundedReceiver<Job>) {
+    unbounded()
+}
+
+/// Work through `jobs` until the app quits.
+pub fn run(
+    mut jobs: UnboundedReceiver<Job>,
+    mode: WindowMode,
+    stopper: Option<Stopper>,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx| {
+        while let Some(job) = jobs.next().await {
+            if let Job::Open { request, done } = job {
+                if let Some(choice) = request.theme {
+                    cx.update(|cx| theme::set(choice, cx));
+                }
+                let opened = workspace::open_paths(request.paths, mode, cx).await;
+                if let Err(error) = &opened {
+                    eprintln!("ファイルを開けませんでした。{error:#}");
+                }
+                if let Some(done) = done {
+                    let _ = done.send(if opened.is_ok() {
+                        Reply::Opened
+                    } else {
+                        Reply::Failed
+                    });
+                }
+            }
+            // After the last window closed, or a start that opened none.
+            if cx.update(|cx| cx.windows().is_empty()) {
+                quit(&mut jobs, stopper.as_ref(), cx);
+                return;
+            }
+        }
+    })
+    .detach();
+}
+
+/// Stop serving first, so later senders retry and serve in this process's place; answer
+/// the requests already waiting the same way; then quit.
+fn quit(jobs: &mut UnboundedReceiver<Job>, stopper: Option<&Stopper>, cx: &mut AsyncApp) {
+    if let Some(stopper) = stopper {
+        stopper.stop();
+    }
+    jobs.close();
+    while let Ok(job) = jobs.try_recv() {
+        if let Job::Open {
+            done: Some(done), ..
+        } = job
+        {
+            let _ = done.send(Reply::Retry);
+        }
+    }
+    cx.update(|cx| cx.quit());
+}

@@ -8,7 +8,7 @@ with XTest only while Neu Edit's window is the active one, so a focus mix-up sto
 the run instead of typing into another application. The app runs without an input
 method (XMODIFIERS=@im=none) so keys arrive as typed.
 """
-import ctypes, os, re, shutil, subprocess, sys, time
+import ctypes, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,6 +37,13 @@ xlib.XGetImage.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes
 xlib.XGetPixel.restype = ctypes.c_ulong
 xlib.XGetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
 xlib.XDestroyImage.argtypes = [ctypes.c_void_p]
+
+# Xlib's default error handler exits the process; a window that went away mid-check
+# (e.g. reading its pixels) should fail that check instead.
+X_ERRORS = []
+_X_ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(
+    lambda display, event: X_ERRORS.append(event) or 0)
+xlib.XSetErrorHandler(_X_ERROR_HANDLER)
 
 # Red in light mode, blue in dark: shows where the preview is on screen and which
 # color scheme WebKit was told.
@@ -77,6 +84,24 @@ def window_titles():
     return set(re.findall(r'"([^"]*Neu Edit)"', tree))
 
 
+xlib.XDefaultRootWindow.restype = ctypes.c_ulong
+xlib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+
+
+def activate(display, win):
+    """Ask the window manager to activate `win` (as a pager would), and wait for it."""
+    ev = XEvent()
+    ev.xclient.type = 33  # ClientMessage
+    ev.xclient.window = win
+    ev.xclient.message_type = xlib.XInternAtom(display, b"_NET_ACTIVE_WINDOW", 0)
+    ev.xclient.format = 32
+    ev.xclient.data[0] = 2  # source: pager
+    mask = (1 << 19) | (1 << 20)  # SubstructureNotify | SubstructureRedirect
+    xlib.XSendEvent(display, xlib.XDefaultRootWindow(display), 0, mask, ctypes.byref(ev))
+    xlib.XFlush(display)
+    return wait_for(lambda: active_window() == win, 2.0)
+
+
 def active_window():
     out = subprocess.run(["xprop", "-root", "_NET_ACTIVE_WINDOW"], capture_output=True, text=True).stdout
     match = re.search(r"(0x[0-9a-f]+)", out)
@@ -84,6 +109,11 @@ def active_window():
 
 
 RUNNING = []
+# A private instance folder, so `ne` never hands files to the user's Neu Edit.
+INSTANCE_DIR = tempfile.mkdtemp(prefix="ne-smoke-")
+NE_ENV = dict(os.environ, XMODIFIERS="@im=none", NE_INSTANCE_DIR=INSTANCE_DIR)
+DARK = lambda color: color is not None and sum((color >> shift) & 0xFF for shift in (16, 8, 0)) < 3 * 0x60
+LIGHT = lambda color: color is not None and not DARK(color)
 
 
 class App:
@@ -94,7 +124,7 @@ class App:
         title = title or f"{self.path.name} — Neu Edit"
         # Keys bypass the input method, whose state (e.g. Mozc in hiragana) would turn
         # them into uncommitted text. Japanese input is checked separately.
-        env = dict(os.environ, XMODIFIERS="@im=none", **(env or {}))
+        env = dict(NE_ENV, **(env or {}))
         self.proc = subprocess.Popen([BINARY, *paths], stdout=subprocess.DEVNULL,
                                      stderr=subprocess.PIPE, text=True, env=env)
         RUNNING.append(self)
@@ -108,6 +138,14 @@ class App:
             self.stop()
             raise SystemExit(f"window {title!r} not found")
         time.sleep(1.0)
+
+    @classmethod
+    def attach(cls, display, proc, win):
+        """Drive a window of a process started some other way."""
+        app = cls.__new__(cls)
+        app.d, app.proc, app.win, app.path = display, proc, win, None
+        RUNNING.append(app)
+        return app
 
     def keys(self, *names):
         """Press and release the keysyms in `names` as one chord, e.g. keys("Control_L", "s")."""
@@ -142,7 +180,7 @@ class App:
         """Colors of one row of the window's pixels (XWayland reads windows, not the root)."""
         image = xlib.XGetImage(self.d, self.win, x, y, width, 1, 0xFFFFFFFF, 2)  # ZPixmap
         if not image:
-            raise SystemExit(f"could not read the window's pixels at y={y}")
+            return [None] * width
         try:
             return [xlib.XGetPixel(image, i, 0) & 0xFFFFFF for i in range(width)]
         finally:
@@ -182,13 +220,49 @@ class App:
 
     def stop(self):
         if self.proc.poll() is None:
+            try:
+                os.kill(self.proc.pid, signal.SIGCONT)  # in case a test stopped it
+            except ProcessLookupError:
+                pass
             self.proc.terminate()
             self.proc.wait(3)
-        return self.proc.stderr.read()
+        return self.proc.stderr.read() if self.proc.stderr else ""
+
+
+def spawn_ne(*args, cwd=None):
+    """Start `ne` without waiting; it is stopped at the end of the run."""
+    proc = subprocess.Popen([BINARY, *map(str, args)], cwd=cwd, env=NE_ENV,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    App.attach(None, proc, None)
+    return proc
+
+
+def windows_titled(title):
+    tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True).stdout
+    return [int(m.group(1), 16) for m in re.finditer(r'(0x[0-9a-f]+) "(.*)":', tree) if m.group(2) == title]
+
+
+def wait_for(condition, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.1)
+    return condition()
+
+
+def run_ne(*args, cwd=None):
+    """Run a short-lived `ne` that should hand its files over; return (exit code, seconds)."""
+    started = time.monotonic()
+    try:
+        proc = subprocess.run([BINARY, *map(str, args)], cwd=cwd, env=NE_ENV, capture_output=True, timeout=10)
+        return proc.returncode, time.monotonic() - started
+    except subprocess.TimeoutExpired:
+        return None, time.monotonic() - started
 
 
 def check(name, ok, detail=""):
-    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail and not ok else ""))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail and not ok else ""), flush=True)
     return ok
 
 
@@ -367,7 +441,7 @@ def main():
         color.write_text(COLOR_PAGE, encoding="utf-8")
         app = App(d, a, color, title="color.html — Neu Edit")
         time.sleep(1.0)
-        results.append(check("the preview is on screen", app.pixel(300, 300) == RED, hex(app.pixel(300, 300))))
+        results.append(check("the preview is on screen", app.pixel(300, 300) == RED, repr(app.pixel(300, 300))))
         app.keys("Control_L", "e")
         app.keys("x")
         app.keys("Control_L", "e")
@@ -380,9 +454,170 @@ def main():
         time.sleep(0.5)
         results.append(check("cancelling an unselected tab's close keeps its preview hidden",
                              app.pixel(300, 300) != RED and app.title_has("a.env — Neu Edit"),
-                             hex(app.pixel(300, 300))))
+                             repr(app.pixel(300, 300))))
         app.stop()
         color.write_text(COLOR_PAGE, encoding="utf-8")
+
+        # 17. A second `ne` hands its file to the running one (relative to its own folder).
+        a.write_bytes(b"A=1\n")
+        b.write_bytes(b"B=1\n")
+        app = App(d, a)
+        code, seconds = run_ne("b.env", cwd=work)
+        print(f"      handoff took {seconds * 1000:.0f} ms")
+        results.append(check("a second ne hands over its file and exits", code == 0 and seconds < 1.0,
+                             f"exit {code} after {seconds:.2f}s"))
+        time.sleep(0.5)
+        results.append(check("the handed-over file opens as a tab", app.title_has("b.env — Neu Edit")))
+        app.keys("Control_L", "Tab")
+        code, _ = run_ne(b)
+        time.sleep(0.5)
+        results.append(check("a file already open is selected, not opened again",
+                             code == 0 and app.title_has("b.env — Neu Edit")))
+        app.keys("Control_L", "w")
+        app.keys("Control_L", "w")
+        results.append(check("still two tabs: closing both exits", app.wait(5) == 0))
+        app.stop()
+
+        # 18. After the serving `ne` dies, the next one starts normally.
+        app = App(d, a)
+        app.proc.kill()
+        app.proc.wait(3)
+        app.stop()
+        app = App(d, b)
+        results.append(check("ne starts after the previous one was killed", app.proc.poll() is None))
+        app.stop()
+
+        # 19. Two `ne` started at once share one window: two files, two tabs.
+        both = [spawn_ne(path) for path in (a, b)]
+        wait_for(lambda: sum(proc.poll() is not None for proc in both) == 1)
+        alive = [proc for proc in both if proc.poll() is None]
+        exited = [proc.returncode for proc in both if proc.poll() is not None]
+        time.sleep(1.0)
+        windows = windows_titled("a.env — Neu Edit") + windows_titled("b.env — Neu Edit")
+        results.append(check("two ne started at once leave one process and one window",
+                             len(alive) == 1 and exited == [0] and len(windows) == 1,
+                             f"alive {len(alive)}, exited {exited}, windows {len(windows)}"))
+        if len(alive) == 1 and len(windows) == 1:
+            app = App.attach(d, alive[0], windows[0])
+            app.keys("Control_L", "w")
+            app.keys("Control_L", "w")
+            results.append(check("that window holds both files as tabs", app.wait(5) == 0))
+        for proc in both:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(3)
+
+        # 20. The same file started twice at once opens one tab.
+        both = [spawn_ne(a) for _ in range(2)]
+        wait_for(lambda: sum(proc.poll() is not None for proc in both) == 1)
+        alive = [proc for proc in both if proc.poll() is None]
+        time.sleep(1.0)
+        windows = windows_titled("a.env — Neu Edit")
+        results.append(check("the same file started twice at once opens one window",
+                             len(alive) == 1 and len(windows) == 1, f"alive {len(alive)}, windows {len(windows)}"))
+        if len(alive) == 1 and len(windows) == 1:
+            app = App.attach(d, alive[0], windows[0])
+            app.keys("Control_L", "w")
+            results.append(check("…and one tab", app.wait(5) == 0))
+        for proc in both:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(3)
+
+        # 21. A file handed over just as the last window closes stays open, in one window
+        # of one process. Codex's sequence: stop the app, ask its window to close, start
+        # `ne b.env`, resume; with a few timings, as the outcome depends on the order.
+        for pause, gap in [(0.1, 0.15), (0.1, 0.05), (0.05, 0.3), (0.2, 0.15), (0.0, 0.0), (0.1, 0.5)]:
+            app = App(d, a)
+            os.kill(app.proc.pid, signal.SIGSTOP)
+            time.sleep(pause)
+            app.request_close()
+            late = spawn_ne("b.env", cwd=work)
+            time.sleep(gap)
+            os.kill(app.proc.pid, signal.SIGCONT)
+            wait_for(lambda: bool(windows_titled("b.env — Neu Edit")), 8.0)
+            time.sleep(1.5)
+            windows = windows_titled("b.env — Neu Edit")
+            alive = [proc for proc in (app.proc, late) if proc.poll() is None]
+            stays = len(windows) == 1 and len(alive) == 1 and late.returncode in (None, 0)
+            if stays:
+                owner = App.attach(d, alive[0], windows[0])
+                # The window must take keys; not getting the focus fails the check.
+                stays = activate(d, windows[0])
+                if stays:
+                    owner.keys("Control_L", "w")
+                    stays = owner.wait(5) == 0
+            results.append(check(f"a file handed over while quitting stays open ({pause}s, {gap}s)", stays,
+                                 f"windows {len(windows)}, alive {len(alive)}, sender {late.returncode}"))
+            app.stop()
+            late.terminate()
+            late.wait(3)
+
+        # 21b. Naming again files that are already open answers quickly: each window is
+        # waited for once, however many of its files were named.
+        many = []
+        for index in range(30):
+            path = work / f"many-{index:02}.env"
+            path.write_bytes(f"N={index}\n".encode())
+            many.append(path)
+        app = App(d, *many, title="many-29.env — Neu Edit")
+        code, seconds = run_ne(*many)
+        results.append(check("naming 30 open files again answers within a second", code == 0 and seconds < 1.0,
+                             f"exit {code} after {seconds:.2f}s"))
+        app.stop()
+
+        # 22. A running Neu Edit that does not answer: the sender fails, and does not
+        # start a second one.
+        app = App(d, a)
+        os.kill(app.proc.pid, signal.SIGSTOP)
+        code, seconds = run_ne("b.env", cwd=work)
+        os.kill(app.proc.pid, signal.SIGCONT)
+        results.append(check("an unanswered handover fails instead of starting another ne",
+                             code not in (None, 0), f"exit {code} after {seconds:.1f}s"))
+        time.sleep(1.0)
+        results.append(check("…so the file opens once, in the running one",
+                             len(windows_titled("b.env — Neu Edit")) == 1 and app.proc.poll() is None))
+        app.stop()
+
+        # 23. While a prompt is open, a handed-over file does not slip in behind it: the
+        # window keeps its tab (and the keyboard stays with the prompt); the file opens in
+        # a window of its own.
+        a.write_bytes(b"A=1\n")
+        b.write_bytes(b"B=1\n")
+        app = App(d, a)
+        app.keys("x")
+        a.write_bytes(b"EXTERNAL=1\n")
+        app.keys("Control_L", "s")
+        time.sleep(0.5)
+        code, _ = run_ne(b)
+        time.sleep(0.5)
+        results.append(check("a handed-over file does not take the tab behind an open prompt",
+                             code == 0 and app.win in windows_titled("• a.env — Neu Edit")
+                             and len(windows_titled("b.env — Neu Edit")) == 1,
+                             f"exit {code}"))
+        app.stop()
+        results.append(check("…and nothing was saved meanwhile",
+                             a.read_bytes() == b"EXTERNAL=1\n" and b.read_bytes() == b"B=1\n"))
+
+        # 24b. Switching the theme before any HTML preview exists (GTK not started yet).
+        app = App(d, a)
+        before = app.pixel(300, 300)
+        app.keys("Control_L", "Shift_L", "t")
+        time.sleep(0.5)
+        results.append(check("switching the theme without an HTML preview works",
+                             app.proc.poll() is None and LIGHT(before) and DARK(app.pixel(300, 300)),
+                             f"exit {app.proc.poll()}, {before!r} -> {app.pixel(300, 300)!r}"))
+        app.stop()
+
+        # 24. --light / --dark given to a later `ne` reaches the running one.
+        app = App(d, a)
+        before = app.pixel(300, 300)
+        code, _ = run_ne("--dark", b)
+        time.sleep(0.5)
+        after = app.pixel(300, 300)
+        results.append(check("--dark given to a later ne changes the theme",
+                             code == 0 and LIGHT(before) and DARK(after), f"{before!r} -> {after!r}"))
+        app.stop()
 
         # 16. Switching the theme from another tab reaches the HTML preview too.
         app = App(d, a, color, title="color.html — Neu Edit")
@@ -392,12 +627,13 @@ def main():
         app.keys("Control_L", "Tab")
         time.sleep(0.5)
         results.append(check("the preview follows a theme change made in another tab",
-                             app.pixel(300, 300) == BLUE, hex(app.pixel(300, 300))))
+                             app.pixel(300, 300) == BLUE, repr(app.pixel(300, 300))))
         app.stop()
     finally:
         for app in RUNNING:
             app.stop()
         xlib.XCloseDisplay(d)
+        shutil.rmtree(INSTANCE_DIR, ignore_errors=True)
     print(f"{sum(results)}/{len(results)} passed")
     sys.exit(0 if all(results) else 1)
 

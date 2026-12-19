@@ -5,6 +5,8 @@ pub mod cli;
 pub mod config;
 pub mod disk;
 pub mod document;
+#[cfg(unix)]
+pub mod instance;
 pub mod kind;
 pub mod serve;
 pub mod shortcut;

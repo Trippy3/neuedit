@@ -171,9 +171,14 @@ fn set_default_fonts(_: &WebView) {}
 
 /// Tell WebKit the app's theme so pages with `prefers-color-scheme` follow it. WebKitGTK
 /// derives the preference from GTK's settings; this changes them for this process only.
+/// Before the first preview GTK is not running (and must not be asked: it panics); the
+/// first preview is then told the theme when it is built.
 #[cfg(target_os = "linux")]
 pub fn set_color_scheme(dark: bool) {
     use gtk::prelude::GtkSettingsExt as _;
+    if !gtk::is_initialized_main_thread() {
+        return;
+    }
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_application_prefer_dark_theme(dark);
     }
