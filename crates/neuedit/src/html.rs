@@ -59,6 +59,8 @@ pub struct Preview {
     pub url: String,
     /// Resolves when the page has first finished loading, for whoever takes it.
     pub loaded: Option<oneshot::Receiver<()>>,
+    /// How many times the page has finished loading (reloads too).
+    pub loads: Arc<AtomicUsize>,
 }
 
 /// Where a page is scrolled to: `scrollX` and `scrollY`, in CSS pixels.
@@ -81,16 +83,6 @@ pub fn page_scroll(webview: &WebView) -> oneshot::Receiver<Option<PageScroll>> {
         eprintln!("cannot ask the page where it is scrolled to: {error}");
     }
     receiver
-}
-
-/// Scroll the page to `scroll`.
-pub fn scroll_page(webview: &WebView, (x, y): PageScroll) {
-    if let Err(error) = webview
-        .raw()
-        .evaluate_script(&format!("window.scrollTo({x}, {y})"))
-    {
-        eprintln!("cannot scroll the page: {error}");
-    }
 }
 
 /// The scroll position in the JSON the page answered with: `[x, y]`.
@@ -134,6 +126,7 @@ pub fn build(
     let token = bridge::new_token();
     let script = bridge::script(&token);
     let (loaded_sender, loaded) = oneshot::channel();
+    let loads = Arc::new(AtomicUsize::new(0));
 
     let builder = wry::WebViewBuilder::new()
         .with_custom_protocol(serve::SCHEME.into(), {
@@ -141,6 +134,7 @@ pub fn build(
             move |_id, request| respond_to(&root, &name, &page, &request)
         })
         .with_initialization_script(&script)
+        .with_initialization_script(crate::page_spot::INPUT_WATCH)
         .with_ipc_handler(move |request: Request<String>| {
             match bridge::parse_open(request.body(), &token) {
                 Some(url) => open_externally(url),
@@ -151,8 +145,10 @@ pub fn build(
         .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
         .with_on_page_load_handler({
             let loaded = Mutex::new(Some(loaded_sender));
+            let loads = loads.clone();
             move |event, _url| {
                 if matches!(event, wry::PageLoadEvent::Finished) {
+                    loads.fetch_add(1, Ordering::SeqCst);
                     timing::mark("html_loaded");
                     timing::exit_if_requested();
                     let first = loaded.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -173,6 +169,7 @@ pub fn build(
         webview,
         url,
         loaded: Some(loaded),
+        loads,
     })
 }
 

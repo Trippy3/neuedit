@@ -6,6 +6,12 @@ use ne_core::config::ThemeChoice;
 
 const SOLARIZED: &str = include_str!("../assets/solarized.json");
 
+/// Solarized's blue. Its accent colors are the same in Light and Dark.
+pub const BLUE: u32 = 0x268bd2;
+/// Solarized's yellow. GPUI Kit's `warning` comes from the theme's `base.yellow`, a
+/// muted tone that does not read as a warning.
+pub const YELLOW: u32 = 0xb58900;
+
 /// Japanese-capable UI font per platform.
 fn ui_font() -> &'static str {
     if cfg!(target_os = "macos") {

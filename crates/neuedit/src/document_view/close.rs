@@ -3,7 +3,12 @@
 use futures::channel::oneshot;
 use gpui_kit::*;
 
+use ne_core::disk::{Expected, SaveError, Stamp};
+
 use super::{DocumentView, file_name, save};
+
+/// What not saving costs, said under the question.
+pub const LOST_UNLESS_SAVED: &str = "保存しないと、変更は失われます。";
 
 impl DocumentView {
     /// Ask whether the tab may close. Resolves `true` right away without unsaved edits;
@@ -18,21 +23,115 @@ impl DocumentView {
             let _ = decided.send(true);
             return decision;
         }
+        // Asked as the tab closes, so the answers need not say "close" (VS Code, macOS).
+        let message = format!("{} に加えた変更を保存しますか？", file_name(&self.path));
+        // An unselected tab's file is not on screen: the path tells which file it is
+        // (another tab may have the same name).
+        let detail = if self.active {
+            LOST_UNLESS_SAVED.to_string()
+        } else {
+            format!("{}\n\n{LOST_UNLESS_SAVED}", self.shown_path())
+        };
+        let answers = [
+            PromptButton::ok("保存"),
+            PromptButton::new("保存しない"),
+            PromptButton::cancel("キャンセル"),
+        ];
+        let answer = self.ask(
+            PromptLevel::Warning,
+            &message,
+            Some(&detail),
+            &answers,
+            window,
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let close = match answer.await {
+                Some(0) => {
+                    match this.update_in(cx, |this, window, cx| this.save_for_close(window, cx)) {
+                        Ok(saved) => saved.await == Ok(true),
+                        Err(_) => false,
+                    }
+                }
+                Some(1) => true,
+                _ => false,
+            };
+            let _ = decided.send(close);
+        })
+        .detach();
+        decision
+    }
+
+    /// Save the unsaved edits so the tab may close; the user has chosen to save. Resolves
+    /// `true` once saved, or once the user, told that another program changed the file,
+    /// chose to drop the edits; `false` if the tab is to stay (saving failed, which is
+    /// said, or the user cancelled).
+    pub fn save_for_close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
+        let (decided, decision) = oneshot::channel();
+        // Asked only about unsaved edits: with nothing to save them against, they stay.
+        let Some(expected) = self.expected_on_disk() else {
+            self.report_over_tab("保存できないので、閉じませんでした。", window, cx);
+            let _ = decided.send(false);
+            return decision;
+        };
+        match self.write(expected, window, cx) {
+            Ok(()) => {
+                let _ = decided.send(true);
+            }
+            // Deleted meanwhile: saving makes it again, which is what the user chose.
+            Err(SaveError::Changed { now: None }) => {
+                let _ = decided.send(self.write_or_report(Expected::Missing, window, cx));
+            }
+            Err(SaveError::Changed { now: Some(now) }) => {
+                self.confirm_overwrite_on_close(now, decided, window, cx)
+            }
+            Err(error) => {
+                self.report_unsaved(&error, window, cx);
+                let _ = decided.send(false);
+            }
+        }
+        decision
+    }
+
+    /// Another program changed the file: overwrite it and close, or close without saving.
+    /// Neither is the default, as when saving (no `Ok` button): both lose something.
+    fn confirm_overwrite_on_close(
+        &mut self,
+        now: Stamp,
+        decided: oneshot::Sender<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let message = format!(
-            "{} は変更されています。保存しますか？",
+            "ほかのプログラムが {} を変更しました。上書きしますか？",
             file_name(&self.path)
         );
+        let detail = format!(
+            "{}\n\n上書きすると、ほかのプログラムの変更は失われます。編集を破棄すると、このタブで加えた編集は失われます。",
+            self.shown_path()
+        );
         let answers = [
-            PromptButton::new("保存して閉じる"),
-            PromptButton::new("保存しないで閉じる"),
-            PromptButton::Cancel("キャンセル".into()),
+            PromptButton::new("上書き"),
+            PromptButton::new("編集を破棄"),
+            PromptButton::cancel("キャンセル"),
         ];
-        let answer = self.ask(PromptLevel::Warning, &message, &answers, window, cx);
+        let answer = self.ask_over_tab(
+            PromptLevel::Warning,
+            &message,
+            Some(&detail),
+            &answers,
+            window,
+            cx,
+        );
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let close = this
                 .update_in(cx, |this, window, cx| match answer {
-                    Some(0) => this.save_before_close(window, cx),
+                    Some(0) => this.write_or_report(Expected::Unchanged(now), window, cx),
                     Some(1) => true,
                     _ => false,
                 })
@@ -40,28 +139,32 @@ impl DocumentView {
             let _ = decided.send(close);
         })
         .detach();
-        decision
     }
 
-    fn save_before_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // Asked only about unsaved edits: with nothing to save them against, they stay.
-        let Some(expected) = self.expected_on_disk() else {
-            self.report("保存できないので、閉じませんでした。", window, cx);
-            return false;
-        };
+    /// Save as `expected`; on failure, say why and keep the tab.
+    fn write_or_report(
+        &mut self,
+        expected: Expected,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match self.write(expected, window, cx) {
             Ok(()) => true,
             Err(error) => {
-                self.report(
-                    &format!(
-                        "保存できなかったので、閉じませんでした。{}",
-                        save::save_error_message(&error)
-                    ),
-                    window,
-                    cx,
-                );
+                self.report_unsaved(&error, window, cx);
                 false
             }
         }
+    }
+
+    fn report_unsaved(&mut self, error: &SaveError, window: &mut Window, cx: &mut Context<Self>) {
+        self.report_over_tab(
+            &format!(
+                "保存できなかったので、閉じませんでした。{}",
+                save::save_error_message(error)
+            ),
+            window,
+            cx,
+        );
     }
 }

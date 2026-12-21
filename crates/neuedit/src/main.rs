@@ -5,6 +5,7 @@
 extern crate gpui_kit as gpui;
 
 mod actions;
+mod assets;
 mod disk_watch;
 mod document_view;
 mod fonts;
@@ -12,6 +13,7 @@ mod html;
 mod linux;
 mod mermaid;
 mod opener;
+mod page_spot;
 mod prompt;
 mod theme;
 mod timing;
@@ -92,7 +94,7 @@ fn main() {
     #[cfg(not(target_os = "linux"))]
     let app = gpui_kit::application();
 
-    app.with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    app.with_assets(assets::AppAssets).run(move |cx| {
         timing::mark("app_ready");
         gpui_kit::init(cx);
         prompt::init(cx);

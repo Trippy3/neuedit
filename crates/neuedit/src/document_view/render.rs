@@ -1,88 +1,24 @@
-//! Drawing a document: toolbar and content.
+//! Drawing a document's content. Its controls sit in the window's tab bar.
 
 use std::path::Path;
 
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::Editor;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
-use super::{DiskStatus, DocumentView, file_name};
-use crate::actions::ToggleTheme;
-use crate::{mermaid::MermaidPlugin, timing};
+use super::{DiskStatus, DocumentView};
+use crate::{mermaid::MermaidPlugin, theme, timing};
 
 /// The widest the rendered Markdown text gets, for comfortable reading.
 const TEXT_COLUMN: Pixels = px(860.);
+/// Room above the rendered Markdown, below the tab bar, and below its end.
+const TEXT_TOP: Pixels = px(32.);
+const TEXT_BOTTOM: Pixels = px(48.);
 
 impl DocumentView {
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = file_name(&self.path);
-        h_flex()
-            .flex_none()
-            .h(px(40.))
-            .px_3()
-            .gap_2()
-            .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                // In a tab bar the tab shows the name and the unsaved mark already.
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1p5()
-                    .text_sm()
-                    .when(!self.in_tabs && self.dirty, |this| {
-                        this.child(unsaved_dot(cx))
-                    })
-                    .when(!self.in_tabs, |this| {
-                        this.child(name_label("name", name, &self.disk, cx))
-                    }),
-            )
-            .when(self.kind.renderable() && self.opened.is_ok(), |this| {
-                this.child(
-                    ButtonGroup::new("mode")
-                        .small()
-                        .outline()
-                        .child(
-                            Button::new("view")
-                                .label("閲覧")
-                                .selected(self.mode == Mode::View),
-                        )
-                        .child(
-                            Button::new("source")
-                                .label("ソース")
-                                .selected(self.mode == Mode::Source),
-                        )
-                        .on_click(cx.listener(|this, selected: &Vec<usize>, window, cx| {
-                            let mode = if selected.contains(&1) {
-                                Mode::Source
-                            } else {
-                                Mode::View
-                            };
-                            this.set_mode(mode, window, cx);
-                        })),
-                )
-            })
-            .child(
-                Button::new("theme")
-                    .small()
-                    .ghost()
-                    .label(if cx.theme().mode.is_dark() {
-                        "Dark"
-                    } else {
-                        "Light"
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_theme(&ToggleTheme, window, cx)
-                    })),
-            )
-    }
-
     fn content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if let Err(error) = &self.opened {
             return div()
@@ -112,6 +48,8 @@ impl DocumentView {
                     .scrollable(true)
                     .size_full()
                     .px(side)
+                    .pt(TEXT_TOP)
+                    .pb(TEXT_BOTTOM)
                     .into_any_element()
             }
             (Mode::View, FileKind::Html) => match &self.webview {
@@ -126,17 +64,19 @@ impl DocumentView {
     }
 }
 
-/// The unsaved mark: a small dot. A "●" glyph comes out large in the CJK UI font.
-pub fn unsaved_dot(cx: &App) -> Div {
-    div()
-        .flex_none()
-        .size(px(6.))
-        .rounded_full()
-        .bg(cx.theme().warning)
+/// The tab's dot (as Zed's): blue for unsaved edits, yellow when another program changed
+/// the file under them. A "●" glyph comes out large in the CJK UI font.
+pub fn tab_dot(dirty: bool, disk: &DiskStatus) -> Option<Div> {
+    let color = match disk {
+        DiskStatus::Changed | DiskStatus::Unreadable(_) => theme::YELLOW,
+        DiskStatus::InSync | DiskStatus::Deleted if dirty => theme::BLUE,
+        DiskStatus::InSync | DiskStatus::Deleted => return None,
+    };
+    Some(div().flex_none().size(px(6.)).rounded_full().bg(rgb(color)))
 }
 
-/// The file name, marked when the file on disk has moved on: struck through when it
-/// was deleted, in the warning color when it changed. Hovering it tells what happened.
+/// The file name, struck through when the file was deleted (its dot tells the rest).
+/// Hovering it tells what happened.
 pub fn name_label(
     id: impl Into<ElementId>,
     name: String,
@@ -145,9 +85,8 @@ pub fn name_label(
 ) -> Stateful<Div> {
     let label = div().id(id).min_w_0().truncate().child(name);
     let label = match disk {
-        DiskStatus::InSync => label,
         DiskStatus::Deleted => label.line_through().text_color(cx.theme().muted_foreground),
-        DiskStatus::Changed | DiskStatus::Unreadable(_) => label.text_color(cx.theme().warning),
+        DiskStatus::InSync | DiskStatus::Changed | DiskStatus::Unreadable(_) => label,
     };
     match disk.note() {
         Some(note) => label.tooltip(move |window, cx| Tooltip::new(note.clone()).build(window, cx)),
@@ -185,13 +124,15 @@ impl Render for DocumentView {
         v_flex()
             .id("document")
             .track_focus(&self.focus_handle)
+            // A press anywhere in the document is the user taking over: stop placing.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.spots.cancel()))
             .on_action(cx.listener(Self::toggle_mode))
             .on_action(cx.listener(Self::toggle_theme))
             .on_action(cx.listener(Self::save))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.toolbar(cx))
+            .children(self.disk_banner(cx))
             .child(div().flex_1().min_h_0().child(self.content(window, cx)))
     }
 }

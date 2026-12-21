@@ -43,7 +43,7 @@ impl DiskStatus {
         match self {
             DiskStatus::InSync => None,
             DiskStatus::Changed => Some(
-                "ほかのプログラムがこのファイルを変更しました。保存するときに、上書きするか、編集を捨てて読み直すかを選べます。"
+                "ほかのプログラムがこのファイルを変更しました。保存するときは、上書きするかを確かめます。"
                     .into(),
             ),
             DiskStatus::Deleted => Some(
@@ -136,6 +136,8 @@ impl DocumentView {
             self.waits_for_ime = false;
             self.recheck_disk();
         }
+        // The cursor may have moved: the status line follows it.
+        cx.notify();
     }
 
     /// Check the file again soon.
@@ -289,6 +291,7 @@ impl DocumentView {
             stamp,
         });
         self.show_text(text, window, cx);
+        self.refresh_counts(cx);
         self.now_in_sync(cx);
     }
 
@@ -304,6 +307,8 @@ impl DocumentView {
                 editor.set_selected_range(cursor..cursor, cx);
                 editor.set_scroll_offset(scroll, cx);
             });
+            // Setting the value sends no change event.
+            self.text_changed();
         }
         if let Some(text_view) = &self.text_view {
             text_view.update(cx, |text_view, cx| text_view.set_text(&text, cx));

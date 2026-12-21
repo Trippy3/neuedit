@@ -9,6 +9,8 @@ license.workspace = true
 [dependencies]
 serde.workspace = true
 toml.workspace = true
+# Already built for GPUI; splits text into what shows as one character.
+unicode-segmentation = "1.14"
 
 [dev-dependencies]
 tempfile.workspace = true

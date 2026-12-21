@@ -87,6 +87,26 @@ impl Key {
     }
 }
 
+/// How `shortcut`'s first binding is written for people: `Ctrl+Shift+T` elsewhere,
+/// `⇧⌘T` on macOS (`mac`), the way each platform's menus write it.
+pub fn label(shortcut: Shortcut, mac: bool) -> Option<String> {
+    let binding = BINDINGS
+        .iter()
+        .find(|binding| binding.shortcut == shortcut)?;
+    let key = match binding.key {
+        Key::Char(character) => character.to_ascii_uppercase().to_string(),
+        Key::Tab => "Tab".into(),
+        Key::PageUp => if mac { "PgUp" } else { "PageUp" }.into(),
+        Key::PageDown => if mac { "PgDn" } else { "PageDown" }.into(),
+    };
+    Some(match (mac, binding.shift) {
+        (true, true) => format!("⇧⌘{key}"),
+        (true, false) => format!("⌘{key}"),
+        (false, true) => format!("Ctrl+Shift+{key}"),
+        (false, false) => format!("Ctrl+{key}"),
+    })
+}
+
 /// The shortcut for a key press, if it is one of Neu Edit's. Alt and Super make
 /// it someone else's shortcut.
 pub fn lookup(key: Key, ctrl: bool, shift: bool, alt: bool) -> Option<Shortcut> {
@@ -164,6 +184,27 @@ mod tests {
         assert_eq!(Key::from_gtk_name("Page_Down"), Some(Key::PageDown));
         assert_eq!(Key::from_gtk_name("Return"), None);
         assert_eq!(Key::from_gtk_name("eacute"), None);
+    }
+
+    #[test]
+    fn labels_for_people() {
+        assert_eq!(
+            label(Shortcut::ToggleMode, false).as_deref(),
+            Some("Ctrl+E")
+        );
+        assert_eq!(label(Shortcut::ToggleMode, true).as_deref(), Some("⌘E"));
+        assert_eq!(
+            label(Shortcut::ToggleTheme, false).as_deref(),
+            Some("Ctrl+Shift+T")
+        );
+        assert_eq!(label(Shortcut::ToggleTheme, true).as_deref(), Some("⇧⌘T"));
+        // The first binding of a shortcut that has several.
+        assert_eq!(label(Shortcut::NextTab, false).as_deref(), Some("Ctrl+Tab"));
+        assert_eq!(label(Shortcut::PreviousTab, true).as_deref(), Some("⇧⌘Tab"));
+        assert_eq!(
+            label(Shortcut::MoveToNewWindow, false).as_deref(),
+            Some("Ctrl+Shift+N")
+        );
     }
 
     #[test]

@@ -1,15 +1,16 @@
 //! A window and its tabs.
 
 mod close;
+mod controls;
 mod detach;
 mod open;
+mod status;
 
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ne_core::tabs::Tabs;
 
@@ -17,7 +18,7 @@ pub use open::open_paths;
 
 use crate::actions::{NextTab, PreviousTab};
 use crate::document_view::{
-    DiskStatus, DocumentEvent, DocumentView, file_name, name_label, unsaved_dot,
+    DiskStatus, DocumentEvent, DocumentView, file_name, name_label, tab_dot,
 };
 use close::CloseState;
 use detach::DraggedTab;
@@ -39,6 +40,8 @@ fn window_title(path: Option<&Path>, dirty: bool, disk: &DiskStatus) -> String {
 struct TabEntry {
     document: Entity<DocumentView>,
     _subscription: Subscription,
+    /// Redraws the tab bar and status line as the document changes.
+    _observation: Subscription,
 }
 
 pub struct Workspace {
@@ -76,17 +79,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let subscription = cx.subscribe_in(&document, window, Self::on_document_event);
+        let observation = cx.observe(&document, |_, _, cx| cx.notify());
         self.show_active(false, window, cx);
         self.tabs.push(TabEntry {
             document: document.clone(),
             _subscription: subscription,
+            _observation: observation,
         });
-        // The tab bar appears at two tabs; then every document must know.
-        match self.tabs.len() {
-            2 => self.set_in_tabs(true, cx),
-            n if n > 2 => document.update(cx, |document, cx| document.set_in_tabs(true, cx)),
-            _ => {}
-        }
         self.show_active(true, window, cx);
         self.update_title(window, cx);
         cx.notify();
@@ -94,33 +93,31 @@ impl Workspace {
 
     fn on_document_event(
         &mut self,
-        _: &Entity<DocumentView>,
+        document: &Entity<DocumentView>,
         event: &DocumentEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
             DocumentEvent::Changed => self.update_title(window, cx),
-            DocumentEvent::Prompt(open) => {
-                self.prompts = if *open {
-                    self.prompts + 1
-                } else {
-                    self.prompts.saturating_sub(1)
-                };
-                let covered = self.prompts > 0;
-                if let Some(tab) = self.tabs.active_item() {
-                    tab.document
-                        .update(cx, |document, cx| document.set_covered(covered, cx));
-                }
-            }
+            DocumentEvent::Prompt(open) => self.prompt_shown(*open, cx),
+            DocumentEvent::Show => self.show_document(document, window, cx),
         }
         cx.notify();
     }
 
-    fn set_in_tabs(&self, in_tabs: bool, cx: &mut Context<Self>) {
-        for tab in self.tabs.iter() {
+    /// Count the prompts open in the window; while any is, the selected document is
+    /// covered (its WebView, drawn above GPUI, is hidden so the prompt shows).
+    fn prompt_shown(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.prompts = if open {
+            self.prompts + 1
+        } else {
+            self.prompts.saturating_sub(1)
+        };
+        let covered = self.prompts > 0;
+        if let Some(tab) = self.tabs.active_item() {
             tab.document
-                .update(cx, |document, cx| document.set_in_tabs(in_tabs, cx));
+                .update(cx, |document, cx| document.set_covered(covered, cx));
         }
     }
 
@@ -179,9 +176,18 @@ impl Workspace {
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
+        // Tabs of files that share a name say which folder each is in.
+        let paths: Vec<PathBuf> = self
+            .tabs
+            .iter()
+            .map(|tab| tab.document.read(cx).path().to_path_buf())
+            .collect();
+        let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let mut hints = ne_core::tabs::folder_hints(&paths).into_iter();
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
             let document = tab.document.read(cx);
             let label = file_name(document.path());
+            let hint = hints.next().flatten();
             let dirty = document.is_dirty();
             let close = {
                 let this = this.clone();
@@ -198,10 +204,15 @@ impl Workspace {
                     })
             };
             let dragged = DraggedTab::new(tab.document.clone(), label.clone());
-            let (start, drop) = (this.clone(), this.clone());
+            let (start, drop, middle) = (this.clone(), this.clone(), this.clone());
+            let middle_document = tab.document.clone();
             // The tab's prefix sits outside the tab, so the mark goes with the close button.
+            let aria_label = match &hint {
+                Some(hint) => format!("{label} — {hint}"),
+                None => label.clone(),
+            };
             Tab::new()
-                .aria_label(label.clone())
+                .aria_label(aria_label)
                 .on_drag(dragged, move |dragged, _, _, cx| {
                     let _ = start.update(cx, |this, _| this.start_tab_drag(dragged));
                     dragged.view(cx)
@@ -210,23 +221,38 @@ impl Workspace {
                 .on_drop(move |dragged: &DraggedTab, _, cx| {
                     let _ = drop.update(cx, |this, cx| this.drop_tab(dragged, index, cx));
                 })
+                // A middle click closes the tab, as its × does (asking about unsaved edits).
+                .on_mouse_up(MouseButton::Middle, move |_, window, cx| {
+                    cx.stop_propagation();
+                    let document = middle_document.clone();
+                    let _ = middle.update(cx, |this, cx| this.close_document(document, window, cx));
+                })
                 .child(name_label(
                     ("tab-name", index),
                     label,
                     document.disk_status(),
                     cx,
                 ))
+                .children(hint.map(|hint| {
+                    div()
+                        .flex_none()
+                        .ml_1p5()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(hint)
+                }))
                 .suffix(
                     h_flex()
                         .gap_1()
                         .items_center()
-                        .when(dirty, |this| this.child(unsaved_dot(cx)))
+                        .children(tab_dot(dirty, document.disk_status()))
                         .child(close),
                 )
         });
         TabBar::new("tabs")
             .selected_index(self.tabs.active().unwrap_or_default())
             .children(tabs)
+            .suffix(self.controls(cx))
             .on_click(move |index, window, cx| {
                 let _ = this.update(cx, |this, cx| this.select(*index, window, cx));
             })
@@ -247,7 +273,8 @@ impl Render for Workspace {
             .capture_any_mouse_up(cx.listener(|this, _, _, _| this.dragging = None))
             .size_full()
             .bg(cx.theme().background)
-            .when(self.tabs.len() > 1, |this| this.child(self.tab_bar(cx)))
+            .child(self.tab_bar(cx))
             .child(div().flex_1().min_h_0().children(active))
+            .child(self.status_bar(cx))
     }
 }

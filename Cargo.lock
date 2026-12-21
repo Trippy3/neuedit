@@ -5234,6 +5234,7 @@ dependencies = [
  "serde",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -5248,6 +5249,8 @@ dependencies = [
  "merman",
  "ne-core",
  "notify",
+ "serde",
+ "serde_json",
  "webkit2gtk",
  "wry",
 ]

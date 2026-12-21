@@ -1,5 +1,7 @@
 //! The tabs of one window: their order and which one is selected.
 
+use std::path::Path;
+
 /// Tabs in display order, with at most one selected (none only when empty).
 #[derive(Clone, Debug)]
 pub struct Tabs<T> {
@@ -107,6 +109,51 @@ impl<T> Tabs<T> {
     }
 }
 
+/// For each path, the folders to show beside its tab's name, if another path shares its
+/// file name (VS Code does the same): the fewest last folders that tell the paths that
+/// share a name apart. `None` for a name no other path has.
+pub fn folder_hints(paths: &[&Path]) -> Vec<Option<String>> {
+    let mut hints = vec![None; paths.len()];
+    let mut by_name: std::collections::HashMap<_, Vec<usize>> = Default::default();
+    for (index, path) in paths.iter().enumerate() {
+        by_name.entry(path.file_name()).or_default().push(index);
+    }
+    for group in by_name.values().filter(|group| group.len() > 1) {
+        let folders: Vec<Vec<String>> = group
+            .iter()
+            .map(|&index| {
+                paths[index]
+                    .parent()
+                    .into_iter()
+                    .flat_map(Path::components)
+                    .filter_map(|part| match part {
+                        std::path::Component::Normal(name) => {
+                            Some(name.to_string_lossy().into_owned())
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect();
+        let deepest = folders.iter().map(Vec::len).max().unwrap_or(0).max(1);
+        let last = |folders: &[String], depth: usize| match folders.len() {
+            0 => "/".to_string(),
+            len => folders[len.saturating_sub(depth)..].join("/"),
+        };
+        let depth = (1..=deepest)
+            .find(|&depth| {
+                let named: std::collections::HashSet<String> =
+                    folders.iter().map(|folders| last(folders, depth)).collect();
+                named.len() == folders.len()
+            })
+            .unwrap_or(deepest);
+        for (&index, folders) in group.iter().zip(&folders) {
+            hints[index] = Some(last(folders, depth));
+        }
+    }
+    hints
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,5 +254,43 @@ mod tests {
         let mut empty: Tabs<&str> = Tabs::default();
         empty.cycle(true);
         assert_eq!(empty.active(), None);
+    }
+
+    fn hints(paths: &[&str]) -> Vec<Option<String>> {
+        let paths: Vec<&Path> = paths.iter().map(Path::new).collect();
+        folder_hints(&paths)
+    }
+
+    #[test]
+    fn names_no_folder_when_names_differ() {
+        assert_eq!(hints(&["/w/a/report.md", "/w/a/.env"]), [None, None]);
+    }
+
+    #[test]
+    fn names_the_folder_of_files_that_share_a_name() {
+        assert_eq!(
+            hints(&["/w/frontend/.env", "/w/notes.md", "/w/backend/.env"]),
+            [Some("frontend".into()), None, Some("backend".into())]
+        );
+    }
+
+    #[test]
+    fn goes_up_until_the_folders_differ() {
+        assert_eq!(
+            hints(&["/p/a/.env", "/p/b/.env", "/q/a/.env"]),
+            [Some("p/a".into()), Some("p/b".into()), Some("q/a".into())]
+        );
+        assert_eq!(
+            hints(&["/a/x/app/config.toml", "/b/x/app/config.toml"]),
+            [Some("a/x/app".into()), Some("b/x/app".into())]
+        );
+    }
+
+    #[test]
+    fn a_file_at_the_top_names_its_whole_folder() {
+        assert_eq!(
+            hints(&["/README.md", "/w/README.md"]),
+            [Some("/".into()), Some("w".into())]
+        );
     }
 }

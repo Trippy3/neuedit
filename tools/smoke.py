@@ -225,11 +225,13 @@ class App:
 
     def last_tab_close_button(self):
         """Where to click the last tab's close button. Each column's color at y=8 (above
-        the labels) is its background; the rightmost marks below it are that button.
-        Tab borders run the full height, so they are not marks."""
+        the labels) is its background; the rightmost marks of the tabs below it are that
+        button. Tab borders run the full height, so they are not marks. The document's
+        controls sit at the bar's right end, past a wide gap: marks after it are not tabs."""
         background = self.row(8)
-        marks = [x for y in range(10, 24) for x, color in enumerate(self.row(y)) if color != background[x]]
-        right = max(marks)
+        marks = sorted({x for y in range(10, 24) for x, color in enumerate(self.row(y)) if color != background[x]})
+        right = next((x for x, after in zip(marks, marks[1:]) if after - x > 100), marks[-1])
+        marks = [x for x in marks if x <= right]
         button = [x for x in marks if x >= right - 14]
         return (min(button) + max(button)) // 2, 17
 
@@ -237,32 +239,6 @@ class App:
         info = subprocess.run(["xwininfo", "-id", hex(self.win)], capture_output=True, text=True).stdout
         return (int(re.search(r"Width:\s+(\d+)", info).group(1)),
                 int(re.search(r"Height:\s+(\d+)", info).group(1)))
-
-    def button_after_default(self):
-        """Where to click the prompt button right of the default one. The default button
-        is the longest run of one color in the card that is not the card itself and is
-        filled: the same color 4px above and below (the other buttons' 1px borders are
-        not). Text is short. The next button starts 8px after it."""
-        width, height = self.size()
-        left, top = width // 2 - 210, height // 2 - 120
-        card = self.pixel(width // 2, height // 2)
-        best = (0, 0, 0)  # run length, right end, y
-        for y in range(top, top + 240, 2):
-            row = self.row(y, left, 420)
-            above, below = None, None
-            start = 0
-            for x in range(1, 421):
-                if x == 420 or row[x] != row[start]:
-                    run = x - start
-                    if row[start] not in (card, None) and run < 300 and run > best[0]:
-                        if above is None:
-                            above, below = self.row(y - 4, left, 420), self.row(y + 4, left, 420)
-                        inside = min(start + 2, 419)
-                        if above[inside] == row[start] == below[inside]:
-                            best = (run, left + x - 1, y)
-                    start = x
-        run, right, y = best
-        return (right + 8 + 20, y) if run >= 40 else None
 
     def title_has(self, text):
         return any(text in title for title in window_titles())
@@ -385,6 +361,7 @@ def main():
         time.sleep(1.0)
         app.click(500, 400)
         app.keys("Control_L", "e")
+        app.keys("Control_L", "Home")  # the cursor comes to the text at the page's top
         app.keys("q")
         app.keys("Control_L", "s")
         time.sleep(0.5)
@@ -401,6 +378,7 @@ def main():
         app = App(d, link)
         time.sleep(1.0)
         app.keys("Control_L", "e")
+        app.keys("Control_L", "Home")
         app.keys("q")
         app.keys("Control_L", "s")
         time.sleep(1.0)
@@ -520,6 +498,19 @@ def main():
         time.sleep(0.5)
         results.append(check("cancelling an unselected tab's close keeps its preview hidden",
                              app.pixel(300, 300) != RED and app.title_has("a.env — Neu Edit"),
+                             repr(app.pixel(300, 300))))
+        # The same click asks again; "don't save" closes the tab (a click that missed
+        # would leave it, and Tab and Return would go to a.env).
+        app.click(*app.last_tab_close_button())
+        time.sleep(0.5)
+        app.keys("Tab")  # from "save" to "don't save"
+        app.keys("Return")
+        time.sleep(0.5)
+        app.keys("Control_L", "Tab")
+        time.sleep(0.3)
+        results.append(check("…and the close button it clicked asks about that tab",
+                             app.title_has("a.env — Neu Edit") and app.pixel(300, 300) != RED
+                             and color.read_text(encoding="utf-8") == COLOR_PAGE,
                              repr(app.pixel(300, 300))))
         app.stop()
         color.write_text(COLOR_PAGE, encoding="utf-8")
@@ -698,6 +689,7 @@ def main():
 
         results += outside_changes(d, work)
         results += detaching_tabs(d, work)
+        results += ui_review(d, work)
     finally:
         for app in RUNNING:
             app.stop()
@@ -752,13 +744,13 @@ def outside_changes(d, work):
                          app.title_has("• a.env（外部で変更） — Neu Edit")))
     app.keys("Control_L", "s")
     time.sleep(0.5)
-    button = app.button_after_default()
-    if button:
-        app.click(*button)
+    app.keys("Tab")  # "overwrite": the prompt opens with no button chosen
+    app.keys("Tab")  # "discard edits"
+    app.keys("Return")
     time.sleep(0.5)
     results.append(check("\"discard edits and reload\" leaves the file and clears the marks",
-                         button is not None and a.read_bytes() == b"A=4\n" and app.title_has("a.env — Neu Edit")
-                         and not app.title_has("外部"), f"button {button}, {a.read_bytes()!r}"))
+                         a.read_bytes() == b"A=4\n" and app.title_has("a.env — Neu Edit")
+                         and not app.title_has("外部"), repr(a.read_bytes())))
     app.keys("Control_L", "Home")
     app.keys("w")
     app.keys("Control_L", "s")
@@ -766,7 +758,7 @@ def outside_changes(d, work):
     results.append(check("…and shows what the other program wrote", a.read_bytes() == b"wA=4\n",
                          repr(a.read_bytes())))
 
-    # 28. Overwriting, the default answer.
+    # 28. Overwriting, the first answer. Return alone picks nothing: both answers lose something.
     app.keys("Control_L", "Home")
     app.keys("v")
     a.write_bytes(b"A=5\n")
@@ -775,6 +767,11 @@ def outside_changes(d, work):
     time.sleep(0.5)
     app.keys("Return")
     time.sleep(0.5)
+    unchosen = a.read_bytes() == b"A=5\n" and app.title_has("外部")
+    app.keys("Tab")
+    app.keys("Return")
+    time.sleep(0.5)
+    results.append(check("Return without a chosen answer does nothing", unchosen))
     results.append(check("overwriting saves the edits over the outside change",
                          a.read_bytes() == b"vwA=4\n" and app.title_has("a.env — Neu Edit")
                          and not app.title_has("外部"), repr(a.read_bytes())))
@@ -1030,14 +1027,13 @@ def outside_changes_more(d, work):
                          kept == RED and app.title_has("• link.html（外部で変更） — Neu Edit"), repr(kept)))
     app.keys("Control_L", "s")
     time.sleep(0.5)
-    button = app.button_after_default()
-    if button:
-        app.click(*button)
+    app.keys("Tab")  # "overwrite"
+    app.keys("Tab")  # "discard edits"
+    app.keys("Return")
     time.sleep(1.5)
     after = app.pixel(300, 300)
-    results.append(check("…and dropping the edits shows the new page", button is not None and after == GREEN
-                         and app.title_has("link.html — Neu Edit") and not app.title_has("外部"),
-                         f"button {button}, {after!r}"))
+    results.append(check("…and dropping the edits shows the new page", after == GREEN
+                         and app.title_has("link.html — Neu Edit") and not app.title_has("外部"), repr(after)))
     app.stop()
 
     # 40. A link moved to a page that is not UTF-8: not shown, marked.
@@ -1447,6 +1443,7 @@ def detaching_tabs(d, work):
     app = App(d, a, stays, title="stays.html — Neu Edit", env={"NE_TEST_FAIL_WEBVIEW_AFTER": "1"})
     time.sleep(1.0)
     app.keys("Control_L", "e")
+    app.keys("Control_L", "Home")
     app.keys("x")
     app.keys("Control_L", "Shift_L", "n")
     time.sleep(1.5)
@@ -1461,6 +1458,114 @@ def detaching_tabs(d, work):
         saved = stays.read_text(encoding="utf-8") == "x" + COLOR_PAGE
     results.append(check("a tab whose page cannot be made in a new window stays, and still saves",
                          stayed and saved, f"windows {edited} (this {app.win}), saved {saved}"))
+    app.stop()
+    return results
+
+
+
+# A page that holds up its own scripts for 3 s once clicked: what Neu Edit asks the
+# page meanwhile is answered that late. Shortcuts still reach Neu Edit (GTK hands them
+# over before the page sees them).
+SLOW_PAGE = """<!doctype html><meta charset="utf-8"><p>HELLO</p><script>
+window.addEventListener('mousedown', () => { const t = Date.now(); while (Date.now() - t < 3000) {} });
+</script>"""
+# Scrolls on a click, then holds the page for 3 s: the answer about where the reader is
+# comes late, and names WORLD.
+SCROLLED_SLOW_PAGE = """<!doctype html><meta charset="utf-8"><p>HELLO</p>
+<div style="height:3000px"></div><p>WORLD</p><script>
+window.addEventListener('mousedown', () => {
+  scrollTo(0, 300); const t = Date.now(); while (Date.now() - t < 3000) {}
+});
+</script>"""
+
+
+def ui_review(d, work):
+    """After the UI review: questions over the right tab, and placing yields to the user."""
+    results = []
+    settle = 0.6
+
+    # 62, 63. "Save all" asks about a file changed outside over that file's tab, though
+    # the watch has not told it yet (the other tab is selected); the question, not the
+    # editor behind it, takes the keys, and gives them back to that file's editor.
+    a, b = work / "a.env", work / "b.env"
+    a.write_bytes(b"A=1\n")
+    b.write_bytes(b"B=1\n")
+    app = App(d, a, b, title="b.env — Neu Edit")
+    app.keys("Control_L", "Tab")
+    app.keys("x")
+    app.keys("Control_L", "Tab")
+    app.keys("y")
+    app.request_close()
+    time.sleep(0.5)
+    a.write_bytes(b"A=2\n")
+    app.keys("Return")  # "save all", before the watch reads a.env again
+    time.sleep(0.5)
+    over_a = app.title_has("• a.env")  # the watch may have marked it by now
+    app.keys("z")  # to the question: no button answers z
+    app.keys("Escape")
+    time.sleep(0.5)
+    results.append(check("saving all asks about an outside change over that file's tab",
+                         over_a and app.wait(1) is None and a.read_bytes() == b"A=2\n",
+                         f"over a.env {over_a}, {a.read_bytes()!r}"))
+    app.keys("k")  # back in a.env's editor, after the x
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    app.keys("Tab")  # "overwrite": the prompt opens with no button chosen
+    app.keys("Return")
+    time.sleep(settle)
+    results.append(check("…and the keys typed at the question stay out of the text",
+                         a.read_bytes() == b"xkA=1\n", repr(a.read_bytes())))
+    app.stop()
+
+    # 64, 65. A place in the source shown late (the page answers late) does not move
+    # the cursor once the user has moved it, nor once they have typed.
+    slow = work / "slow.html"
+    for first, typed, name in [
+        ((), "x", "a late answer from the page leaves a cursor the user moved alone"),
+        (("x",), "xy", "…and one the user typed at"),
+    ]:
+        slow.write_text(SLOW_PAGE, encoding="utf-8")
+        app = App(d, slow)
+        time.sleep(1.0)
+        app.click(500, 400)
+        app.keys("Control_L", "e")
+        app.keys("Control_L", "Home")  # about 1.1 s after the click; the page answers at 3 s
+        for key in first:
+            app.keys(key)
+        time.sleep(2.5)
+        for key in typed[len(first):]:
+            app.keys(key)
+        app.keys("Control_L", "s")
+        time.sleep(settle)
+        results.append(check(name, slow.read_text(encoding="utf-8") == typed + SLOW_PAGE,
+                             repr(slow.read_text(encoding="utf-8")[:40])))
+        app.stop()
+
+    # 66. A page answering late, while a question is open, leaves the keys to the
+    # question: placing the cursor does not take them back to the editor.
+    slow.write_text(SCROLLED_SLOW_PAGE, encoding="utf-8")
+    app = App(d, slow)
+    time.sleep(1.0)
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "Home")
+    app.keys("x")  # unsaved, so closing asks
+    app.keys("Control_L", "e")
+    time.sleep(0.5)
+    app.click(500, 400)  # the page scrolls, then holds for 3 s
+    app.keys("Control_L", "e")  # asks the page where the reader is; it answers late
+    app.request_close()
+    time.sleep(3.0)  # the answer comes while the question is open
+    app.keys("z")  # to the question: no button answers z
+    app.keys("Escape")
+    time.sleep(0.5)
+    app.keys("k")
+    app.keys("Control_L", "s")
+    time.sleep(settle)
+    saved = slow.read_text(encoding="utf-8")
+    results.append(check("a late answer from the page leaves the keys to an open question",
+                         app.wait(1) is None and "z" not in saved and saved.count("k") == 1
+                         and saved.replace("k", "", 1) == "x" + SCROLLED_SLOW_PAGE,
+                         repr(saved[:60])))
     app.stop()
     return results
 

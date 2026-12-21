@@ -24,6 +24,7 @@ use ne_core::kind::{FileKind, Mode};
 
 use super::{DiskStatus, DocumentView, Opened};
 use crate::html::{self, PageScroll};
+use crate::page_spot;
 
 /// A document's state, on its way to another window.
 pub struct Carried {
@@ -136,11 +137,12 @@ impl DocumentView {
             preview,
         } = carried;
         let mut this = Self::empty(path, identity, kind, opened, cx);
+        this.watch_keys(window, cx);
         this.opened_by = opened_by;
         this.mode = mode;
         this.dirty = dirty;
         this.disk = disk;
-        this.text_view = text_view;
+        this.set_text_view(text_view, cx);
         if let Some(place) = editor {
             this.make_editor(place.text, window, cx);
             if let Some(editor) = &this.editor {
@@ -151,14 +153,16 @@ impl DocumentView {
             }
         }
         if let (Some(mut preview), Some(page), Some(file)) = (preview, page, preview_from) {
-            if let (Some(scroll), Some(loaded)) = (page_scroll, preview.loaded.take()) {
+            let loaded = preview.loaded.take();
+            this.show_preview(preview, window, cx);
+            if let (Some(scroll), Some(loaded)) = (page_scroll, loaded) {
                 this.scroll_when_loaded(loaded, scroll, window, cx);
             }
-            this.show_preview(preview, window, cx);
             this.preview_from = Some(file);
             this.page = Some(page);
         }
         if this.opened.is_ok() {
+            this.refresh_counts(cx);
             this.follow_disk(window, cx);
         }
         // Plain text is always in the editor (`FileKind::initial_mode`).
@@ -181,7 +185,9 @@ impl DocumentView {
         );
     }
 
-    /// Scroll the page to `scroll` once it has loaded.
+    /// Scroll the page to `scroll` once it has loaded, as placing on switching does
+    /// (`spot.rs`): not once the user has done something meanwhile, here or in the page,
+    /// nor on another page than this one.
     fn scroll_when_loaded(
         &mut self,
         loaded: futures::channel::oneshot::Receiver<()>,
@@ -189,13 +195,21 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(page) = self.webview.as_ref().map(Entity::entity_id) else {
+            return;
+        };
+        let generation = self.spots.current();
+        let asked = page_spot::now();
         self.tasks.push(cx.spawn_in(window, async move |this, cx| {
             if loaded.await.is_err() {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                if let Some(webview) = &this.webview {
-                    html::scroll_page(webview.read(cx), scroll);
+                if let Some(webview) = &this.webview
+                    && webview.entity_id() == page
+                    && this.spots.current() == generation
+                {
+                    page_spot::scroll_back(webview.read(cx), scroll, asked);
                 }
             });
         }));

@@ -14,14 +14,18 @@ use ne_core::kind::{FileKind, Mode};
 use ne_core::serve;
 use ne_core::shortcut::Shortcut;
 
+mod banner;
 mod carry;
 mod close;
 mod outside;
 mod render;
 mod save;
+mod spot;
+mod status;
 
+pub use close::LOST_UNLESS_SAVED;
 pub use outside::DiskStatus;
-pub use render::{name_label, unsaved_dot};
+pub use render::{name_label, tab_dot};
 
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
 use crate::{html, theme, timing};
@@ -32,6 +36,9 @@ pub enum DocumentEvent {
     /// A prompt about this document opened (`true`) or closed. The window hides the
     /// selected tab's WebView meanwhile: the prompt is drawn in the window, beneath it.
     Prompt(bool),
+    /// It is about to ask or tell something (`ask_over_tab`): select its tab, so the
+    /// question is asked over the file it is about. The prompt opens once this is handled.
+    Show,
 }
 
 /// How a path names a file, to find the file's document if it is open.
@@ -117,15 +124,25 @@ pub struct DocumentView {
     waits_for_ime: bool,
     /// The file changed while the WebView was hidden: reload it when shown.
     html_stale: bool,
-    /// Whether the window shows a tab bar, which then carries the file name.
-    in_tabs: bool,
     /// Whether this is the window's selected tab.
     active: bool,
     /// Whether a prompt covers the window, which the WebView would hide.
     covered: bool,
     focus_handle: FocusHandle,
     text_view: Option<Entity<TextViewState>>,
+    /// Redraws the status line as the rendered view's selection changes.
+    text_view_observation: Option<Subscription>,
+    /// The text's size, for the status line in the rendered view (`refresh_counts`).
+    counts: Option<ne_core::status::Counts>,
+    /// The editor's selection as the status line last said it.
+    selection_status: std::cell::RefCell<Option<status::SelectionStatus>>,
+    /// Counts changes to the editor's text: typed, undone, or read again from the disk.
+    edits: u64,
     webview: Option<Entity<WebView>>,
+    /// How many times the page has finished loading (`html::Preview::loads`).
+    page_loads: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    /// The reader's place across switches between the source and the rendered view.
+    spots: spot::Spots,
     /// The URL the preview was loaded from, reloaded after saving.
     html_url: Option<String>,
     /// The page's own bytes as the document holds them, which the preview serves.
@@ -148,11 +165,14 @@ impl DocumentView {
         let opened = open(&identity);
         timing::mark("file_read");
         let mut this = Self::empty(path, identity, kind, opened, cx);
+        this.watch_keys(window, cx);
         if let Ok(opened) = &this.opened {
             match kind {
                 FileKind::Markdown => {
                     let text = opened.text.clone();
-                    this.text_view = Some(cx.new(|cx| TextViewState::markdown(text.as_str(), cx)));
+                    let text_view =
+                        cx.new(|cx| TextViewState::markdown(text.as_str(), cx).hit_testable(true));
+                    this.set_text_view(Some(text_view), cx);
                 }
                 FileKind::Html if !may_hold(kind, &this.identity) => {
                     let name = this
@@ -183,6 +203,7 @@ impl DocumentView {
             }
         }
         if this.opened.is_ok() {
+            this.refresh_counts(cx);
             this.follow_disk(window, cx);
         }
         // Shortcuts need a focused element; the view starts with nothing focused.
@@ -214,11 +235,16 @@ impl DocumentView {
             ping: None,
             waits_for_ime: false,
             html_stale: false,
-            in_tabs: false,
             active: false,
             covered: false,
+            page_loads: None,
+            spots: spot::Spots::default(),
             focus_handle: cx.focus_handle(),
             text_view: None,
+            text_view_observation: None,
+            counts: None,
+            selection_status: Default::default(),
+            edits: 0,
             webview: None,
             html_url: None,
             preview_from: None,
@@ -256,6 +282,9 @@ impl DocumentView {
     /// may be on screen, and the selected tab takes the keyboard.
     pub fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.active = active;
+        if !active {
+            self.spots.cancel();
+        }
         self.refresh_webview(cx);
         if active {
             match (self.mode, &self.editor) {
@@ -265,18 +294,15 @@ impl DocumentView {
         }
     }
 
-    /// Called by the window while a prompt covers it.
+    /// Called by the window while a prompt covers it. A question stops placing: the
+    /// user has moved on to it.
     pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
         if self.covered != covered {
             self.covered = covered;
+            if covered {
+                self.spots.cancel();
+            }
             self.refresh_webview(cx);
-        }
-    }
-
-    pub fn set_in_tabs(&mut self, in_tabs: bool, cx: &mut Context<Self>) {
-        if self.in_tabs != in_tabs {
-            self.in_tabs = in_tabs;
-            cx.notify();
         }
     }
 
@@ -311,6 +337,7 @@ impl DocumentView {
             }
         }));
         self.html_url = Some(preview.url);
+        self.page_loads = Some(preview.loads);
         self.webview = Some(cx.new(|_| preview.webview));
     }
 
@@ -353,6 +380,7 @@ impl DocumentView {
         });
         let subscription = cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Change) {
+                this.text_changed();
                 this.recheck_dirty(window, cx);
             }
         });
@@ -361,6 +389,13 @@ impl DocumentView {
         let subscription = cx.observe(&editor, |this, _, cx| this.on_editor_notify(cx));
         self.subscriptions.push(subscription);
         self.editor = Some(editor);
+    }
+
+    /// The editor's text changed: what was worked out from the old text is stale, and a
+    /// place being shown no longer applies.
+    pub(super) fn text_changed(&mut self) {
+        self.edits += 1;
+        self.spots.cancel();
     }
 
     fn focus_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -412,10 +447,20 @@ impl DocumentView {
         self.set_mode(next, window, cx);
     }
 
-    fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether the document shows a rendered view as well as its source.
+    pub fn switches_mode(&self) -> bool {
+        self.kind.renderable() && self.opened.is_ok()
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode == mode || !self.kind.renderable() || self.opened.is_err() {
             return;
         }
+        let leaving = self.leave_mode(window, cx);
         self.mode = mode;
         match mode {
             Mode::Source => {
@@ -424,15 +469,21 @@ impl DocumentView {
                 self.focus_editor(window, cx);
             }
             Mode::View => {
+                self.refresh_counts(cx);
                 if self.kind == FileKind::Markdown
                     && let Some(text) = self.current_text(cx)
                 {
-                    self.text_view = Some(cx.new(|cx| TextViewState::markdown(text.as_str(), cx)));
+                    let text_view =
+                        cx.new(|cx| TextViewState::markdown(text.as_str(), cx).hit_testable(true));
+                    self.set_text_view(Some(text_view), cx);
                 }
                 self.refresh_webview(cx);
                 self.focus_handle.focus(window, cx);
             }
         }
+        self.arrive(leaving, window, cx);
+        // The tab bar shows the mode.
+        cx.emit(DocumentEvent::Changed);
         cx.notify();
     }
 
@@ -463,17 +514,48 @@ impl DocumentView {
         &mut self,
         level: PromptLevel,
         message: &str,
+        detail: Option<&str>,
         answers: &[PromptButton],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Option<usize>> {
         cx.emit(DocumentEvent::Prompt(true));
-        let answer = window.prompt(level, message, None, answers, cx);
+        let answer = window.prompt(level, message, detail, answers, cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await.ok();
             let _ = this.update(cx, |_, cx| cx.emit(DocumentEvent::Prompt(false)));
             answer
         })
+    }
+
+    /// Show a prompt over this document's tab, which the window selects first. The
+    /// window selects it as it handles `Show`, after this update, and selecting takes
+    /// the keyboard; so the prompt opens after that (deferred), takes the keyboard from
+    /// this document, and gives it back to it when answered.
+    fn ask_over_tab(
+        &mut self,
+        level: PromptLevel,
+        message: &str,
+        detail: Option<&str>,
+        answers: &[PromptButton],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<usize>> {
+        cx.emit(DocumentEvent::Show);
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let (message, detail, answers) = (
+            message.to_owned(),
+            detail.map(str::to_owned),
+            answers.to_vec(),
+        );
+        cx.defer_in(window, move |this, window, cx| {
+            let answer = this.ask(level, &message, detail.as_deref(), &answers, window, cx);
+            cx.spawn(async move |_, _| {
+                let _ = sender.send(answer.await);
+            })
+            .detach();
+        });
+        cx.spawn(async move |_, _| receiver.await.ok().flatten())
     }
 
     fn toggle_theme(&mut self, _: &ToggleTheme, window: &mut Window, cx: &mut Context<Self>) {

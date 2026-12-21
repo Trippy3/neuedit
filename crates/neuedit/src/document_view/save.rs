@@ -44,26 +44,37 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let name = file_name(&self.path);
-        let (message, answers) = match now {
+        // Overwriting loses the other program's changes and discarding loses the user's:
+        // neither is the default, so Enter alone loses nothing (no `Ok` button).
+        let path = self.shown_path();
+        let (message, detail, answers) = match now {
             Some(_) => (
+                format!("ほかのプログラムが {name} を変更しました。上書きしますか？"),
                 format!(
-                    "ほかのプログラムが {name} を変更しました。上書きすると、その変更は失われます。"
+                    "{path}\n\n上書きすると、ほかのプログラムの変更は失われます。編集を破棄すると、ファイルを読み直し、未保存の編集は失われます。"
                 ),
                 vec![
-                    PromptButton::new("上書きする"),
-                    PromptButton::new("編集を捨てて読み直す"),
-                    PromptButton::Cancel("キャンセル".into()),
+                    PromptButton::new("上書き"),
+                    PromptButton::new("編集を破棄"),
+                    PromptButton::cancel("キャンセル"),
                 ],
             ),
             None => (
-                format!("ほかのプログラムが {name} を削除しました。保存して作り直しますか？"),
-                vec![
-                    PromptButton::new("保存する"),
-                    PromptButton::Cancel("キャンセル".into()),
-                ],
+                format!(
+                    "ほかのプログラムが {name} を削除しました。保存して、ファイルを作り直しますか？"
+                ),
+                path,
+                vec![PromptButton::ok("保存"), PromptButton::cancel("キャンセル")],
             ),
         };
-        let answer = self.ask(PromptLevel::Warning, &message, &answers, window, cx);
+        let answer = self.ask(
+            PromptLevel::Warning,
+            &message,
+            Some(&detail),
+            &answers,
+            window,
+            cx,
+        );
         let expected = now.map_or(Expected::Missing, Expected::Unchanged);
         let can_reload = now.is_some();
         cx.spawn_in(window, async move |this, cx| {
@@ -99,21 +110,31 @@ impl DocumentView {
         if let Some(page) = &self.page {
             page.set(bytes);
         }
+        self.refresh_counts(cx);
         self.now_in_sync(cx);
-        if self.preview_from.as_ref() != Some(&self.identity) {
-            // Saved through a link that has moved on: the page is made from the new file.
-            self.page_shows_disk(false, window, cx);
-        } else if let (Some(webview), Some(url)) = (&self.webview, &self.html_url) {
-            let url = url.clone();
-            webview.update(cx, |webview, _| webview.load_url(&url));
-        }
+        // The page shows what was saved: made again from the new file if the link has
+        // moved on, else reloaded, which (unlike loading the URL again) keeps the scroll
+        // position. A hidden page is reloaded when it is shown.
+        self.page_shows_disk(true, window, cx);
         self.set_dirty(false, window, cx);
         Ok(())
     }
 
     pub(super) fn report(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         let answers = [PromptButton::Ok("OK".into())];
-        self.ask(PromptLevel::Critical, message, &answers, window, cx)
+        self.ask(PromptLevel::Critical, message, None, &answers, window, cx)
+            .detach();
+    }
+
+    /// Report `message` over this document's tab (`ask_over_tab`).
+    pub(super) fn report_over_tab(
+        &mut self,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answers = [PromptButton::Ok("OK".into())];
+        self.ask_over_tab(PromptLevel::Critical, message, None, &answers, window, cx)
             .detach();
     }
 }

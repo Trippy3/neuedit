@@ -1,5 +1,6 @@
 //! Closing tabs and the window, one close at a time.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -7,7 +8,7 @@ use gpui_webview::WebView;
 
 use super::Workspace;
 use crate::actions::CloseTab;
-use crate::document_view::DocumentView;
+use crate::document_view::{DocumentView, LOST_UNLESS_SAVED};
 
 /// Where the window is in closing something. The window's close button, Ctrl+W and a
 /// tab's × share it, so a second request while one is being answered or carried out is
@@ -99,9 +100,6 @@ impl Workspace {
         }
         // A WebView dropped while its window is open is released by gpui-webview.
         self.tabs.remove(index);
-        if self.tabs.len() == 1 {
-            self.set_in_tabs(false, cx);
-        }
         if closing_active {
             self.show_active(true, window, cx);
         }
@@ -109,8 +107,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The window's close button: ask about each tab with unsaved edits, in turn, then
-    /// close. Returns whether the window may close right away.
+    /// The window's close button: ask about the tabs with unsaved edits (all of them in
+    /// one prompt when there are several, as Zed and VS Code do), then close. Returns
+    /// whether the window may close right away.
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.busy(window) {
             return false;
@@ -128,6 +127,10 @@ impl Workspace {
             return true;
         }
         self.close_state = CloseState::Confirming;
+        if dirty.len() > 1 {
+            self.confirm_close_all(dirty, window, cx);
+            return false;
+        }
         cx.spawn_in(window, async move |this, cx| {
             for document in dirty {
                 let decision = this.update_in(cx, |this, window, cx| {
@@ -149,6 +152,94 @@ impl Workspace {
         })
         .detach();
         false
+    }
+
+    /// One prompt for several tabs with unsaved edits: save them all, drop them all, or
+    /// keep the window.
+    fn confirm_close_all(
+        &mut self,
+        dirty: Vec<Entity<DocumentView>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths: Vec<PathBuf> = dirty
+            .iter()
+            .map(|document| document.read(cx).path().to_path_buf())
+            .collect();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let message = format!("次の {} ファイルに加えた変更を保存しますか？", dirty.len());
+        let detail = format!(
+            "{}\n\n{LOST_UNLESS_SAVED}",
+            ne_core::unsaved::file_list(&paths, home.as_deref())
+        );
+        let answers = [
+            PromptButton::ok("すべて保存"),
+            PromptButton::new("すべて保存しない"),
+            PromptButton::cancel("キャンセル"),
+        ];
+        self.prompt_shown(true, cx);
+        let answer = window.prompt(PromptLevel::Warning, &message, Some(&detail), &answers, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await.ok();
+            let _ = this.update(cx, |this, cx| this.prompt_shown(false, cx));
+            let close = match answer {
+                Some(0) => Self::save_all(&this, &dirty, cx).await,
+                Some(1) => true,
+                _ => false,
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if close {
+                    this.close_window(window, cx);
+                } else {
+                    this.close_state = CloseState::Idle;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Save each document in turn, as saving before closing one tab does (asking, if
+    /// another program changed its file, whether to overwrite it; the document shows its
+    /// tab before it asks, `DocumentEvent::Show`). At the first that stays unsaved (it
+    /// could not be saved, which is said, or the user cancelled), stop and show its tab:
+    /// the window stays.
+    async fn save_all(
+        this: &WeakEntity<Self>,
+        documents: &[Entity<DocumentView>],
+        cx: &mut AsyncWindowContext,
+    ) -> bool {
+        for document in documents {
+            let saved = this.update_in(cx, |_, window, cx| {
+                if !document.read(cx).is_dirty() {
+                    return None;
+                }
+                Some(document.update(cx, |document, cx| document.save_for_close(window, cx)))
+            });
+            let saved = match saved {
+                Ok(None) => continue,
+                Ok(Some(saved)) => saved.await == Ok(true),
+                Err(_) => false,
+            };
+            if !saved {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.show_document(document, window, cx)
+                });
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(super) fn show_document(
+        &mut self,
+        document: &Entity<DocumentView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(index) = self.tabs.position(|tab| &tab.document == document) {
+            self.select(index, window, cx);
+        }
     }
 
     /// Close the window, releasing WebViews first: closing the window destroys GPUI's X11
