@@ -10,6 +10,7 @@ mod disk_watch;
 mod document_view;
 mod fonts;
 mod html;
+mod input_order;
 mod linux;
 mod mermaid;
 mod opener;

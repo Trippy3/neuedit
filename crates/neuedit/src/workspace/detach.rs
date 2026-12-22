@@ -23,6 +23,7 @@ use super::{Workspace, open, window_title};
 use crate::actions::MoveToNewWindow;
 use crate::document_view::DocumentView;
 use crate::html::PageScroll;
+use crate::input_order;
 
 /// A new window moved out with the keyboard opens this far down and right of its window.
 const CASCADE: Pixels = px(32.);
@@ -149,9 +150,16 @@ impl Workspace {
                 _ => None,
             };
             let built = Rc::new(RefCell::new(Built::NotCarried));
-            let opening = cx
-                .update(|_, cx| open_carried(document.clone(), scroll, bounds, built.clone(), cx));
-            let opened = match opening {
+            // Keys typed meanwhile, and still with the input method, belong to the document:
+            // it is carried with them, rather than leaving them to the tab shown next.
+            let opening = {
+                let (document, built, mut cx) = (document.clone(), built.clone(), cx.clone());
+                input_order::after_input(move || {
+                    cx.update(|_, cx| open_carried(document, scroll, bounds, built, cx))
+                })
+                .await
+            };
+            let opened = match opening.flatten() {
                 Ok(opening) => opening.await,
                 Err(error) => Err(error),
             };

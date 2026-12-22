@@ -14,7 +14,12 @@ path = "src/main.rs"
 # GPUI Fast (longbridge's GPUI fork) draws menus above the WebView. Build with
 # `--no-default-features` to check that official GPUI still works.
 default = ["gpui-fast"]
-gpui-fast = ["gpui-kit/gpui-fast", "gpui-webview/gpui-fast"]
+gpui-fast = [
+    "gpui-kit/gpui-fast",
+    "gpui-webview/gpui-fast",
+    "dep:gpui-fast-linux",
+    "dep:raw-window-handle",
+]
 
 [dependencies]
 ne-core.workspace = true
@@ -43,6 +48,12 @@ notify = "9.0.0"
 wry = "0.57.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Patched (vendor/README.md). `input_order` calls what only the patched copy has, so a
+# build that lost the patch fails instead of losing the fixes.
+gpui-fast-linux = { version = "=0.1.23", default-features = false, features = [
+    "x11",
+], optional = true }
+raw-window-handle = { version = "0.6", optional = true }
 # Same major as wry's own dependency.
 webkit2gtk = "2.0"
 gtk = "0.18"

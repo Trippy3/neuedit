@@ -9,7 +9,7 @@ use ne_core::config::WindowMode;
 
 use super::{Workspace, window_title};
 use crate::document_view::{DiskStatus, FileName};
-use crate::timing;
+use crate::{input_order, timing};
 
 /// Every open window's workspace, to find a file that is already open somewhere.
 #[derive(Default)]
@@ -34,6 +34,11 @@ pub(super) fn register(window: &Window, cx: &mut Context<Workspace>) {
 /// button pressed just as these files came). Then the files are checked to still be open;
 /// one whose window closed is opened again, in a new window. (This follows GPUI handling
 /// pending window events before a frame; it is not a guarantee about X11 event order.)
+///
+/// The files take their place among the user's input: keys typed before they came, which
+/// may still be with the input method, are applied to the tab they were typed in before
+/// another is selected (`input_order`). That takes about a second at most, if the input
+/// method does not answer, well within what the sender waits (`instance::Patience`).
 pub async fn open_paths(
     paths: Vec<PathBuf>,
     mode: WindowMode,
@@ -41,7 +46,10 @@ pub async fn open_paths(
 ) -> anyhow::Result<()> {
     let mut pending = paths;
     for _attempt in 0..2 {
-        let placement = cx.update(|cx| place(pending.clone(), mode, cx));
+        let placement = {
+            let (paths, mut cx) = (pending.clone(), cx.clone());
+            input_order::after_input(move || place(paths, mode, &mut cx)).await?
+        };
         for paths in placement.new_windows {
             let opening = cx.update(|cx| open_window(paths, cx));
             opening.await?;
@@ -71,7 +79,8 @@ struct Placement {
     new_windows: Vec<Vec<PathBuf>>,
 }
 
-fn place(paths: Vec<PathBuf>, mode: WindowMode, cx: &mut App) -> Placement {
+/// Runs in the order of the input, and not in an `update`: `leave_composition` needs that.
+fn place(paths: Vec<PathBuf>, mode: WindowMode, cx: &mut AsyncApp) -> Placement {
     let mut placement = Placement {
         used: HashSet::new(),
         new_windows: Vec::new(),
@@ -97,10 +106,11 @@ fn place(paths: Vec<PathBuf>, mode: WindowMode, cx: &mut App) -> Placement {
         placement.new_windows = fresh.into_iter().map(|path| vec![path]).collect();
         return placement;
     }
-    for (handle, workspace) in workspaces(cx).into_iter().rev() {
-        if !workspace.read(cx).accepts_files() {
+    for (handle, workspace) in cx.update(workspaces).into_iter().rev() {
+        if !workspace.read_with(cx, |workspace, _| workspace.accepts_files()) {
             continue;
         }
+        input_order::leave_composition(handle, cx);
         let paths = fresh.clone();
         let added = handle.update(cx, |_, window, cx| {
             workspace.update(cx, |workspace, cx| {
@@ -195,9 +205,14 @@ fn workspaces(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
 /// Bring the file `name` to the front, if it is open in a window that is not going
 /// away. In a window asking about unsaved edits before closing, only the window comes to
 /// the front: selecting a tab there would disturb the questions.
-fn reveal(name: &FileName, cx: &mut App) -> Option<AnyWindowHandle> {
-    for (handle, workspace, index) in tabs_named(name, cx) {
-        let select = workspace.read(cx).accepts_files();
+fn reveal(name: &FileName, cx: &mut AsyncApp) -> Option<AnyWindowHandle> {
+    for (handle, workspace, index) in cx.update(|cx| tabs_named(name, cx)) {
+        let select = workspace.read_with(cx, |workspace, _| {
+            workspace.accepts_files() && workspace.tabs.active() != Some(index)
+        });
+        if select {
+            input_order::leave_composition(handle, cx);
+        }
         let revealed = handle.update(cx, |_, window, cx| {
             if select {
                 workspace.update(cx, |workspace, cx| workspace.select(index, window, cx));

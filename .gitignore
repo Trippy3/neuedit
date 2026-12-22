@@ -1,3 +1,5 @@
 /target/
 /spike/target/
 /sessions/
+__pycache__/
+*.pyc
