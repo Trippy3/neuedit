@@ -1,4 +1,5 @@
 // Modified by Longbridge for gpui-fast.
+// Modified for Neu Edit: see vendor/README.md.
 use std::default::Default;
 
 use x11rb::protocol::{Event, xproto};
@@ -6,16 +7,17 @@ use xim::{AHashMap, AttributeName, Client, ClientError, ClientHandler, InputStyl
 
 pub(crate) enum XimCallbackEvent {
     XimXEvent(x11rb::protocol::Event),
-    XimPreeditEvent(xproto::Window, String),
-    XimCommitEvent(xproto::Window, String),
+    XimPreeditEvent(xproto::Window, u16, String),
+    XimCommitEvent(xproto::Window, u16, String),
 }
 
 pub(crate) struct XimHandler {
-    pub(super) im_id: u16,
-    pub(super) ic_id: u16,
+    pub(crate) im_id: u16,
+    pub(crate) ic_id: u16,
     pub(crate) connected: bool,
-    pub(super) window: xproto::Window,
-    pub(super) last_callback_event: Option<XimCallbackEvent>,
+    pub(crate) window: xproto::Window,
+    pub(crate) last_callback_event: Option<XimCallbackEvent>,
+    pub(crate) fast_contexts: crate::fast::xim::InputContexts,
 }
 
 impl XimHandler {
@@ -26,6 +28,7 @@ impl XimHandler {
             connected: false,
             window: Default::default(),
             last_callback_event: None,
+            fast_contexts: crate::fast::xim::InputContexts::default(),
         }
     }
 }
@@ -53,6 +56,7 @@ impl<C: Client<XEvent = xproto::KeyPressEvent>> ClientHandler<C> for XimHandler 
             .push(AttributeName::ClientWindow, self.window)
             .push(AttributeName::FocusWindow, self.window)
             .build();
+        crate::fast::xim::InputContexts::begin_handshake(&mut self.fast_contexts, self.window);
         client.create_ic(input_method_id, ic_attributes)
     }
 
@@ -62,9 +66,7 @@ impl<C: Client<XEvent = xproto::KeyPressEvent>> ClientHandler<C> for XimHandler 
         _input_method_id: u16,
         input_context_id: u16,
     ) -> Result<(), ClientError> {
-        self.connected = true;
-        self.ic_id = input_context_id;
-        Ok(())
+        crate::fast::xim::handle_create_ic(self, _client, _input_method_id, input_context_id)
     }
 
     fn handle_commit(
@@ -74,10 +76,7 @@ impl<C: Client<XEvent = xproto::KeyPressEvent>> ClientHandler<C> for XimHandler 
         _input_context_id: u16,
         text: &str,
     ) -> Result<(), ClientError> {
-        self.last_callback_event = Some(XimCallbackEvent::XimCommitEvent(
-            self.window,
-            String::from(text),
-        ));
+        crate::fast::xim::handle_commit(self, _input_context_id, text);
         Ok(())
     }
 
@@ -89,6 +88,9 @@ impl<C: Client<XEvent = xproto::KeyPressEvent>> ClientHandler<C> for XimHandler 
         _flag: xim::ForwardEventFlag,
         xev: C::XEvent,
     ) -> Result<(), ClientError> {
+        if !crate::fast::xim::takes_back(self, _input_context_id, &xev) {
+            return Ok(());
+        }
         match xev.response_type {
             x11rb::protocol::xproto::KEY_PRESS_EVENT => {
                 self.last_callback_event = Some(XimCallbackEvent::XimXEvent(Event::KeyPress(xev)));
@@ -100,6 +102,16 @@ impl<C: Client<XEvent = xproto::KeyPressEvent>> ClientHandler<C> for XimHandler 
             _ => {}
         }
         Ok(())
+    }
+
+    fn handle_reset_ic(
+        &mut self,
+        client: &mut C,
+        _input_method_id: u16,
+        input_context_id: u16,
+        _preedit_string: &str,
+    ) -> Result<(), ClientError> {
+        crate::fast::xim::handle_reset_ic(self, client, input_context_id)
     }
 
     fn handle_close(&mut self, client: &mut C, _input_method_id: u16) -> Result<(), ClientError> {
@@ -125,10 +137,7 @@ impl<C: Client<XEvent = xproto::KeyPressEvent>> ClientHandler<C> for XimHandler 
         // XIMPrimary, XIMHighlight, XIMSecondary, XIMTertiary are not specified,
         // but interchangeable as above
         // Currently there's no way to support these.
-        self.last_callback_event = Some(XimCallbackEvent::XimPreeditEvent(
-            self.window,
-            String::from(preedit_string),
-        ));
+        crate::fast::xim::handle_preedit_draw(self, _input_context_id, preedit_string);
         Ok(())
     }
 }

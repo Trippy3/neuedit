@@ -1,4 +1,5 @@
 // Modified by Longbridge for gpui-fast.
+// Modified for Neu Edit: see vendor/README.md.
 //! Everything gpui-fast adds to the Linux platform lives under this module.
 //!
 //! The rest of this crate is kept as close to upstream GPUI (Zed's
@@ -9,6 +10,10 @@
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) mod composition;
+#[cfg(feature = "x11")]
+pub(crate) mod input_order;
+#[cfg(feature = "x11")]
+pub(crate) mod left_composition;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) mod popup_host;
 #[cfg(feature = "wayland")]
@@ -25,3 +30,5 @@ pub(crate) mod x11_pointer_exit;
 pub(crate) mod x11_scale;
 #[cfg(feature = "x11")]
 pub(crate) mod xim;
+#[cfg(feature = "x11")]
+pub(crate) mod xim_order;

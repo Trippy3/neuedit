@@ -1,4 +1,5 @@
 // Modified by Longbridge for gpui-fast.
+// Modified for Neu Edit: see vendor/README.md.
 use anyhow::{Context as _, anyhow};
 use ashpd::WindowIdentifier;
 use calloop::{
@@ -227,6 +228,7 @@ pub(crate) struct X11ClientState {
     pub(crate) compose_state: Option<xkbc::compose::State>,
     pub(crate) pre_edit_text: Option<String>,
     pub(crate) composing: bool,
+    pub(crate) fast_compositions: crate::fast::xim::Compositions,
     pub(crate) pre_key_char_down: Option<Keystroke>,
     pub(crate) cursor_handle: cursor::Handle,
     pub(crate) cursor_styles: FxHashMap<xproto::Window, CursorStyle>,
@@ -272,18 +274,19 @@ impl X11ClientStatePtr {
         if state.keyboard_focused_window == Some(x_window) {
             state.keyboard_focused_window = None;
         }
+        crate::fast::xim::forget_window(&mut state, x_window);
         if state.cursor_hidden_window == Some(x_window) {
             state.cursor_hidden_window = None;
         }
         state.cursor_styles.remove(&x_window);
     }
 
-    pub(super) fn update_ime_position(&self, bounds: Bounds<Pixels>) {
+    pub(super) fn update_ime_position(&self, fast_window: xproto::Window, bounds: Bounds<Pixels>) {
         let Some(client) = self.get_client() else {
             return;
         };
         let mut state = client.0.borrow_mut();
-        if state.composing || state.ximc.is_none() {
+        if crate::fast::xim::skips_position(&state, fast_window) || state.ximc.is_none() {
             return;
         }
 
@@ -303,8 +306,8 @@ impl X11ClientStatePtr {
                 xim::AttributeName::InputStyle,
                 xim::InputStyle::PREEDIT_CALLBACKS,
             )
-            .push(xim::AttributeName::ClientWindow, xim_handler.window)
-            .push(xim::AttributeName::FocusWindow, xim_handler.window)
+            .push(xim::AttributeName::ClientWindow, fast_window)
+            .push(xim::AttributeName::FocusWindow, fast_window)
             .nested_list(xim::AttributeName::PreeditAttributes, |b| {
                 b.push(
                     xim::AttributeName::SpotLocation,
@@ -315,8 +318,9 @@ impl X11ClientStatePtr {
                 );
             })
             .build();
+        let fast_ic = crate::fast::xim::position_context(&xim_handler, fast_window);
         let _ = ximc
-            .set_ic_values(xim_handler.im_id, xim_handler.ic_id, ic_attributes)
+            .set_ic_values(xim_handler.im_id, fast_ic, ic_attributes)
             .log_err();
         state.ximc = Some(ximc);
         state.xim_handler = Some(xim_handler);
@@ -544,6 +548,7 @@ impl X11Connection {
                 pre_edit_text: None,
                 pre_key_char_down: None,
                 composing: false,
+                fast_compositions: crate::fast::xim::Compositions::default(),
 
                 cursor_handle,
                 cursor_styles: FxHashMap::default(),
@@ -565,6 +570,7 @@ impl X11Connection {
         connection.register_sources(&handle, background_executor)?;
         let xcb_connection = connection.0.0.borrow().xcb_connection.clone();
         xcb_flush(&xcb_connection);
+        crate::fast::input_order::register(&connection.0);
         Ok(connection)
     }
 }
@@ -778,6 +784,7 @@ impl X11Client {
                 match xim_filtered {
                     Ok(handled) => {
                         if handled {
+                            crate::fast::xim::advance(self);
                             continue;
                         }
                         if xim_connected {
@@ -792,9 +799,7 @@ impl X11Client {
                         // luckily, x11 sends us window not found error when xim server crashes upon further key press
                         // hence we fall back to handle_event
                         log::error!("XIMClientError: {}", err);
-                        let mut state = self.0.borrow_mut();
-                        state.take_xim();
-                        drop(state);
+                        crate::fast::xim::drop_connection(self);
                         self.handle_event(event);
                     }
                 }
@@ -861,23 +866,15 @@ impl X11Client {
                     });
             }
         }
-        ximc.create_ic(xim_handler.im_id, ic_attributes.build())
-            .ok();
+        let mut fast_handler = xim_handler;
+        let fast_attributes = ic_attributes.build();
+        crate::fast::xim::create_ic(&mut ximc, &mut fast_handler, fast_attributes);
         let mut state = self.0.borrow_mut();
-        state.restore_xim(ximc, xim_handler);
+        state.restore_xim(ximc, fast_handler);
     }
 
-    pub(crate) fn reset_ime(&self) {
-        let mut state = self.0.borrow_mut();
-        state.composing = false;
-        if let Some(mut ximc) = state.ximc.take() {
-            if let Some(xim_handler) = state.xim_handler.as_ref() {
-                ximc.reset_ic(xim_handler.im_id, xim_handler.ic_id).ok();
-            } else {
-                log::error!("bug: xim handler not set in reset_ime");
-            }
-            state.ximc = Some(ximc);
-        }
+    pub(crate) fn reset_ime(&self, fast_window: xproto::Window) {
+        crate::fast::xim::reset_ime(self, fast_window)
     }
 
     pub(crate) fn get_window(&self, win: xproto::Window) -> Option<X11WindowStatePtr> {
@@ -889,7 +886,7 @@ impl X11Client {
             .or_else(|| crate::fast::composition::x11::input_window(win))
     }
 
-    fn handle_event(&self, event: Event) -> Option<()> {
+    pub(crate) fn handle_event(&self, event: Event) -> Option<()> {
         crate::fast::composition::x11::observe_stacking(&self.0.borrow().xcb_connection, &event);
         match event {
             Event::UnmapNotify(event) => {
@@ -919,6 +916,7 @@ impl X11Client {
                 let delete_window_atom = self.0.borrow().atoms.WM_DELETE_WINDOW;
 
                 if atom == delete_window_atom {
+                    crate::fast::xim::leave_composition(self, event.window, &window);
                     if window.should_close() {
                         // window "x" button clicked by user
                         // Rest of the close logic is handled in drop_window()
@@ -1096,7 +1094,11 @@ impl X11Client {
                 state.pre_edit_text.take();
                 state.restore_cursor_after_hide();
                 drop(state);
-                self.reset_ime();
+                let fast_window = event.event;
+                if crate::fast::xim::leave_composition(self, fast_window, &window) {
+                    return Some(());
+                }
+                self.reset_ime(fast_window);
                 window.handle_ime_delete();
             }
             Event::XkbNewKeyboardNotify(_) | Event::XkbMapNotify(_) => {
@@ -1263,10 +1265,9 @@ impl X11Client {
                     state.scale_factor,
                 );
 
-                if state.composing && state.ximc.is_some() {
+                if crate::fast::xim::is_composing(&state, event.event) && state.ximc.is_some() {
                     drop(state);
-                    self.reset_ime();
-                    window.handle_ime_unmark();
+                    crate::fast::xim::leave_composition(self, event.event, &window);
                     state = self.0.borrow_mut();
                 } else if let Some(text) = state.pre_edit_text.take() {
                     if let Some(compose_state) = state.compose_state.as_mut() {
@@ -1564,16 +1565,17 @@ impl X11Client {
             XimCallbackEvent::XimXEvent(event) => {
                 self.handle_event(event);
             }
-            XimCallbackEvent::XimCommitEvent(window, text) => {
-                self.xim_handle_commit(window, text);
+            XimCallbackEvent::XimCommitEvent(window, fast_ic, text) => {
+                self.xim_handle_commit(window, fast_ic, text);
             }
-            XimCallbackEvent::XimPreeditEvent(window, text) => {
-                self.xim_handle_preedit(window, text);
+            XimCallbackEvent::XimPreeditEvent(window, fast_ic, text) => {
+                self.xim_handle_preedit(window, fast_ic, text);
             }
         };
     }
 
     fn xim_handle_event(&self, event: Event) -> Option<()> {
+        let fast_event = event.clone();
         match event {
             Event::KeyPress(event) | Event::KeyRelease(event) => {
                 let mut state = self.0.borrow_mut();
@@ -1582,49 +1584,46 @@ impl X11Client {
                     state.modifiers,
                     event.detail.into(),
                 ));
-                let (mut ximc, mut xim_handler) = state.take_xim()?;
                 drop(state);
-                xim_handler.window = event.event;
-                ximc.forward_event(
-                    xim_handler.im_id,
-                    xim_handler.ic_id,
-                    xim::ForwardEventFlag::empty(),
-                    &event,
-                )
-                .context("X11: Failed to forward XIM event")
-                .log_err();
-                let mut state = self.0.borrow_mut();
-                state.restore_xim(ximc, xim_handler);
-                drop(state);
+                crate::fast::xim::hold(self, fast_event);
             }
             event => {
-                self.handle_event(event);
+                if let Some(event) = crate::fast::xim::hold(self, event) {
+                    self.handle_event(event);
+                }
             }
         }
         Some(())
     }
 
-    fn xim_handle_commit(&self, window: xproto::Window, text: String) -> Option<()> {
+    fn xim_handle_commit(&self, window: xproto::Window, fast_ic: u16, text: String) -> Option<()> {
+        let fast_window = window;
         let Some(window) = self.get_window(window) else {
             log::error!("bug: Failed to get window for XIM commit");
             return None;
         };
+        if crate::fast::xim::settle_left(self, fast_window, fast_ic, &text, &window) {
+            return Some(());
+        }
         let mut state = self.0.borrow_mut();
-        state.composing = false;
+        crate::fast::xim::end_composition(&mut state, fast_window, fast_ic);
         drop(state);
         window.handle_ime_commit(text);
         Some(())
     }
 
-    fn xim_handle_preedit(&self, window: xproto::Window, text: String) -> Option<()> {
+    fn xim_handle_preedit(&self, window: xproto::Window, fast_ic: u16, text: String) -> Option<()> {
+        let fast_window = window;
         let Some(window) = self.get_window(window) else {
             log::error!("bug: Failed to get window for XIM preedit");
             return None;
         };
 
         let mut state = self.0.borrow_mut();
+        if !crate::fast::xim::draws_preedit(&mut state, fast_window, fast_ic, &text) {
+            return Some(());
+        }
         let (mut ximc, xim_handler) = state.take_xim()?;
-        state.composing = !text.is_empty();
         drop(state);
         window.handle_ime_preedit(text);
 
@@ -1635,8 +1634,8 @@ impl X11Client {
                     xim::AttributeName::InputStyle,
                     xim::InputStyle::PREEDIT_CALLBACKS,
                 )
-                .push(xim::AttributeName::ClientWindow, xim_handler.window)
-                .push(xim::AttributeName::FocusWindow, xim_handler.window)
+                .push(xim::AttributeName::ClientWindow, fast_window)
+                .push(xim::AttributeName::FocusWindow, fast_window)
                 .nested_list(xim::AttributeName::PreeditAttributes, |b| {
                     b.push(
                         xim::AttributeName::SpotLocation,
@@ -1647,8 +1646,10 @@ impl X11Client {
                     );
                 })
                 .build();
-            ximc.set_ic_values(xim_handler.im_id, xim_handler.ic_id, ic_attributes)
-                .ok();
+            if let Some(fast_ic) = crate::fast::xim::input_context(&xim_handler, fast_window) {
+                ximc.set_ic_values(xim_handler.im_id, fast_ic, ic_attributes)
+                    .ok();
+            }
         }
         let mut state = self.0.borrow_mut();
         state.restore_xim(ximc, xim_handler);

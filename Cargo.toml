@@ -2,7 +2,8 @@
 resolver = "3"
 members = ["crates/ne-core", "crates/neuedit"]
 # The spike is a throwaway measurement harness with its own lockfile.
-exclude = ["spike"]
+# Vendored crates are patched in below, not members.
+exclude = ["spike", "vendor"]
 
 [workspace.package]
 edition = "2024"
@@ -20,6 +21,9 @@ tempfile = "3"
 debug = "line-tables-only"
 
 [patch.crates-io]
+# gpui-fast-linux 0.1.23 with the Japanese input fixes (see vendor/README.md: what
+# changed, how it is checked to be in use, and when to remove it).
+gpui-fast-linux = { path = "vendor/gpui-fast-linux" }
 # gpui-fast-linux 0.1.23 resolves zed-xim 0.4.0-zed from crates.io, which uses
 # xim-ctext 0.3.0. Its decoder restarts from the first byte when the output
 # buffer grows, so Japanese preedit/commit text is duplicated

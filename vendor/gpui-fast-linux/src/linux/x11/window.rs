@@ -1,4 +1,5 @@
 // Modified by Longbridge for gpui-fast.
+// Modified for Neu Edit: see vendor/README.md.
 use anyhow::{Context as _, anyhow};
 use x11rb::connection::RequestConnection;
 
@@ -1279,23 +1280,46 @@ impl X11WindowStatePtr {
         let mut state = self.state.borrow_mut();
         if let Some(mut input_handler) = state.input_handler.take() {
             drop(state);
-            input_handler.replace_and_mark_text_in_range(None, &text, None);
+            // With nothing marked, a field would apply an empty preedit to its
+            // selection.
+            if !text.is_empty() || input_handler.marked_text_range().is_some() {
+                input_handler.replace_and_mark_text_in_range(None, &text, None);
+            }
             let mut state = self.state.borrow_mut();
             state.input_handler = Some(input_handler);
         }
     }
 
-    pub(crate) fn handle_ime_unmark(&self) {
+    /// Ends the composition showing `shown` as text, and returns what the
+    /// field kept of it.
+    pub(crate) fn handle_ime_leave(
+        &self,
+        shown: String,
+    ) -> Option<crate::fast::left_composition::LeftComposition<gpui::FocusId>> {
         if self.is_blocked() {
-            return;
+            return None;
         }
-        let mut state = self.state.borrow_mut();
-        if let Some(mut input_handler) = state.input_handler.take() {
-            drop(state);
-            input_handler.unmark_text();
-            let mut state = self.state.borrow_mut();
-            state.input_handler = Some(input_handler);
+        let mut input_handler = self.state.borrow_mut().input_handler.take()?;
+        let left =
+            crate::fast::left_composition::LeftComposition::unmark(&mut input_handler, shown);
+        self.state.borrow_mut().input_handler = Some(input_handler);
+        left
+    }
+
+    pub(crate) fn handle_ime_replace_left(
+        &self,
+        left: &mut crate::fast::left_composition::LeftComposition<gpui::FocusId>,
+        text: String,
+    ) -> bool {
+        if self.is_blocked() {
+            return false;
         }
+        let Some(mut input_handler) = self.state.borrow_mut().input_handler.take() else {
+            return false;
+        };
+        let replaced = left.replace(&mut input_handler, text);
+        self.state.borrow_mut().input_handler = Some(input_handler);
+        replaced
     }
 
     pub(crate) fn handle_ime_delete(&self) {
@@ -2045,7 +2069,8 @@ impl PlatformWindow for X11Window {
         let state = self.0.state.borrow();
         let client = state.client.clone();
         drop(state);
-        client.update_ime_position(bounds);
+        let fast_window = self.0.x_window;
+        client.update_ime_position(fast_window, bounds);
     }
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
