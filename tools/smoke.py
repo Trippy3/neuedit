@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Drive `neuedit` on X11 to check saving and closing. Run it on a desktop you are not typing on.
 
-    python3 -I tools/smoke.py WORKDIR
+    python3 -I tools/smoke.py WORKDIR [GROUP...]
+
+`tools/smoke-parallel.sh` runs all the groups at once, each on a display of its own.
 
 The checks work in a new folder made in WORKDIR, and touch nothing else there. It is
 removed if they all pass, and left for a look if not. Keys are sent
@@ -308,9 +310,412 @@ def check(name, ok, detail=""):
     return ok
 
 
+def editing(d, work):
+    """Editing, saving and closing, and pages with the keyboard."""
+    results = []
+
+    # 1. Edit and save keeps the BOM and CRLF line endings.
+    env = work / "bom-crlf.env"
+    env.write_bytes(b"\xef\xbb\xbfKEY=\xe5\x80\xa4\r\nOTHER=2\r\n")
+    app = App(d, env)
+    app.keys("x")
+    results.append(check("typing marks the window unsaved", app.title_has("• bom-crlf.env")))
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    saved = env.read_bytes()
+    results.append(check("save keeps BOM and CRLF", saved == b"\xef\xbb\xbfxKEY=\xe5\x80\xa4\r\nOTHER=2\r\n", repr(saved)))
+    results.append(check("saving clears the unsaved mark", not app.title_has("• bom-crlf.env")))
+    app.request_close()
+    results.append(check("a saved window closes and the app exits", app.wait(5) == 0))
+    app.stop()
+
+    # 2. Closing with unsaved edits asks first and leaves the file alone.
+    app = App(d, env)
+    app.keys("y")
+    app.request_close()
+    results.append(check("unsaved edits keep the window open", app.wait(2) is None))
+    app.stop()
+    results.append(check("the file is untouched without saving", env.read_bytes() == saved))
+
+    # 3. A file changed by another program is not overwritten silently.
+    app = App(d, env)
+    app.keys("z")
+    env.write_bytes(b"CHANGED=1\n")
+    time.sleep(0.6)
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("outside changes are not overwritten", env.read_bytes() == b"CHANGED=1\n"))
+    app.stop()
+
+    # 4. Undoing back to the saved text clears the unsaved mark.
+    env.write_bytes(b"A=1\n")
+    app = App(d, env)
+    app.keys("x")
+    app.keys("Control_L", "z")
+    results.append(check("undo back to the saved text clears the mark", not app.title_has("• bom-crlf.env")))
+    app.stop()
+
+    # 5. Shortcuts work after clicking into the page (the WebView has the keyboard).
+    page = work / "page.html"
+    shutil.copy(FIXTURES / "block-test.html", page)
+    app = App(d, page)
+    time.sleep(1.0)
+    app.click(500, 400)
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "Home")  # the cursor comes to the text at the page's top
+    app.keys("q")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("Ctrl+E and Ctrl+S reach the app from the page", page.read_bytes().startswith(b"q")))
+    app.stop()
+
+    # 6. An HTML file opened through a symlink still shows after saving.
+    (work / "real").mkdir(exist_ok=True)
+    real = work / "real" / "report.html"
+    shutil.copy(FIXTURES / "block-test.html", real)
+    link = work / "link.html"
+    link.unlink(missing_ok=True)
+    link.symlink_to(real)
+    app = App(d, link)
+    time.sleep(1.0)
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "Home")
+    app.keys("q")
+    app.keys("Control_L", "s")
+    time.sleep(1.0)
+    err = app.stop()
+    results.append(check("saving through a symlink writes the real file", real.read_bytes().startswith(b"q")))
+    # block-test.html itself asks for files that must be refused; only the page matters here.
+    reload_refused = "refused neuedit://localhost/link.html" in err
+    results.append(check("the preview reloads the file it showed", not reload_refused, err[-400:]))
+
+    # 7. Page scripts cannot open a browser through IPC.
+    ipc = work / "ipc.html"
+    ipc.write_text(IPC_PAGE, encoding="utf-8")
+    app = App(d, ipc)
+    time.sleep(1.5)
+    err = app.stop()
+    ignored = err.count("ignored an IPC message without the page token")
+    results.append(check("IPC without the token is ignored", ignored == 2 and "failed to open" not in err, err[-400:]))
+    return results
+
+
+def tabs(d, work):
+    """Tabs, windows and prompts."""
+    results = []
+
+    # 8. Two files open as two tabs of one window; Ctrl+Tab switches between them.
+    a, b = work / "a.env", work / "b.env"
+    a.write_bytes(b"A=1\n")
+    b.write_bytes(b"B=1\n")
+    app = App(d, a, b, title="b.env — Neu Edit")
+    app.keys("Control_L", "Tab")
+    results.append(check("Ctrl+Tab selects the other tab", app.title_has("a.env — Neu Edit")))
+    app.keys("x")
+    app.keys("Control_L", "Tab")
+    results.append(check("the window title follows the selected tab", app.title_has("b.env — Neu Edit")))
+    app.request_close()
+    results.append(check("an unsaved tab keeps the window open", app.wait(2) is None))
+    results.append(check("the unsaved tab is shown to ask about it", app.title_has("• a.env")))
+    app.stop()
+    results.append(check("files are untouched without saving", a.read_bytes() == b"A=1\n"))
+
+    # 9. Ctrl+W closes tabs; closing the last one closes the window.
+    app = App(d, a, b, title="b.env — Neu Edit")
+    app.keys("Control_L", "w")
+    results.append(check("Ctrl+W closes the selected tab", app.title_has("a.env — Neu Edit")))
+    app.keys("Control_L", "w")
+    results.append(check("closing the last tab exits", app.wait(5) == 0))
+    app.stop()
+
+    # 10. The same file named twice opens once.
+    alias = work / "alias.env"
+    alias.unlink(missing_ok=True)
+    alias.symlink_to(a)
+    app = App(d, a, alias, title="a.env — Neu Edit")
+    app.keys("Control_L", "w")
+    results.append(check("a file named twice opens one tab", app.wait(5) == 0))
+    app.stop()
+
+    # 11. window = "windows" opens a window per file.
+    config_home = work / "config"
+    (config_home / "neuedit").mkdir(parents=True, exist_ok=True)
+    (config_home / "neuedit" / "config.toml").write_text('window = "windows"\n')
+    app = App(d, a, b, title="b.env — Neu Edit", env={"XDG_CONFIG_HOME": str(config_home)})
+    results.append(check("window = \"windows\" opens a window per file",
+                         find_window("a.env — Neu Edit") is not None))
+    app.stop()
+
+    # 12. Closing a window with HTML tabs does not abort (WebViews are released first).
+    html = work / "block-test.html"
+    shutil.copy(FIXTURES / "block-test.html", html)
+    second = work / "second.html"
+    shutil.copy(FIXTURES / "block-test.html", second)
+    app = App(d, html, second, title="second.html — Neu Edit")
+    time.sleep(1.5)
+    app.keys("Control_L", "Tab")
+    time.sleep(0.5)
+    app.request_close()
+    code = app.wait(5)
+    err = app.stop()
+    results.append(check("a window with two HTML tabs closes cleanly", code == 0, f"exit {code}: {err[-400:]}"))
+
+    # 13. Closing an HTML tab while the window stays open does not abort either.
+    app = App(d, html, a, title="a.env — Neu Edit")
+    time.sleep(1.0)
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "w")
+    time.sleep(1.0)
+    results.append(check("closing an HTML tab keeps the app running", app.wait(1) is None))
+    results.append(check("closing an HTML tab selects the other tab", app.title_has("a.env — Neu Edit")))
+    app.keys("Control_L", "w")
+    code = app.wait(5)
+    err = app.stop()
+    results.append(check("closing an HTML tab does not abort", code == 0 and "Gdk-ERROR" not in err,
+                         f"exit {code}: {err[-400:]}"))
+
+    # 14. A second close request while the first is being asked about is ignored,
+    # and Escape cancels: the keyboard still works afterwards.
+    app = App(d, a, b, title="b.env — Neu Edit")
+    app.keys("x")
+    app.request_close()
+    time.sleep(0.3)
+    app.request_close()
+    time.sleep(0.5)
+    app.keys("Escape")
+    app.keys("Control_L", "Tab")
+    results.append(check("after a doubled close and Escape, Ctrl+Tab still works", app.title_has("a.env — Neu Edit")))
+    app.stop()
+
+    # 15. Cancelling the close of an unselected HTML tab does not put its page on screen.
+    color = work / "color.html"
+    color.write_text(COLOR_PAGE, encoding="utf-8")
+    app = App(d, a, color, title="color.html — Neu Edit")
+    time.sleep(1.0)
+    results.append(check("the preview is on screen", app.pixel(300, 300) == RED, repr(app.pixel(300, 300))))
+    app.keys("Control_L", "e")
+    app.keys("x")
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "Tab")
+    time.sleep(0.3)
+    results.append(check("an unselected tab's preview is hidden", app.pixel(300, 300) != RED))
+    app.click(*app.last_tab_close_button())
+    time.sleep(0.5)
+    app.keys("Escape")
+    time.sleep(0.5)
+    results.append(check("cancelling an unselected tab's close keeps its preview hidden",
+                         app.pixel(300, 300) != RED and app.title_has("a.env — Neu Edit"),
+                         repr(app.pixel(300, 300))))
+    # The same click asks again; "don't save" closes the tab (a click that missed
+    # would leave it, and Left and Return would go to a.env).
+    app.click(*app.last_tab_close_button())
+    time.sleep(0.5)
+    app.keys("Left")  # from "save" to "don't save"
+    app.keys("Return")
+    time.sleep(0.5)
+    app.keys("Control_L", "Tab")
+    time.sleep(0.3)
+    results.append(check("…and the close button it clicked asks about that tab",
+                         app.title_has("a.env — Neu Edit") and app.pixel(300, 300) != RED
+                         and color.read_text(encoding="utf-8") == COLOR_PAGE,
+                         repr(app.pixel(300, 300))))
+    app.stop()
+    color.write_text(COLOR_PAGE, encoding="utf-8")
+    return results
+
+
+def handing_over(d, work):
+    """Files and themes handed to a running `neuedit`."""
+    results = []
+
+    a, b = work / "a.env", work / "b.env"
+    color = work / "color.html"
+    color.write_text(COLOR_PAGE, encoding="utf-8")
+
+    # 17. A second `neuedit` hands its file to the running one (relative to its own folder).
+    a.write_bytes(b"A=1\n")
+    b.write_bytes(b"B=1\n")
+    app = App(d, a)
+    code, seconds = run_ne("b.env", cwd=work)
+    print(f"      handoff took {seconds * 1000:.0f} ms")
+    results.append(check("a second neuedit hands over its file and exits", code == 0 and seconds < 1.0,
+                         f"exit {code} after {seconds:.2f}s"))
+    time.sleep(0.5)
+    results.append(check("the handed-over file opens as a tab", app.title_has("b.env — Neu Edit")))
+    app.keys("Control_L", "Tab")
+    code, _ = run_ne(b)
+    time.sleep(0.5)
+    results.append(check("a file already open is selected, not opened again",
+                         code == 0 and app.title_has("b.env — Neu Edit")))
+    app.keys("Control_L", "w")
+    app.keys("Control_L", "w")
+    results.append(check("still two tabs: closing both exits", app.wait(5) == 0))
+    app.stop()
+
+    # 18. After the serving `neuedit` dies, the next one starts normally.
+    app = App(d, a)
+    app.proc.kill()
+    app.proc.wait(3)
+    app.stop()
+    app = App(d, b)
+    results.append(check("neuedit starts after the previous one was killed", app.proc.poll() is None))
+    app.stop()
+
+    # 19. Two `neuedit` started at once share one window: two files, two tabs.
+    both = [spawn_ne(path) for path in (a, b)]
+    wait_for(lambda: sum(proc.poll() is not None for proc in both) == 1)
+    alive = [proc for proc in both if proc.poll() is None]
+    exited = [proc.returncode for proc in both if proc.poll() is not None]
+    time.sleep(1.0)
+    windows = windows_titled("a.env — Neu Edit") + windows_titled("b.env — Neu Edit")
+    results.append(check("two neuedit started at once leave one process and one window",
+                         len(alive) == 1 and exited == [0] and len(windows) == 1,
+                         f"alive {len(alive)}, exited {exited}, windows {len(windows)}"))
+    if len(alive) == 1 and len(windows) == 1:
+        app = App.attach(d, alive[0], windows[0])
+        app.keys("Control_L", "w")
+        app.keys("Control_L", "w")
+        results.append(check("that window holds both files as tabs", app.wait(5) == 0))
+    for proc in both:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(3)
+
+    # 20. The same file started twice at once opens one tab.
+    both = [spawn_ne(a) for _ in range(2)]
+    wait_for(lambda: sum(proc.poll() is not None for proc in both) == 1)
+    alive = [proc for proc in both if proc.poll() is None]
+    time.sleep(1.0)
+    windows = windows_titled("a.env — Neu Edit")
+    results.append(check("the same file started twice at once opens one window",
+                         len(alive) == 1 and len(windows) == 1, f"alive {len(alive)}, windows {len(windows)}"))
+    if len(alive) == 1 and len(windows) == 1:
+        app = App.attach(d, alive[0], windows[0])
+        app.keys("Control_L", "w")
+        results.append(check("…and one tab", app.wait(5) == 0))
+    for proc in both:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(3)
+
+    # 21. A file handed over just as the last window closes stays open, in one window
+    # of one process. The sequence: stop the app, ask its window to close, start
+    # `neuedit b.env`, resume; with a few timings, as the outcome depends on the order.
+    for pause, gap in [(0.1, 0.15), (0.1, 0.05), (0.05, 0.3), (0.2, 0.15), (0.0, 0.0), (0.1, 0.5)]:
+        app = App(d, a)
+        os.kill(app.proc.pid, signal.SIGSTOP)
+        time.sleep(pause)
+        app.request_close()
+        late = spawn_ne("b.env", cwd=work)
+        time.sleep(gap)
+        os.kill(app.proc.pid, signal.SIGCONT)
+        wait_for(lambda: bool(windows_titled("b.env — Neu Edit")), 8.0)
+        time.sleep(1.5)
+        windows = windows_titled("b.env — Neu Edit")
+        alive = [proc for proc in (app.proc, late) if proc.poll() is None]
+        stays = len(windows) == 1 and len(alive) == 1 and late.returncode in (None, 0)
+        if stays:
+            owner = App.attach(d, alive[0], windows[0])
+            # The window must take keys; not getting the focus fails the check.
+            stays = activate(d, windows[0])
+            if stays:
+                owner.keys("Control_L", "w")
+                stays = owner.wait(5) == 0
+        results.append(check(f"a file handed over while quitting stays open ({pause}s, {gap}s)", stays,
+                             f"windows {len(windows)}, alive {len(alive)}, sender {late.returncode}"))
+        app.stop()
+        late.terminate()
+        late.wait(3)
+
+    # 21b. Naming again files that are already open answers quickly: each window is
+    # waited for once, however many of its files were named.
+    many = []
+    for index in range(30):
+        path = work / f"many-{index:02}.env"
+        path.write_bytes(f"N={index}\n".encode())
+        many.append(path)
+    app = App(d, *many, title="many-29.env — Neu Edit")
+    code, seconds = run_ne(*many)
+    results.append(check("naming 30 open files again answers within a second", code == 0 and seconds < 1.0,
+                         f"exit {code} after {seconds:.2f}s"))
+    app.stop()
+
+    # 22. A running Neu Edit that does not answer: the sender fails, and does not
+    # start a second one.
+    app = App(d, a)
+    os.kill(app.proc.pid, signal.SIGSTOP)
+    code, seconds = run_ne("b.env", cwd=work)
+    os.kill(app.proc.pid, signal.SIGCONT)
+    results.append(check("an unanswered handover fails instead of starting another neuedit",
+                         code not in (None, 0), f"exit {code} after {seconds:.1f}s"))
+    time.sleep(1.0)
+    results.append(check("…so the file opens once, in the running one",
+                         len(windows_titled("b.env — Neu Edit")) == 1 and app.proc.poll() is None))
+    app.stop()
+
+    # 23. While a prompt is open, a handed-over file does not slip in behind it: the
+    # window keeps its tab (and the keyboard stays with the prompt); the file opens in
+    # a window of its own.
+    a.write_bytes(b"A=1\n")
+    b.write_bytes(b"B=1\n")
+    app = App(d, a)
+    app.keys("x")
+    a.write_bytes(b"EXTERNAL=1\n")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    code, _ = run_ne(b)
+    time.sleep(0.5)
+    results.append(check("a handed-over file does not take the tab behind an open prompt",
+                         code == 0 and app.win in windows_titled("• a.env（外部で変更） — Neu Edit")
+                         and len(windows_titled("b.env — Neu Edit")) == 1,
+                         f"exit {code}"))
+    app.stop()
+    results.append(check("…and nothing was saved meanwhile",
+                         a.read_bytes() == b"EXTERNAL=1\n" and b.read_bytes() == b"B=1\n"))
+
+    # 24b. Switching the theme before any HTML preview exists (GTK not started yet).
+    app = App(d, a)
+    before = app.pixel(300, 300)
+    app.keys("Control_L", "Shift_L", "t")
+    time.sleep(0.5)
+    results.append(check("switching the theme without an HTML preview works",
+                         app.proc.poll() is None and LIGHT(before) and DARK(app.pixel(300, 300)),
+                         f"exit {app.proc.poll()}, {before!r} -> {app.pixel(300, 300)!r}"))
+    app.stop()
+
+    # 24. --light / --dark given to a later `neuedit` reaches the running one.
+    app = App(d, a)
+    before = app.pixel(300, 300)
+    code, _ = run_ne("--dark", b)
+    time.sleep(0.5)
+    after = app.pixel(300, 300)
+    results.append(check("--dark given to a later neuedit changes the theme",
+                         code == 0 and LIGHT(before) and DARK(after), f"{before!r} -> {after!r}"))
+    app.stop()
+
+    # 16. Switching the theme from another tab reaches the HTML preview too.
+    app = App(d, a, color, title="color.html — Neu Edit")
+    time.sleep(1.0)
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "Shift_L", "t")
+    app.keys("Control_L", "Tab")
+    time.sleep(0.5)
+    results.append(check("the preview follows a theme change made in another tab",
+                         app.pixel(300, 300) == BLUE, repr(app.pixel(300, 300))))
+    app.stop()
+    return results
+
+
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: python3 -I tools/smoke.py WORKDIR")
+    groups = {group.__name__: group for group in (
+        editing, tabs, handing_over, outside_changes, outside_changes_more,
+        links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review)}
+    if sys.argv[1:] == ["--list"]:
+        print(*groups, sep="\n")
+        return
+    names = sys.argv[2:] or list(groups)
+    if len(sys.argv) < 2 or not groups.keys() >= set(names):
+        sys.exit(f"usage: python3 -I tools/smoke.py WORKDIR [GROUP...]\ngroups: {' '.join(groups)}")
     parent = Path(sys.argv[1]).resolve()
     parent.mkdir(parents=True, exist_ok=True)
     # The checks overwrite and delete files by fixed names: never in a folder someone uses.
@@ -319,383 +724,8 @@ def main():
     d = ctypes.c_void_p(xlib.XOpenDisplay(None))
     results = []
     try:
-        # 1. Edit and save keeps the BOM and CRLF line endings.
-        env = work / "bom-crlf.env"
-        env.write_bytes(b"\xef\xbb\xbfKEY=\xe5\x80\xa4\r\nOTHER=2\r\n")
-        app = App(d, env)
-        app.keys("x")
-        results.append(check("typing marks the window unsaved", app.title_has("• bom-crlf.env")))
-        app.keys("Control_L", "s")
-        time.sleep(0.5)
-        saved = env.read_bytes()
-        results.append(check("save keeps BOM and CRLF", saved == b"\xef\xbb\xbfxKEY=\xe5\x80\xa4\r\nOTHER=2\r\n", repr(saved)))
-        results.append(check("saving clears the unsaved mark", not app.title_has("• bom-crlf.env")))
-        app.request_close()
-        results.append(check("a saved window closes and the app exits", app.wait(5) == 0))
-        app.stop()
-
-        # 2. Closing with unsaved edits asks first and leaves the file alone.
-        app = App(d, env)
-        app.keys("y")
-        app.request_close()
-        results.append(check("unsaved edits keep the window open", app.wait(2) is None))
-        app.stop()
-        results.append(check("the file is untouched without saving", env.read_bytes() == saved))
-
-        # 3. A file changed by another program is not overwritten silently.
-        app = App(d, env)
-        app.keys("z")
-        env.write_bytes(b"CHANGED=1\n")
-        time.sleep(0.6)
-        app.keys("Control_L", "s")
-        time.sleep(0.5)
-        results.append(check("outside changes are not overwritten", env.read_bytes() == b"CHANGED=1\n"))
-        app.stop()
-
-        # 4. Undoing back to the saved text clears the unsaved mark.
-        env.write_bytes(b"A=1\n")
-        app = App(d, env)
-        app.keys("x")
-        app.keys("Control_L", "z")
-        results.append(check("undo back to the saved text clears the mark", not app.title_has("• bom-crlf.env")))
-        app.stop()
-
-        # 5. Shortcuts work after clicking into the page (the WebView has the keyboard).
-        page = work / "page.html"
-        shutil.copy(FIXTURES / "block-test.html", page)
-        app = App(d, page)
-        time.sleep(1.0)
-        app.click(500, 400)
-        app.keys("Control_L", "e")
-        app.keys("Control_L", "Home")  # the cursor comes to the text at the page's top
-        app.keys("q")
-        app.keys("Control_L", "s")
-        time.sleep(0.5)
-        results.append(check("Ctrl+E and Ctrl+S reach the app from the page", page.read_bytes().startswith(b"q")))
-        app.stop()
-
-        # 6. An HTML file opened through a symlink still shows after saving.
-        (work / "real").mkdir(exist_ok=True)
-        real = work / "real" / "report.html"
-        shutil.copy(FIXTURES / "block-test.html", real)
-        link = work / "link.html"
-        link.unlink(missing_ok=True)
-        link.symlink_to(real)
-        app = App(d, link)
-        time.sleep(1.0)
-        app.keys("Control_L", "e")
-        app.keys("Control_L", "Home")
-        app.keys("q")
-        app.keys("Control_L", "s")
-        time.sleep(1.0)
-        err = app.stop()
-        results.append(check("saving through a symlink writes the real file", real.read_bytes().startswith(b"q")))
-        # block-test.html itself asks for files that must be refused; only the page matters here.
-        reload_refused = "refused neuedit://localhost/link.html" in err
-        results.append(check("the preview reloads the file it showed", not reload_refused, err[-400:]))
-
-        # 7. Page scripts cannot open a browser through IPC.
-        ipc = work / "ipc.html"
-        ipc.write_text(IPC_PAGE, encoding="utf-8")
-        app = App(d, ipc)
-        time.sleep(1.5)
-        err = app.stop()
-        ignored = err.count("ignored an IPC message without the page token")
-        results.append(check("IPC without the token is ignored", ignored == 2 and "failed to open" not in err, err[-400:]))
-
-        # 8. Two files open as two tabs of one window; Ctrl+Tab switches between them.
-        a, b = work / "a.env", work / "b.env"
-        a.write_bytes(b"A=1\n")
-        b.write_bytes(b"B=1\n")
-        app = App(d, a, b, title="b.env — Neu Edit")
-        app.keys("Control_L", "Tab")
-        results.append(check("Ctrl+Tab selects the other tab", app.title_has("a.env — Neu Edit")))
-        app.keys("x")
-        app.keys("Control_L", "Tab")
-        results.append(check("the window title follows the selected tab", app.title_has("b.env — Neu Edit")))
-        app.request_close()
-        results.append(check("an unsaved tab keeps the window open", app.wait(2) is None))
-        results.append(check("the unsaved tab is shown to ask about it", app.title_has("• a.env")))
-        app.stop()
-        results.append(check("files are untouched without saving", a.read_bytes() == b"A=1\n"))
-
-        # 9. Ctrl+W closes tabs; closing the last one closes the window.
-        app = App(d, a, b, title="b.env — Neu Edit")
-        app.keys("Control_L", "w")
-        results.append(check("Ctrl+W closes the selected tab", app.title_has("a.env — Neu Edit")))
-        app.keys("Control_L", "w")
-        results.append(check("closing the last tab exits", app.wait(5) == 0))
-        app.stop()
-
-        # 10. The same file named twice opens once.
-        alias = work / "alias.env"
-        alias.unlink(missing_ok=True)
-        alias.symlink_to(a)
-        app = App(d, a, alias, title="a.env — Neu Edit")
-        app.keys("Control_L", "w")
-        results.append(check("a file named twice opens one tab", app.wait(5) == 0))
-        app.stop()
-
-        # 11. window = "windows" opens a window per file.
-        config_home = work / "config"
-        (config_home / "neuedit").mkdir(parents=True, exist_ok=True)
-        (config_home / "neuedit" / "config.toml").write_text('window = "windows"\n')
-        app = App(d, a, b, title="b.env — Neu Edit", env={"XDG_CONFIG_HOME": str(config_home)})
-        results.append(check("window = \"windows\" opens a window per file",
-                             find_window("a.env — Neu Edit") is not None))
-        app.stop()
-
-        # 12. Closing a window with HTML tabs does not abort (WebViews are released first).
-        html = work / "block-test.html"
-        shutil.copy(FIXTURES / "block-test.html", html)
-        second = work / "second.html"
-        shutil.copy(FIXTURES / "block-test.html", second)
-        app = App(d, html, second, title="second.html — Neu Edit")
-        time.sleep(1.5)
-        app.keys("Control_L", "Tab")
-        time.sleep(0.5)
-        app.request_close()
-        code = app.wait(5)
-        err = app.stop()
-        results.append(check("a window with two HTML tabs closes cleanly", code == 0, f"exit {code}: {err[-400:]}"))
-
-        # 13. Closing an HTML tab while the window stays open does not abort either.
-        app = App(d, html, a, title="a.env — Neu Edit")
-        time.sleep(1.0)
-        app.keys("Control_L", "Tab")
-        app.keys("Control_L", "w")
-        time.sleep(1.0)
-        results.append(check("closing an HTML tab keeps the app running", app.wait(1) is None))
-        results.append(check("closing an HTML tab selects the other tab", app.title_has("a.env — Neu Edit")))
-        app.keys("Control_L", "w")
-        code = app.wait(5)
-        err = app.stop()
-        results.append(check("closing an HTML tab does not abort", code == 0 and "Gdk-ERROR" not in err,
-                             f"exit {code}: {err[-400:]}"))
-
-        # 14. A second close request while the first is being asked about is ignored,
-        # and Escape cancels: the keyboard still works afterwards.
-        app = App(d, a, b, title="b.env — Neu Edit")
-        app.keys("x")
-        app.request_close()
-        time.sleep(0.3)
-        app.request_close()
-        time.sleep(0.5)
-        app.keys("Escape")
-        app.keys("Control_L", "Tab")
-        results.append(check("after a doubled close and Escape, Ctrl+Tab still works", app.title_has("a.env — Neu Edit")))
-        app.stop()
-
-        # 15. Cancelling the close of an unselected HTML tab does not put its page on screen.
-        color = work / "color.html"
-        color.write_text(COLOR_PAGE, encoding="utf-8")
-        app = App(d, a, color, title="color.html — Neu Edit")
-        time.sleep(1.0)
-        results.append(check("the preview is on screen", app.pixel(300, 300) == RED, repr(app.pixel(300, 300))))
-        app.keys("Control_L", "e")
-        app.keys("x")
-        app.keys("Control_L", "e")
-        app.keys("Control_L", "Tab")
-        time.sleep(0.3)
-        results.append(check("an unselected tab's preview is hidden", app.pixel(300, 300) != RED))
-        app.click(*app.last_tab_close_button())
-        time.sleep(0.5)
-        app.keys("Escape")
-        time.sleep(0.5)
-        results.append(check("cancelling an unselected tab's close keeps its preview hidden",
-                             app.pixel(300, 300) != RED and app.title_has("a.env — Neu Edit"),
-                             repr(app.pixel(300, 300))))
-        # The same click asks again; "don't save" closes the tab (a click that missed
-        # would leave it, and Left and Return would go to a.env).
-        app.click(*app.last_tab_close_button())
-        time.sleep(0.5)
-        app.keys("Left")  # from "save" to "don't save"
-        app.keys("Return")
-        time.sleep(0.5)
-        app.keys("Control_L", "Tab")
-        time.sleep(0.3)
-        results.append(check("…and the close button it clicked asks about that tab",
-                             app.title_has("a.env — Neu Edit") and app.pixel(300, 300) != RED
-                             and color.read_text(encoding="utf-8") == COLOR_PAGE,
-                             repr(app.pixel(300, 300))))
-        app.stop()
-        color.write_text(COLOR_PAGE, encoding="utf-8")
-
-        # 17. A second `neuedit` hands its file to the running one (relative to its own folder).
-        a.write_bytes(b"A=1\n")
-        b.write_bytes(b"B=1\n")
-        app = App(d, a)
-        code, seconds = run_ne("b.env", cwd=work)
-        print(f"      handoff took {seconds * 1000:.0f} ms")
-        results.append(check("a second neuedit hands over its file and exits", code == 0 and seconds < 1.0,
-                             f"exit {code} after {seconds:.2f}s"))
-        time.sleep(0.5)
-        results.append(check("the handed-over file opens as a tab", app.title_has("b.env — Neu Edit")))
-        app.keys("Control_L", "Tab")
-        code, _ = run_ne(b)
-        time.sleep(0.5)
-        results.append(check("a file already open is selected, not opened again",
-                             code == 0 and app.title_has("b.env — Neu Edit")))
-        app.keys("Control_L", "w")
-        app.keys("Control_L", "w")
-        results.append(check("still two tabs: closing both exits", app.wait(5) == 0))
-        app.stop()
-
-        # 18. After the serving `neuedit` dies, the next one starts normally.
-        app = App(d, a)
-        app.proc.kill()
-        app.proc.wait(3)
-        app.stop()
-        app = App(d, b)
-        results.append(check("neuedit starts after the previous one was killed", app.proc.poll() is None))
-        app.stop()
-
-        # 19. Two `neuedit` started at once share one window: two files, two tabs.
-        both = [spawn_ne(path) for path in (a, b)]
-        wait_for(lambda: sum(proc.poll() is not None for proc in both) == 1)
-        alive = [proc for proc in both if proc.poll() is None]
-        exited = [proc.returncode for proc in both if proc.poll() is not None]
-        time.sleep(1.0)
-        windows = windows_titled("a.env — Neu Edit") + windows_titled("b.env — Neu Edit")
-        results.append(check("two neuedit started at once leave one process and one window",
-                             len(alive) == 1 and exited == [0] and len(windows) == 1,
-                             f"alive {len(alive)}, exited {exited}, windows {len(windows)}"))
-        if len(alive) == 1 and len(windows) == 1:
-            app = App.attach(d, alive[0], windows[0])
-            app.keys("Control_L", "w")
-            app.keys("Control_L", "w")
-            results.append(check("that window holds both files as tabs", app.wait(5) == 0))
-        for proc in both:
-            if proc.poll() is None:
-                proc.terminate()
-                proc.wait(3)
-
-        # 20. The same file started twice at once opens one tab.
-        both = [spawn_ne(a) for _ in range(2)]
-        wait_for(lambda: sum(proc.poll() is not None for proc in both) == 1)
-        alive = [proc for proc in both if proc.poll() is None]
-        time.sleep(1.0)
-        windows = windows_titled("a.env — Neu Edit")
-        results.append(check("the same file started twice at once opens one window",
-                             len(alive) == 1 and len(windows) == 1, f"alive {len(alive)}, windows {len(windows)}"))
-        if len(alive) == 1 and len(windows) == 1:
-            app = App.attach(d, alive[0], windows[0])
-            app.keys("Control_L", "w")
-            results.append(check("…and one tab", app.wait(5) == 0))
-        for proc in both:
-            if proc.poll() is None:
-                proc.terminate()
-                proc.wait(3)
-
-        # 21. A file handed over just as the last window closes stays open, in one window
-        # of one process. The sequence: stop the app, ask its window to close, start
-        # `neuedit b.env`, resume; with a few timings, as the outcome depends on the order.
-        for pause, gap in [(0.1, 0.15), (0.1, 0.05), (0.05, 0.3), (0.2, 0.15), (0.0, 0.0), (0.1, 0.5)]:
-            app = App(d, a)
-            os.kill(app.proc.pid, signal.SIGSTOP)
-            time.sleep(pause)
-            app.request_close()
-            late = spawn_ne("b.env", cwd=work)
-            time.sleep(gap)
-            os.kill(app.proc.pid, signal.SIGCONT)
-            wait_for(lambda: bool(windows_titled("b.env — Neu Edit")), 8.0)
-            time.sleep(1.5)
-            windows = windows_titled("b.env — Neu Edit")
-            alive = [proc for proc in (app.proc, late) if proc.poll() is None]
-            stays = len(windows) == 1 and len(alive) == 1 and late.returncode in (None, 0)
-            if stays:
-                owner = App.attach(d, alive[0], windows[0])
-                # The window must take keys; not getting the focus fails the check.
-                stays = activate(d, windows[0])
-                if stays:
-                    owner.keys("Control_L", "w")
-                    stays = owner.wait(5) == 0
-            results.append(check(f"a file handed over while quitting stays open ({pause}s, {gap}s)", stays,
-                                 f"windows {len(windows)}, alive {len(alive)}, sender {late.returncode}"))
-            app.stop()
-            late.terminate()
-            late.wait(3)
-
-        # 21b. Naming again files that are already open answers quickly: each window is
-        # waited for once, however many of its files were named.
-        many = []
-        for index in range(30):
-            path = work / f"many-{index:02}.env"
-            path.write_bytes(f"N={index}\n".encode())
-            many.append(path)
-        app = App(d, *many, title="many-29.env — Neu Edit")
-        code, seconds = run_ne(*many)
-        results.append(check("naming 30 open files again answers within a second", code == 0 and seconds < 1.0,
-                             f"exit {code} after {seconds:.2f}s"))
-        app.stop()
-
-        # 22. A running Neu Edit that does not answer: the sender fails, and does not
-        # start a second one.
-        app = App(d, a)
-        os.kill(app.proc.pid, signal.SIGSTOP)
-        code, seconds = run_ne("b.env", cwd=work)
-        os.kill(app.proc.pid, signal.SIGCONT)
-        results.append(check("an unanswered handover fails instead of starting another neuedit",
-                             code not in (None, 0), f"exit {code} after {seconds:.1f}s"))
-        time.sleep(1.0)
-        results.append(check("…so the file opens once, in the running one",
-                             len(windows_titled("b.env — Neu Edit")) == 1 and app.proc.poll() is None))
-        app.stop()
-
-        # 23. While a prompt is open, a handed-over file does not slip in behind it: the
-        # window keeps its tab (and the keyboard stays with the prompt); the file opens in
-        # a window of its own.
-        a.write_bytes(b"A=1\n")
-        b.write_bytes(b"B=1\n")
-        app = App(d, a)
-        app.keys("x")
-        a.write_bytes(b"EXTERNAL=1\n")
-        app.keys("Control_L", "s")
-        time.sleep(0.5)
-        code, _ = run_ne(b)
-        time.sleep(0.5)
-        results.append(check("a handed-over file does not take the tab behind an open prompt",
-                             code == 0 and app.win in windows_titled("• a.env（外部で変更） — Neu Edit")
-                             and len(windows_titled("b.env — Neu Edit")) == 1,
-                             f"exit {code}"))
-        app.stop()
-        results.append(check("…and nothing was saved meanwhile",
-                             a.read_bytes() == b"EXTERNAL=1\n" and b.read_bytes() == b"B=1\n"))
-
-        # 24b. Switching the theme before any HTML preview exists (GTK not started yet).
-        app = App(d, a)
-        before = app.pixel(300, 300)
-        app.keys("Control_L", "Shift_L", "t")
-        time.sleep(0.5)
-        results.append(check("switching the theme without an HTML preview works",
-                             app.proc.poll() is None and LIGHT(before) and DARK(app.pixel(300, 300)),
-                             f"exit {app.proc.poll()}, {before!r} -> {app.pixel(300, 300)!r}"))
-        app.stop()
-
-        # 24. --light / --dark given to a later `neuedit` reaches the running one.
-        app = App(d, a)
-        before = app.pixel(300, 300)
-        code, _ = run_ne("--dark", b)
-        time.sleep(0.5)
-        after = app.pixel(300, 300)
-        results.append(check("--dark given to a later neuedit changes the theme",
-                             code == 0 and LIGHT(before) and DARK(after), f"{before!r} -> {after!r}"))
-        app.stop()
-
-        # 16. Switching the theme from another tab reaches the HTML preview too.
-        app = App(d, a, color, title="color.html — Neu Edit")
-        time.sleep(1.0)
-        app.keys("Control_L", "Tab")
-        app.keys("Control_L", "Shift_L", "t")
-        app.keys("Control_L", "Tab")
-        time.sleep(0.5)
-        results.append(check("the preview follows a theme change made in another tab",
-                             app.pixel(300, 300) == BLUE, repr(app.pixel(300, 300))))
-        app.stop()
-
-        results += outside_changes(d, work)
-        results += detaching_tabs(d, work)
-        results += ui_review(d, work)
+        for name in names:
+            results += groups[name](d, work)
     finally:
         for app in RUNNING:
             app.stop()
@@ -845,7 +875,6 @@ def outside_changes(d, work):
                          hidden is not None and hidden != GREEN and app.pixel(300, 300) == GREEN,
                          f"{hidden!r} -> {app.pixel(300, 300)!r}"))
     app.stop()
-    results += outside_changes_more(d, work)
     return results
 
 
@@ -1043,9 +1072,21 @@ def outside_changes_more(d, work):
     results.append(check("…and dropping the edits shows the new page", after == GREEN
                          and app.title_has("link.html — Neu Edit") and not app.title_has("外部"), repr(after)))
     app.stop()
+    return results
+
+
+def links_led_elsewhere(d, work):
+    """Links moved to files of another kind, not there yet, or open in another tab."""
+    results = []
+    settle = 0.6
+    a = work / "a.env"
 
     # 40. A link moved to a page that is not UTF-8: not shown, marked.
     (work / "pages3").mkdir(exist_ok=True)
+    (work / "pages1").mkdir(exist_ok=True)
+    page1 = work / "pages1" / "page.html"
+    page1.write_text(COLOR_PAGE, encoding="utf-8")
+    link = work / "link.html"
     page3 = work / "pages3" / "page3.html"
     page3.write_bytes(GREEN_PAGE.encode() + b"\xff")
     replace_link(link, page1)
@@ -1226,7 +1267,6 @@ def outside_changes_more(d, work):
                          code == 0 and app.title_has("data.json — Neu Edit"), f"exit {code}"))
     app.stop()
 
-    results += saving_through_moved_links(d, work)
     return results
 
 
