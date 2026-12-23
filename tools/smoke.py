@@ -3,7 +3,8 @@
 
     python3 -I tools/smoke.py WORKDIR
 
-WORKDIR is a scratch folder; the checks create and edit files there. Keys are sent
+The checks work in a new folder made in WORKDIR, and touch nothing else there. It is
+removed if they all pass, and left for a look if not. Keys are sent
 with XTest only while Neu Edit's window is the active one, so a focus mix-up stops
 the run instead of typing into another application. The app runs without an input
 method (XMODIFIERS=@im=none) so keys arrive as typed.
@@ -13,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = os.environ.get("NE_BINARY", str(ROOT / "target" / "release" / "neuedit"))
-SPIKE_FIXTURES = ROOT / "spike" / "fixtures"
+FIXTURES = ROOT / "tools" / "fixtures"
 
 xlib = ctypes.CDLL("libX11.so.6")
 xtst = ctypes.CDLL("libXtst.so.6")
@@ -308,8 +309,13 @@ def check(name, ok, detail=""):
 
 
 def main():
-    work = Path(sys.argv[1]).resolve()
-    work.mkdir(parents=True, exist_ok=True)
+    if len(sys.argv) != 2:
+        sys.exit("usage: python3 -I tools/smoke.py WORKDIR")
+    parent = Path(sys.argv[1]).resolve()
+    parent.mkdir(parents=True, exist_ok=True)
+    # The checks overwrite and delete files by fixed names: never in a folder someone uses.
+    work = Path(tempfile.mkdtemp(prefix="neuedit-smoke-", dir=parent))
+    print(f"working in {work}", flush=True)
     d = ctypes.c_void_p(xlib.XOpenDisplay(None))
     results = []
     try:
@@ -356,7 +362,7 @@ def main():
 
         # 5. Shortcuts work after clicking into the page (the WebView has the keyboard).
         page = work / "page.html"
-        shutil.copy(SPIKE_FIXTURES / "block-test.html", page)
+        shutil.copy(FIXTURES / "block-test.html", page)
         app = App(d, page)
         time.sleep(1.0)
         app.click(500, 400)
@@ -371,7 +377,7 @@ def main():
         # 6. An HTML file opened through a symlink still shows after saving.
         (work / "real").mkdir(exist_ok=True)
         real = work / "real" / "report.html"
-        shutil.copy(SPIKE_FIXTURES / "block-test.html", real)
+        shutil.copy(FIXTURES / "block-test.html", real)
         link = work / "link.html"
         link.unlink(missing_ok=True)
         link.symlink_to(real)
@@ -441,9 +447,9 @@ def main():
 
         # 12. Closing a window with HTML tabs does not abort (WebViews are released first).
         html = work / "block-test.html"
-        shutil.copy(SPIKE_FIXTURES / "block-test.html", html)
+        shutil.copy(FIXTURES / "block-test.html", html)
         second = work / "second.html"
-        shutil.copy(SPIKE_FIXTURES / "block-test.html", second)
+        shutil.copy(FIXTURES / "block-test.html", second)
         app = App(d, html, second, title="second.html — Neu Edit")
         time.sleep(1.5)
         app.keys("Control_L", "Tab")
@@ -582,7 +588,7 @@ def main():
                 proc.wait(3)
 
         # 21. A file handed over just as the last window closes stays open, in one window
-        # of one process. Codex's sequence: stop the app, ask its window to close, start
+        # of one process. The sequence: stop the app, ask its window to close, start
         # `neuedit b.env`, resume; with a few timings, as the outcome depends on the order.
         for pause, gap in [(0.1, 0.15), (0.1, 0.05), (0.05, 0.3), (0.2, 0.15), (0.0, 0.0), (0.1, 0.5)]:
             app = App(d, a)
@@ -696,11 +702,13 @@ def main():
         xlib.XCloseDisplay(d)
         shutil.rmtree(INSTANCE_DIR, ignore_errors=True)
     print(f"{sum(results)}/{len(results)} passed")
-    sys.exit(0 if all(results) else 1)
+    if not all(results):
+        sys.exit(f"the files are left in {work}")
+    shutil.rmtree(work)
 
 
 def outside_changes(d, work):
-    """Stage 2c: files other programs change while they are open."""
+    """Files other programs change while they are open."""
     results = []
     a = work / "a.env"
     settle = 0.6  # the watcher waits 100ms for writes to settle, then reads
@@ -877,7 +885,7 @@ def replace_link(link, target):
 
 
 def outside_changes_more(d, work):
-    """Stage 2c, after review: the gap before watching, folders and links that change."""
+    """The gap before watching, folders and links that change."""
     results = []
     settle = 0.6
     a = work / "a.env"
@@ -1223,7 +1231,7 @@ def outside_changes_more(d, work):
 
 
 def saving_through_moved_links(d, work):
-    """Stage 2c, 7th review: what a page saves to, and what it is made from, when its
+    """What a page saves to, and what it is made from, when its
     link moves."""
     return saving_to_moved_links(d, work) + making_pages_of_moved_links(d, work)
 
@@ -1330,7 +1338,7 @@ def new_window(d, app, title):
 
 
 def detaching_tabs(d, work):
-    """Stage 2d: moving a tab into a window of its own, and reordering tabs."""
+    """Moving a tab into a window of its own, and reordering tabs."""
     results = []
     a, b = work / "a.env", work / "b.env"
 

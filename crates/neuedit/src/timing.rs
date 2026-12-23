@@ -1,6 +1,6 @@
-//! Startup milestones, printed as `NE_MARK <name> <ms>` for `spike/measure.py`.
+//! Startup milestones, printed as `NE_MARK <name> <ms>` for `tools/measure.py`.
 //!
-//! The harness (`spike/measure.py`) exports `NE_T0_NS`, the wall-clock time in
+//! The harness (`tools/measure.py`) exports `NE_T0_NS`, the wall-clock time in
 //! nanoseconds just before it spawned this process. Milestones are reported as
 //! milliseconds since then, so process exec and dynamic loading are included.
 //! With `NE_TIMING` instead, times are measured from `main()`. Without either,

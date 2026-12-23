@@ -1,9 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/ne-core", "crates/neuedit"]
-# The spike is a throwaway measurement harness with its own lockfile.
 # Vendored crates are patched in below, not members.
-exclude = ["spike", "vendor"]
+exclude = ["vendor"]
 
 [workspace.package]
 edition = "2024"

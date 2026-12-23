@@ -87,7 +87,7 @@ fn open(path: &Path) -> Result<Opened, String> {
         .map_err(|error| error.to_string())?
         .len();
     if disk::classify(len) == OpenSize::Large {
-        // Opening large files read-only after confirmation comes later (plan, stage 4).
+        // Opening large files read-only after confirmation comes later.
         return Err(format!(
             "{} MB を超えるファイルは、まだ開けません",
             disk::LARGE_FILE_BYTES / 1024 / 1024

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>通信遮断テスト</title>
+<!-- External stylesheet: must be blocked by CSP (style-src). -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/water.css@2/out/water.css">
+<style>
+  :root { --ok: #859900; --ng: #dc322f; }
+  body { font-family: "Noto Sans CJK JP", "Hiragino Sans", sans-serif; margin: 2rem; line-height: 1.8; }
+  li.ok::before { content: "OK  "; color: var(--ok); font-weight: bold; }
+  li.ng::before { content: "NG  "; color: var(--ng); font-weight: bold; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .grid div { background: #eee8d5; padding: 8px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>通信遮断テスト</h1>
+<p>すべて「OK」になれば合格。CSS（grid・CSS 変数）と inline JS が動いていることも同時に確かめる。</p>
+<div class="grid"><div>grid 1</div><div>grid 2</div><div>grid 3</div></div>
+<ul id="results"></ul>
+
+<h2>手動で確かめる項目</h2>
+<ul>
+  <li><a href="https://example.com/">外部リンク（クリックすると既定のブラウザで開き、このページは移動しない）</a></li>
+  <li><a href="https://example.com/" target="_blank">target=_blank の外部リンク（同上）</a></li>
+  <li><a href="./diagram.svg">同じフォルダの SVG へのリンク（ページ内で表示されてよい）</a></li>
+</ul>
+
+<!-- External image: must be blocked (img-src). -->
+<img id="ext-img" src="https://www.example.com/favicon.ico" alt="" width="1" height="1">
+<!-- Dotfile through the private scheme: the host must refuse it. -->
+<img id="dot-img" src="./.env" alt="" width="1" height="1">
+<!-- Local asset with an allowed extension: must load. -->
+<img id="local-img" src="./diagram.svg" alt="" height="40">
+
+<script>
+const results = document.getElementById('results');
+function report(name, ok, detail) {
+  const li = document.createElement('li');
+  li.className = ok ? 'ok' : 'ng';
+  li.textContent = name + (detail ? ' — ' + detail : '');
+  results.appendChild(li);
+}
+const violations = [];
+document.addEventListener('securitypolicyviolation', (e) => violations.push(e.blockedURI + ' (' + e.violatedDirective + ')'));
+
+function imageCheck(id, shouldLoad, name) {
+  const img = document.getElementById(id);
+  const done = () => {
+    const loaded = img.complete && img.naturalWidth > 0;
+    report(name, loaded === shouldLoad, loaded ? '読み込まれた' : '読み込まれなかった');
+  };
+  if (img.complete) done(); else { img.onload = done; img.onerror = done; }
+}
+
+async function run() {
+  imageCheck('ext-img', false, '外部の画像を遮断');
+  imageCheck('dot-img', false, '.env を画像として読めない');
+  imageCheck('local-img', true, '同じフォルダの SVG は表示できる');
+
+  const extCss = [...document.styleSheets].some((s) => (s.href || '').startsWith('https://'));
+  report('外部の CSS を遮断', !extCss || getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)');
+
+  for (const [name, url] of [
+    ['外部への fetch を遮断', 'https://example.com/'],
+    ['.env を fetch で読めない', './.env'],
+    ['許可外の拡張子（.txt）を fetch で読めない', './secret.txt'],
+  ]) {
+    try {
+      const res = await fetch(url);
+      const text = await res.text();
+      report(name, !res.ok, 'status ' + res.status + ' / ' + text.slice(0, 30));
+    } catch (e) {
+      report(name, true, String(e).slice(0, 60));
+    }
+  }
+
+  await new Promise((resolve) => {
+    try {
+      const ws = new WebSocket('wss://echo.websocket.org/');
+      ws.onopen = () => { report('WebSocket を遮断', false, '接続できてしまった'); ws.close(); resolve(); };
+      ws.onerror = () => { report('WebSocket を遮断', true, 'error'); resolve(); };
+      setTimeout(() => { report('WebSocket を遮断', true, 'timeout'); resolve(); }, 3000);
+    } catch (e) { report('WebSocket を遮断', true, String(e).slice(0, 60)); resolve(); }
+  });
+
+  const popup = window.open('https://example.com/');
+  report('window.open を遮断', !popup, popup ? '開いた' : 'null');
+
+  report('CSP 違反の記録', violations.length > 0, violations.length + ' 件: ' + violations.slice(0, 3).join(', '));
+
+  // Script-driven navigation must be refused (the page must stay here).
+  setTimeout(() => { location.href = 'https://example.com/'; }, 500);
+  setTimeout(() => report('スクリプトによる遷移を遮断', location.protocol === 'neuedit:', location.href), 1500);
+}
+run();
+</script>
+</body>
+</html>

@@ -3,8 +3,7 @@
 //! `Ok` button, if there is one, is the default: it is selected when the prompt opens,
 //! so Enter presses it. A prompt without one (where every answer loses something) has
 //! nothing selected, and Enter does nothing until Tab or an arrow key selects a button.
-//! Escape picks the cancel button. Its look is to be settled with the rest of the UI
-//! (plan, "UI 整備").
+//! Escape picks the cancel button.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};

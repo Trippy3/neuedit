@@ -1242,7 +1242,7 @@ mod tests {
         assert_eq!(does(&mut contexts, t0), "create 0xa00001");
     }
 
-    /// Codex's case: a click ends a composition, Delete is typed, another tab of
+    /// A click ends a composition, Delete is typed, another tab of
     /// the same window is clicked, and the input method answers only then.
     #[test]
     fn a_held_key_is_done_with_before_the_next_click() {

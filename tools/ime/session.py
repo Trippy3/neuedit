@@ -65,13 +65,15 @@ def end_children():
 
 def run(binary, case):
     home = Path(tempfile.mkdtemp(prefix=case + "-", dir=RUNS))
+    # Not in `home`: a socket's path may have 107 bytes at most.
+    instance = tempfile.mkdtemp(prefix="ne-ime-")
     env = {name: value for name, value in os.environ.items() if not name.startswith(PRIVATE)}
     env.update(
         HOME=str(home), XDG_CONFIG_HOME=str(home / "conf"), XDG_DATA_HOME=str(home / "data"),
         XDG_CACHE_HOME=str(home / "cache"), XDG_STATE_HOME=str(home / "state"),
         XDG_RUNTIME_DIR=str(home), XDG_SESSION_TYPE="x11", GSETTINGS_BACKEND="memory",
         XMODIFIERS="@im=fcitx" if env.get("NE_FCITX_ROOT") else "@im=ibus",
-        NE_INSTANCE_DIR=str(home / "instance"), VK_ICD_FILENAMES="/nonexistent", LC_ALL="C.UTF-8",
+        NE_INSTANCE_DIR=instance, VK_ICD_FILENAMES="/nonexistent", LC_ALL="C.UTF-8",
         PYTHONDONTWRITEBYTECODE="1",
     )
     command = ["xvfb-run", "-a", "-s", "-screen 0 1280x960x24 -nolisten tcp", "dbus-run-session", "--",
@@ -84,6 +86,7 @@ def run(binary, case):
         pass
     finally:
         end_children()
+        shutil.rmtree(instance, ignore_errors=True)
     text = log.read_text(errors="replace")
     result = next((line for line in text.splitlines() if line.startswith("RESULT")), None)
     if result is None:

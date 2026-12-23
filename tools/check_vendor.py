@@ -8,15 +8,17 @@
   GPUI Fast to another version would leave the patch unused, with only a warning.
 - The XIM text decoder is zed-xim-ctext; the older xim-ctext duplicates Japanese text.
 - Official GPUI (`--no-default-features`) does not use the vendored crate.
-- The published crate, from Cargo's cache, has the checksum we started from, and only the
-  files listed here differ from it (skipped if it is not in the cache).
+- The published crate has the checksum we started from, and only the files listed here
+  differ from it. It comes from Cargo's cache or, failing that, from crates.io; without
+  it the check fails.
 """
-import hashlib, io, json, os, subprocess, sys, tarfile, tempfile
+import hashlib, io, json, os, subprocess, sys, tarfile, tempfile, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME, VERSION = "gpui-fast-linux", "0.1.24"
 CHECKSUM = "6cc51a31e5e6ced7a24010af692016d99c3748c5aaa00873e6f9179dd94e24ec"
+PUBLISHED = f"https://static.crates.io/crates/{NAME}/{NAME}-{VERSION}.crate"
 VENDORED = ROOT / "vendor" / NAME
 CHANGED = {
     "src/gpui_platform_linux.rs", "src/fast/mod.rs", "src/fast/xim.rs", "src/linux/x11/client.rs",
@@ -42,6 +44,22 @@ def files(folder):
     return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
 
+def published_crate():
+    """The crate as published, or None. A copy in the cache that is not it is not used."""
+    home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+    for archive in home.glob(f"registry/cache/*/{NAME}-{VERSION}.crate"):
+        data = archive.read_bytes()
+        if hashlib.sha256(data).hexdigest() == CHECKSUM:
+            return data
+    try:
+        with urllib.request.urlopen(PUBLISHED, timeout=60) as response:
+            data = response.read()
+    except OSError as error:
+        print(f"     {PUBLISHED}: {error}")
+        return None
+    return data if hashlib.sha256(data).hexdigest() == CHECKSUM else None
+
+
 def main():
     fine = True
     used = packages()
@@ -58,14 +76,9 @@ def main():
     fine &= check("official GPUI does not use it", NAME in listed[0] and NAME not in listed[1])
     fine &= check("its license is kept", (VENDORED / "LICENSE").is_file())
 
-    home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
-    archive = next(home.glob(f"registry/cache/*/{NAME}-{VERSION}.crate"), None)
-    if archive is None:
-        print("skip the published crate is not in Cargo's cache: `cargo fetch` in a project that uses it")
-        sys.exit(not fine)
-    data = archive.read_bytes()
-    if not check("the published crate has its checksum", hashlib.sha256(data).hexdigest() == CHECKSUM):
-        sys.exit(1)  # Not what we started from: do not unpack it.
+    data = published_crate()
+    if not check("the published crate is at hand, with its checksum", data is not None):
+        sys.exit(1)
     with tempfile.TemporaryDirectory() as folder:
         with tarfile.open(fileobj=io.BytesIO(data)) as crate:
             crate.extractall(folder, filter="data") if hasattr(tarfile, "data_filter") else crate.extractall(folder)
