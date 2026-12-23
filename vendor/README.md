@@ -4,7 +4,7 @@
 
 ## gpui-fast-linux
 
-- **元の版:** crates.io の `gpui-fast-linux 0.1.23`（<https://github.com/longbridge/gpui-fast>、Longbridge による GPUI のフォーク）。配布ファイルの SHA-256 は `d70b560ad4935053b3846294c408b65441a04ea501d1a3aaa3a22ae075a09199`
+- **元の版:** crates.io の `gpui-fast-linux 0.1.24`（<https://github.com/longbridge/gpui-fast>、Longbridge による GPUI のフォーク）。配布ファイルの SHA-256 は `6cc51a31e5e6ced7a24010af692016d99c3748c5aaa00873e6f9179dd94e24ec`
 - **ライセンス:** Apache-2.0。`gpui-fast-linux/LICENSE` の著作権表示（Zed Industries, Inc. と Longbridge）を残し、変更したファイルの先頭にその旨を書いている
 - **範囲:** Linux の X11 だけ。公式 GPUI でのビルド（`--no-default-features`）では使わない
 
@@ -43,5 +43,3 @@ IBus、fcitx5 と Mozc で、日本語入力の途中にクリックやタブの
 2. `after_input` と `leave_composition` に当たる機能がある。なければ、その部分の差分だけを残すか、`input_order.rs` を書き直す
 
 GPUI Fast の版だけを上げると、Cargo は使われない差し替えを警告するだけなので、必ず `check_vendor.py` を動かす。
-
-`xim-ctext` の差し替えは別の不具合（日本語のデコード）のためのもので、こちらを外しても残す。

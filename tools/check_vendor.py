@@ -6,7 +6,7 @@
 
 - Cargo resolves gpui-fast-linux to the vendored copy, and to nothing else; an update of
   GPUI Fast to another version would leave the patch unused, with only a warning.
-- xim-ctext still comes from the xim-rs commit that decodes Japanese text.
+- The XIM text decoder is zed-xim-ctext; the older xim-ctext duplicates Japanese text.
 - Official GPUI (`--no-default-features`) does not use the vendored crate.
 - The published crate, from Cargo's cache, has the checksum we started from, and only the
   files listed here differ from it (skipped if it is not in the cache).
@@ -15,15 +15,14 @@ import hashlib, io, json, os, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NAME, VERSION = "gpui-fast-linux", "0.1.23"
-CHECKSUM = "d70b560ad4935053b3846294c408b65441a04ea501d1a3aaa3a22ae075a09199"
+NAME, VERSION = "gpui-fast-linux", "0.1.24"
+CHECKSUM = "6cc51a31e5e6ced7a24010af692016d99c3748c5aaa00873e6f9179dd94e24ec"
 VENDORED = ROOT / "vendor" / NAME
 CHANGED = {
     "src/gpui_platform_linux.rs", "src/fast/mod.rs", "src/fast/xim.rs", "src/linux/x11/client.rs",
     "src/linux/x11/window.rs", "src/linux/x11/xim_handler.rs",
 }
 ADDED = {"src/fast/input_order.rs", "src/fast/left_composition.rs", "src/fast/xim_order.rs"}
-XIM_CTEXT = "git+https://github.com/zed-industries/xim-rs.git?rev=16f35a2c881b815a2b6cdfd6687988e84f8447d8"
 
 
 def packages():
@@ -50,8 +49,8 @@ def main():
     fine &= check(f"{NAME} is the vendored copy, once",
                   [Path(package["manifest_path"]) for package in ours] == [VENDORED / "Cargo.toml"])
     fine &= check(f"its version is still {VERSION}", all(package["version"] == VERSION for package in ours))
-    ctext = [package["source"] or "" for package in used if package["name"] == "xim-ctext"]
-    fine &= check("xim-ctext comes from the fixed commit", len(ctext) == 1 and ctext[0].startswith(XIM_CTEXT))
+    decoders = {package["name"] for package in used if package["name"].endswith("xim-ctext")}
+    fine &= check("Japanese text is decoded by zed-xim-ctext alone", decoders == {"zed-xim-ctext"})
     # `cargo metadata` lists optional dependencies nothing turns on; `cargo tree` does not.
     tree = ["cargo", "tree", "--locked", "-p", "neuedit", "-e", "normal", "--prefix", "none", "-f", "{p}"]
     listed = [subprocess.run([*tree, *options], cwd=ROOT, check=True, capture_output=True, text=True).stdout

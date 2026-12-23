@@ -50,7 +50,7 @@ wry = "0.57.3"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Patched (vendor/README.md). `input_order` calls what only the patched copy has, so a
 # build that lost the patch fails instead of losing the fixes.
-gpui-fast-linux = { version = "=0.1.23", default-features = false, features = [
+gpui-fast-linux = { version = "=0.1.24", default-features = false, features = [
     "x11",
 ], optional = true }
 raw-window-handle = { version = "0.6", optional = true }

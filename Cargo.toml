@@ -21,13 +21,6 @@ tempfile = "3"
 debug = "line-tables-only"
 
 [patch.crates-io]
-# gpui-fast-linux 0.1.23 with the Japanese input fixes (see vendor/README.md: what
+# gpui-fast-linux 0.1.24 with the Japanese input fixes (see vendor/README.md: what
 # changed, how it is checked to be in use, and when to remove it).
 gpui-fast-linux = { path = "vendor/gpui-fast-linux" }
-# gpui-fast-linux 0.1.23 resolves zed-xim 0.4.0-zed from crates.io, which uses
-# xim-ctext 0.3.0. Its decoder restarts from the first byte when the output
-# buffer grows, so Japanese preedit/commit text is duplicated
-# ("てすてす" -> "てすててすてす"). Use the fixed decoder that GPUI's git
-# dependency pins. Remove once gpui-fast publishes a release with
-# longbridge/gpui-fast#284. See docs/investigations/2026-12-18-ime-preedit-gpui-fast.md.
-xim-ctext = { git = "https://github.com/zed-industries/xim-rs.git", rev = "16f35a2c881b815a2b6cdfd6687988e84f8447d8" }
