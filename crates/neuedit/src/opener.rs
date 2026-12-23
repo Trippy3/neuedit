@@ -1,8 +1,8 @@
 //! One queue for opening files and for quitting, so they happen in order: the files a
-//! later `ne` hands over, the ones given at start, and the last window closing.
+//! later `neuedit` hands over, the ones given at start, and the last window closing.
 //!
 //! - Each request is done (tabs selected or added, new windows created) before the
-//!   next starts, so two `ne` started together share a window instead of each making one.
+//!   next starts, so two `neuedit` started together share a window instead of each making one.
 //! - The sender hears back only once its files are open (and stay open, see
 //!   [`workspace::open_paths`]), or that they could not be opened.
 //! - When the last window closes, the app stops serving first; requests still waiting
@@ -19,7 +19,7 @@ use crate::{theme, workspace};
 pub enum Job {
     Open {
         request: Request,
-        /// Where the sending `ne` waits for its answer (none for the files given at start).
+        /// Where the sending `neuedit` waits for its answer (none for the files given at start).
         done: Option<std::sync::mpsc::Sender<Reply>>,
     },
     WindowClosed,

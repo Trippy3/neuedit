@@ -5,7 +5,7 @@
 # Screenshots and the app's errors are left in target/prompts/. Vulkan cannot be checked here:
 # what a software Vulkan driver draws does not show in Xvfb.
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
-bin=$(realpath "${NE_BINARY:-$root/target/release/ne}") || exit 1
+bin=$(realpath "${NE_BINARY:-$root/target/release/neuedit}") || exit 1
 [ $# -gt 0 ] || set -- source-0-save source-1-save source-1-discard source-1-cancel view-1-save view-1-discard view-1-cancel source-4-save
 out=$root/target/prompts; rm -rf "$out"; mkdir -p "$out"
 H=$(mktemp -d); chmod 700 "$H"; trap 'rm -rf "$H"' EXIT

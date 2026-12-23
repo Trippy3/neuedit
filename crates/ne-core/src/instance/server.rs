@@ -65,7 +65,7 @@ impl Primary {
                         match decode(&bytes) {
                             Ok(request) => wait(&on_request(request), &stopped),
                             Err(error) => {
-                                eprintln!("ignored a request from another ne: {error}");
+                                eprintln!("ignored a request from another neuedit: {error}");
                                 continue;
                             }
                         }

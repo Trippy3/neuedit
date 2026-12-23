@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive `ne` on X11 to check saving and closing. Run it on a desktop you are not typing on.
+"""Drive `neuedit` on X11 to check saving and closing. Run it on a desktop you are not typing on.
 
     python3 -I tools/smoke.py WORKDIR
 
@@ -12,7 +12,7 @@ import ctypes, os, re, select, shutil, signal, subprocess, sys, tempfile, thread
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BINARY = os.environ.get("NE_BINARY", str(ROOT / "target" / "release" / "ne"))
+BINARY = os.environ.get("NE_BINARY", str(ROOT / "target" / "release" / "neuedit"))
 SPIKE_FIXTURES = ROOT / "spike" / "fixtures"
 
 xlib = ctypes.CDLL("libX11.so.6")
@@ -113,7 +113,7 @@ def active_window():
 
 
 RUNNING = []
-# A private instance folder, so `ne` never hands files to the user's Neu Edit.
+# A private instance folder, so `neuedit` never hands files to the user's Neu Edit.
 INSTANCE_DIR = tempfile.mkdtemp(prefix="ne-smoke-")
 NE_ENV = dict(os.environ, XMODIFIERS="@im=none", NE_INSTANCE_DIR=INSTANCE_DIR)
 DARK = lambda color: color is not None and sum((color >> shift) & 0xFF for shift in (16, 8, 0)) < 3 * 0x60
@@ -271,7 +271,7 @@ class App:
 
 
 def spawn_ne(*args, cwd=None):
-    """Start `ne` without waiting; it is stopped at the end of the run."""
+    """Start `neuedit` without waiting; it is stopped at the end of the run."""
     proc = subprocess.Popen([BINARY, *map(str, args)], cwd=cwd, env=NE_ENV,
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     App.attach(None, proc, None)
@@ -293,7 +293,7 @@ def wait_for(condition, seconds=5.0):
 
 
 def run_ne(*args, cwd=None):
-    """Run a short-lived `ne` that should hand its files over; return (exit code, seconds)."""
+    """Run a short-lived `neuedit` that should hand its files over; return (exit code, seconds)."""
     started = time.monotonic()
     try:
         proc = subprocess.run([BINARY, *map(str, args)], cwd=cwd, env=NE_ENV, capture_output=True, timeout=10)
@@ -515,13 +515,13 @@ def main():
         app.stop()
         color.write_text(COLOR_PAGE, encoding="utf-8")
 
-        # 17. A second `ne` hands its file to the running one (relative to its own folder).
+        # 17. A second `neuedit` hands its file to the running one (relative to its own folder).
         a.write_bytes(b"A=1\n")
         b.write_bytes(b"B=1\n")
         app = App(d, a)
         code, seconds = run_ne("b.env", cwd=work)
         print(f"      handoff took {seconds * 1000:.0f} ms")
-        results.append(check("a second ne hands over its file and exits", code == 0 and seconds < 1.0,
+        results.append(check("a second neuedit hands over its file and exits", code == 0 and seconds < 1.0,
                              f"exit {code} after {seconds:.2f}s"))
         time.sleep(0.5)
         results.append(check("the handed-over file opens as a tab", app.title_has("b.env — Neu Edit")))
@@ -535,23 +535,23 @@ def main():
         results.append(check("still two tabs: closing both exits", app.wait(5) == 0))
         app.stop()
 
-        # 18. After the serving `ne` dies, the next one starts normally.
+        # 18. After the serving `neuedit` dies, the next one starts normally.
         app = App(d, a)
         app.proc.kill()
         app.proc.wait(3)
         app.stop()
         app = App(d, b)
-        results.append(check("ne starts after the previous one was killed", app.proc.poll() is None))
+        results.append(check("neuedit starts after the previous one was killed", app.proc.poll() is None))
         app.stop()
 
-        # 19. Two `ne` started at once share one window: two files, two tabs.
+        # 19. Two `neuedit` started at once share one window: two files, two tabs.
         both = [spawn_ne(path) for path in (a, b)]
         wait_for(lambda: sum(proc.poll() is not None for proc in both) == 1)
         alive = [proc for proc in both if proc.poll() is None]
         exited = [proc.returncode for proc in both if proc.poll() is not None]
         time.sleep(1.0)
         windows = windows_titled("a.env — Neu Edit") + windows_titled("b.env — Neu Edit")
-        results.append(check("two ne started at once leave one process and one window",
+        results.append(check("two neuedit started at once leave one process and one window",
                              len(alive) == 1 and exited == [0] and len(windows) == 1,
                              f"alive {len(alive)}, exited {exited}, windows {len(windows)}"))
         if len(alive) == 1 and len(windows) == 1:
@@ -583,7 +583,7 @@ def main():
 
         # 21. A file handed over just as the last window closes stays open, in one window
         # of one process. Codex's sequence: stop the app, ask its window to close, start
-        # `ne b.env`, resume; with a few timings, as the outcome depends on the order.
+        # `neuedit b.env`, resume; with a few timings, as the outcome depends on the order.
         for pause, gap in [(0.1, 0.15), (0.1, 0.05), (0.05, 0.3), (0.2, 0.15), (0.0, 0.0), (0.1, 0.5)]:
             app = App(d, a)
             os.kill(app.proc.pid, signal.SIGSTOP)
@@ -629,7 +629,7 @@ def main():
         os.kill(app.proc.pid, signal.SIGSTOP)
         code, seconds = run_ne("b.env", cwd=work)
         os.kill(app.proc.pid, signal.SIGCONT)
-        results.append(check("an unanswered handover fails instead of starting another ne",
+        results.append(check("an unanswered handover fails instead of starting another neuedit",
                              code not in (None, 0), f"exit {code} after {seconds:.1f}s"))
         time.sleep(1.0)
         results.append(check("…so the file opens once, in the running one",
@@ -666,13 +666,13 @@ def main():
                              f"exit {app.proc.poll()}, {before!r} -> {app.pixel(300, 300)!r}"))
         app.stop()
 
-        # 24. --light / --dark given to a later `ne` reaches the running one.
+        # 24. --light / --dark given to a later `neuedit` reaches the running one.
         app = App(d, a)
         before = app.pixel(300, 300)
         code, _ = run_ne("--dark", b)
         time.sleep(0.5)
         after = app.pixel(300, 300)
-        results.append(check("--dark given to a later ne changes the theme",
+        results.append(check("--dark given to a later neuedit changes the theme",
                              code == 0 and LIGHT(before) and DARK(after), f"{before!r} -> {after!r}"))
         app.stop()
 

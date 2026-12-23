@@ -1,4 +1,4 @@
-//! What one `ne` sends the running one, and what it answers.
+//! What one `neuedit` sends the running one, and what it answers.
 //!
 //! Request: `NEUEDIT2\n`, a theme byte (0: as is, 1: light, 2: dark), then per path a
 //! little-endian `u32` length and the path's bytes. Paths are absolute.
@@ -18,7 +18,7 @@ pub(super) const MAX_REQUEST: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Request {
-    /// `--light` or `--dark` given to the sending `ne`.
+    /// `--light` or `--dark` given to the sending `neuedit`.
     pub theme: Option<ThemeChoice>,
     pub paths: Vec<PathBuf>,
 }

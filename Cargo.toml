@@ -18,7 +18,10 @@ toml = "1"
 tempfile = "3"
 
 [profile.release]
-debug = "line-tables-only"
+# Without it the dependencies' debug information makes the binary several times larger.
+# For line numbers in a backtrace: CARGO_PROFILE_RELEASE_DEBUG=line-tables-only and
+# CARGO_PROFILE_RELEASE_STRIP=none.
+strip = "debuginfo"
 
 [patch.crates-io]
 # gpui-fast-linux 0.1.24 with the Japanese input fixes (see vendor/README.md: what

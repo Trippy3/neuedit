@@ -1,4 +1,4 @@
-//! One Neu Edit process per user: a later `ne` hands its files to the running one.
+//! One Neu Edit process per user: a later `neuedit` hands its files to the running one.
 //!
 //! - Which process serves is decided by a lock file (`flock`): the holder binds a Unix
 //!   socket and serves; others connect and send. The kernel drops the lock when its
@@ -85,7 +85,7 @@ pub fn prepare_dir(dir: &Path) -> io::Result<()> {
             }
             match fs::DirBuilder::new().mode(0o700).create(dir) {
                 Ok(()) => {}
-                // Another `ne` made it first.
+                // Another `neuedit` made it first.
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     return prepare_dir(dir);
                 }

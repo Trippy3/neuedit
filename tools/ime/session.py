@@ -98,7 +98,7 @@ def run(binary, case):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--binary", default=str(ROOT / "target/release/ne"))
+    parser.add_argument("--binary", default=str(ROOT / "target/release/neuedit"))
     parser.add_argument("cases", nargs="+")
     args = parser.parse_args()
     binary = str(Path(args.binary).resolve(strict=True))

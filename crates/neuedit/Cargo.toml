@@ -6,10 +6,6 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
-[[bin]]
-name = "ne"
-path = "src/main.rs"
-
 [features]
 # GPUI Fast (longbridge's GPUI fork) draws menus above the WebView. Build with
 # `--no-default-features` to check that official GPUI still works.

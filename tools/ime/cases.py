@@ -5,7 +5,7 @@ method on, then takes its steps, then saves every document.
 
 Steps: an X key name or combination (`Control_L+z`); `@SPOT` clicks (`@other:SPOT` in the
 other window); `~SECONDS` waits; `!STOP`, `!CONT` and `!KILL` signal the XIM server of the
-case's own session; `!open:NAME` runs `ne NAME.txt` as another process, without waiting for
+case's own session; `!open:NAME` runs `neuedit NAME.txt` as another process, without waiting for
 it; `!close` asks the window to close, as its close button does; `!focus:NAME` moves the
 focus to that file's window; `!undoN` saves and notes the text. For a tab being moved:
 `!tonew` moves the focus to the new window and `!away` to no window; `!stopapp` and
@@ -148,7 +148,7 @@ HELD = {
     "thenqL": tabs(_Q + "Delete @tab2 x ~.8 !CONT ~.6", W + "ABCDE", "xSECOND"),
 }
 
-# The same, with the other tab shown by a file another `ne` hands over (single instance).
+# The same, with the other tab shown by a file another `neuedit` hands over (single instance).
 OPEN = {
     **_held("o-", "!open:other"),
     "o-thenq": tabs(_Q + "Delete !open:other x !CONT ~.6 Return", W + "ABCDE", "ｘSECOND"),

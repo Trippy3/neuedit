@@ -58,7 +58,7 @@ pub fn toggle(window: &mut gpui_kit::Window, cx: &mut App) {
     crate::html::set_color_scheme(dark);
 }
 
-/// Apply a theme given on the command line of a later `ne`, to every window.
+/// Apply a theme given on the command line of a later `neuedit`, to every window.
 pub fn set(choice: ThemeChoice, cx: &mut App) {
     let dark = choice == ThemeChoice::Dark;
     Theme::change(mode(dark), None, cx);

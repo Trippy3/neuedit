@@ -2,7 +2,7 @@
 //!
 //! On X11 a key goes to the input method first and comes back a little later (or much
 //! later, if the input method is slow). What Neu Edit does on its own between events,
-//! such as opening a file another `ne` hands over, would overtake it: with the other tab
+//! such as opening a file another `neuedit` hands over, would overtake it: with the other tab
 //! selected first, a Delete typed in one document edits the other. Clicks and keys keep
 //! their order in the patched gpui-fast-linux (`vendor/README.md`); what moves the
 //! keyboard focus without an event of its own goes through [`after_input`].

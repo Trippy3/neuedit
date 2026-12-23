@@ -1,4 +1,4 @@
-//! Neu Edit. Usage: `ne [--light | --dark] [--] FILE...`
+//! Neu Edit. Usage: `neuedit [--light | --dark] [--] FILE...`
 //!
 //! Linux always runs on X11/XWayland: the embedded WebView needs it.
 
@@ -34,7 +34,7 @@ fn main() {
             return;
         }
         Ok(cli::Command::Version) => {
-            println!("ne {}", env!("CARGO_PKG_VERSION"));
+            println!("neuedit {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Err(message) => {
@@ -42,12 +42,12 @@ fn main() {
             std::process::exit(2);
         }
     };
-    // Opening without a file needs the folder tree and fuzzy finder (plan, stage 3).
+    // Opening without a file needs the folder tree and fuzzy finder, which come later.
     if args.files.is_empty() {
         eprintln!("{}", cli::USAGE);
         std::process::exit(2);
     }
-    // Paths are made absolute here, against the folder `ne` was started in, before
+    // Paths are made absolute here, against the folder `neuedit` was started in, before
     // they may go to another process.
     let files: Vec<PathBuf> = args
         .files

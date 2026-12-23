@@ -1,11 +1,11 @@
-//! Command line: `ne [--light | --dark] [--] [FILE...]`.
+//! Command line: `neuedit [--light | --dark] [--] [FILE...]`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crate::config::ThemeChoice;
 
-pub const USAGE: &str = "usage: ne [--light | --dark] [--] [FILE...]";
+pub const USAGE: &str = "usage: neuedit [--light | --dark] [--] [FILE...]";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Args {

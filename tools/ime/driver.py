@@ -346,7 +346,7 @@ try:
             time.sleep(0.3)
             notes[step[1:]] = sample.read_text()
     time.sleep(0.35)
-    # Each `ne` that handed a file over is told that it was opened.
+    # Each `neuedit` that handed a file over is told that it was opened.
     refused = [process.wait(6) for process in handed if process.wait(6)]
     if CASE.layout == "windows":
         for window in WINDOWS.values():
