@@ -3,6 +3,7 @@
 mod close;
 mod controls;
 mod detach;
+mod notice;
 mod open;
 mod status;
 
@@ -56,6 +57,8 @@ pub struct Workspace {
     arriving: Option<detach::Arriving>,
     /// How far the tab bar is scrolled, when the tabs are wider than the window.
     tab_scroll: ScrollHandle,
+    /// What the status line tells for a moment, in place of the path.
+    notice: Option<notice::Notice>,
 }
 
 impl Workspace {
@@ -71,6 +74,7 @@ impl Workspace {
             dragging: None,
             arriving: None,
             tab_scroll: ScrollHandle::new(),
+            notice: None,
         }
     }
 
@@ -249,6 +253,7 @@ impl Workspace {
                 .child(name_label(
                     ("tab-name", index),
                     label,
+                    document.shown_path(),
                     document.disk_status(),
                     cx,
                 ))
