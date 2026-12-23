@@ -98,7 +98,7 @@ impl DocumentView {
     }
 
     /// Another program changed the file: overwrite it and close, or close without saving.
-    /// Neither is the default, as when saving (no `Ok` button): both lose something.
+    /// The prompt opens on cancel, as when saving (no `Ok` button): both lose something.
     fn confirm_overwrite_on_close(
         &mut self,
         now: Stamp,

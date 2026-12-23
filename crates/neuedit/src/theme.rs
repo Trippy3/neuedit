@@ -11,6 +11,17 @@ pub const BLUE: u32 = 0x268bd2;
 /// Solarized's yellow. GPUI Kit's `warning` comes from the theme's `base.yellow`, a
 /// muted tone that does not read as a warning.
 pub const YELLOW: u32 = 0xb58900;
+/// For answers that lose something: Solarized's red, a little darker so that text in it
+/// or on it can be read (contrast 5.1 with Light's background).
+pub const RED: u32 = 0xc92a27;
+pub const ON_RED: u32 = 0xfdf6e3;
+/// The same as text on Dark's background, where `RED` is too dark (contrast 5.0).
+const RED_ON_DARK: u32 = 0xef6a66;
+
+/// Red text that can be read on the theme's background.
+pub fn red_text(dark: bool) -> gpui_kit::Hsla {
+    gpui_kit::rgb(if dark { RED_ON_DARK } else { RED }).into()
+}
 
 /// Japanese-capable UI font per platform.
 fn ui_font() -> &'static str {

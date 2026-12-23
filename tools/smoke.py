@@ -506,10 +506,10 @@ def main():
                              app.pixel(300, 300) != RED and app.title_has("a.env — Neu Edit"),
                              repr(app.pixel(300, 300))))
         # The same click asks again; "don't save" closes the tab (a click that missed
-        # would leave it, and Tab and Return would go to a.env).
+        # would leave it, and Left and Return would go to a.env).
         app.click(*app.last_tab_close_button())
         time.sleep(0.5)
-        app.keys("Tab")  # from "save" to "don't save"
+        app.keys("Left")  # from "save" to "don't save"
         app.keys("Return")
         time.sleep(0.5)
         app.keys("Control_L", "Tab")
@@ -752,8 +752,7 @@ def outside_changes(d, work):
                          app.title_has("• a.env（外部で変更） — Neu Edit")))
     app.keys("Control_L", "s")
     time.sleep(0.5)
-    app.keys("Tab")  # "overwrite": the prompt opens with no button chosen
-    app.keys("Tab")  # "discard edits"
+    app.keys("Tab")  # from "cancel", where the prompt opens, to "discard edits"
     app.keys("Return")
     time.sleep(0.5)
     results.append(check("\"discard edits and reload\" leaves the file and clears the marks",
@@ -766,7 +765,7 @@ def outside_changes(d, work):
     results.append(check("…and shows what the other program wrote", a.read_bytes() == b"wA=4\n",
                          repr(a.read_bytes())))
 
-    # 28. Overwriting, the first answer. Return alone picks nothing: both answers lose something.
+    # 28. Overwriting, the first answer. Return alone cancels: the other answers lose something.
     app.keys("Control_L", "Home")
     app.keys("v")
     a.write_bytes(b"A=5\n")
@@ -776,10 +775,12 @@ def outside_changes(d, work):
     app.keys("Return")
     time.sleep(0.5)
     unchosen = a.read_bytes() == b"A=5\n" and app.title_has("外部")
-    app.keys("Tab")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    app.keys("Left")  # from "cancel" round to "overwrite"
     app.keys("Return")
     time.sleep(0.5)
-    results.append(check("Return without a chosen answer does nothing", unchosen))
+    results.append(check("Return alone does not overwrite", unchosen))
     results.append(check("overwriting saves the edits over the outside change",
                          a.read_bytes() == b"vwA=4\n" and app.title_has("a.env — Neu Edit")
                          and not app.title_has("外部"), repr(a.read_bytes())))
@@ -1035,8 +1036,7 @@ def outside_changes_more(d, work):
                          kept == RED and app.title_has("• link.html（外部で変更） — Neu Edit"), repr(kept)))
     app.keys("Control_L", "s")
     time.sleep(0.5)
-    app.keys("Tab")  # "overwrite"
-    app.keys("Tab")  # "discard edits"
+    app.keys("Tab")  # from "cancel" to "discard edits"
     app.keys("Return")
     time.sleep(1.5)
     after = app.pixel(300, 300)
@@ -1518,7 +1518,7 @@ def ui_review(d, work):
     app.keys("k")  # back in a.env's editor, after the x
     app.keys("Control_L", "s")
     time.sleep(0.5)
-    app.keys("Tab")  # "overwrite": the prompt opens with no button chosen
+    app.keys("Left")  # from "cancel" round to "overwrite"
     app.keys("Return")
     time.sleep(settle)
     results.append(check("…and the keys typed at the question stay out of the text",

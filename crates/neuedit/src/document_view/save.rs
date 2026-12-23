@@ -45,7 +45,7 @@ impl DocumentView {
     ) {
         let name = file_name(&self.path);
         // Overwriting loses the other program's changes and discarding loses the user's:
-        // neither is the default, so Enter alone loses nothing (no `Ok` button).
+        // no `Ok` button, so the prompt opens on cancel and Enter alone loses nothing.
         let path = self.shown_path();
         let (message, detail, answers) = match now {
             Some(_) => (

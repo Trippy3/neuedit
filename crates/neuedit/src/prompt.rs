@@ -1,14 +1,18 @@
 //! Neu Edit's in-window prompts ("save changes?"). X11 has no native dialog, and GPUI's
-//! fallback answers only to clicks; this one follows the theme and the keyboard. The
-//! `Ok` button, if there is one, is the default: it is selected when the prompt opens,
-//! so Enter presses it. A prompt without one (where every answer loses something) has
-//! nothing selected, and Enter does nothing until Tab or an arrow key selects a button.
-//! Escape picks the cancel button.
+//! fallback answers only to clicks; this one follows the theme and the keyboard.
+//!
+//! Enter alone never loses anything. It presses the selected button, which is `Ok` when
+//! the prompt opens, or the cancel button if there is no `Ok` (where every other answer
+//! loses something). Those other answers are drawn in red. The answers are shown from the
+//! last to the first, as GNOME places them: cancel at the left, `Ok` at the right. So Tab
+//! goes from `Ok` round to cancel, and Tab and Enter lose nothing either. Escape picks the
+//! cancel button.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::theme;
 
 actions!(prompt, [SelectNextAnswer, SelectPreviousAnswer]);
 
@@ -37,8 +41,8 @@ fn build(
     let view = cx.new(|cx| Prompt {
         message: message.into(),
         detail: detail.map(Into::into),
-        actions: actions.to_vec(),
         selected: default_index(actions),
+        actions: actions.to_vec(),
         focus: cx.focus_handle(),
     });
     handle.with_view(view, window, cx)
@@ -49,40 +53,42 @@ struct Prompt {
     detail: Option<SharedString>,
     actions: Vec<PromptButton>,
     /// The button Enter presses.
-    selected: Option<usize>,
+    selected: usize,
     focus: FocusHandle,
 }
 
-/// The `Ok` button, if there is one.
-fn default_index(actions: &[PromptButton]) -> Option<usize> {
+/// The `Ok` button, or the cancel button if there is none.
+fn default_index(actions: &[PromptButton]) -> usize {
     actions
         .iter()
         .position(|action| matches!(action, PromptButton::Ok(_)))
+        .unwrap_or_else(|| cancel_index(actions))
 }
 
-/// The button selected after stepping forward or back from `selected`, round the ends.
-/// From no selection, forward selects the first button and back the last.
-fn step(selected: Option<usize>, len: usize, forward: bool) -> Option<usize> {
-    if len == 0 {
-        return None;
+/// The cancel button, or the last one.
+fn cancel_index(actions: &[PromptButton]) -> usize {
+    actions
+        .iter()
+        .position(|action| matches!(action, PromptButton::Cancel(_)))
+        .unwrap_or(actions.len().saturating_sub(1))
+}
+
+/// The answer to the right of `selected`, or to its left, round the ends. The answers are
+/// shown from the last to the first.
+fn step(selected: usize, len: usize, right: bool) -> usize {
+    match len {
+        0 => 0,
+        _ if right => (selected + len - 1) % len,
+        _ => (selected + 1) % len,
     }
-    Some(match (selected, forward) {
-        (None, true) => 0,
-        (None, false) => len - 1,
-        (Some(index), true) => (index + 1) % len,
-        (Some(index), false) => (index + len - 1) % len,
-    })
+}
+
+/// Whether the answer loses something: all that are neither `Ok` nor cancel do.
+fn loses(action: &PromptButton) -> bool {
+    matches!(action, PromptButton::Other(_))
 }
 
 impl Prompt {
-    /// Escape picks the cancel button, or the last one.
-    fn cancel_index(&self) -> usize {
-        self.actions
-            .iter()
-            .position(|action| matches!(action, PromptButton::Cancel(_)))
-            .unwrap_or(self.actions.len().saturating_sub(1))
-    }
-
     fn select_next(&mut self, _: &SelectNextAnswer, _: &mut Window, cx: &mut Context<Self>) {
         self.move_selection(true, cx);
     }
@@ -96,31 +102,79 @@ impl Prompt {
         self.move_selection(false, cx);
     }
 
-    fn move_selection(&mut self, forward: bool, cx: &mut Context<Self>) {
-        self.selected = step(self.selected, self.actions.len(), forward);
+    fn move_selection(&mut self, right: bool, cx: &mut Context<Self>) {
+        self.selected = step(self.selected, self.actions.len(), right);
         cx.notify();
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let forward = match event.keystroke.key.as_str() {
+        let right = match event.keystroke.key.as_str() {
             "right" | "down" => true,
             "left" | "up" => false,
             "escape" => {
                 cx.stop_propagation();
-                cx.emit(PromptResponse(self.cancel_index()));
+                cx.emit(PromptResponse(cancel_index(&self.actions)));
                 return;
             }
             "enter" | "space" => {
                 cx.stop_propagation();
-                if let Some(index) = self.selected {
-                    cx.emit(PromptResponse(index));
-                }
+                cx.emit(PromptResponse(self.selected));
                 return;
             }
             _ => return,
         };
         cx.stop_propagation();
-        self.move_selection(forward, cx);
+        self.move_selection(right, cx);
+    }
+}
+
+impl Prompt {
+    /// The button for one answer. The selection is drawn here, not by keyboard focus,
+    /// which stays with the prompt.
+    fn answer(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let action = &self.actions[index];
+        let colors = cx.theme();
+        let (fill, on_fill, text) = if loses(action) {
+            let dark = colors.mode.is_dark();
+            (
+                rgb(theme::RED).into(),
+                rgb(theme::ON_RED).into(),
+                theme::red_text(dark),
+            )
+        } else {
+            (
+                colors.primary,
+                colors.primary_foreground,
+                colors.popover_foreground,
+            )
+        };
+        let hover = fill.opacity(0.12);
+        h_flex()
+            .id(("prompt-answer", index))
+            .role(Role::Button)
+            .aria_label(action.label().clone())
+            .h(px(32.))
+            .px_4()
+            .flex_none()
+            .items_center()
+            .rounded_md()
+            .border_1()
+            .text_sm()
+            .cursor_default()
+            .map(|this| {
+                if self.selected == index {
+                    this.bg(fill).border_color(fill).text_color(on_fill)
+                } else {
+                    this.border_color(colors.border)
+                        .text_color(text)
+                        .hover(move |this| this.bg(hover))
+                }
+            })
+            .child(action.label().clone())
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(PromptResponse(index));
+            }))
     }
 }
 
@@ -134,33 +188,19 @@ impl Focusable for Prompt {
 
 impl Render for Prompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = self.selected;
-        let buttons = self.actions.iter().enumerate().map(|(index, action)| {
-            Button::new(("prompt-answer", index))
-                .small()
-                // The selection, not keyboard focus, says which button Enter presses.
-                .tab_stop(false)
-                .label(action.label().clone())
-                .map(|button| {
-                    if selected == Some(index) {
-                        button.primary()
-                    } else {
-                        button.outline()
-                    }
-                })
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    cx.emit(PromptResponse(index));
-                }))
-        });
+        let answers: Vec<_> = (0..self.actions.len())
+            .rev()
+            .map(|index| self.answer(index, cx))
+            .collect();
         let card = v_flex()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_key_down(cx.listener(Self::on_key_down))
-            .w(px(420.))
-            .p_4()
+            .w(px(460.))
+            .max_w_full()
+            .p_5()
             .gap_3()
             .rounded_lg()
             .border_1()
@@ -170,24 +210,25 @@ impl Render for Prompt {
             .shadow_lg()
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_base()
+                    .font_weight(FontWeight::BOLD)
                     .child(self.message.clone()),
             )
             .when_some(self.detail.clone(), |this, detail| {
                 this.child(
                     div()
-                        .text_xs()
+                        .text_sm()
                         .text_color(cx.theme().muted_foreground)
                         .child(detail),
                 )
             })
-            .child(h_flex().justify_end().gap_2().children(buttons));
+            .child(h_flex().mt_2().justify_end().gap_2().children(answers));
         div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
+            .p_4()
             .bg(cx.theme().overlay)
             .occlude()
             .child(card)
@@ -197,36 +238,59 @@ impl Render for Prompt {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: GPUI's own `test` attribute would come with it.
-    use super::{default_index, step};
+    use super::{cancel_index, default_index, loses, step};
     use gpui_kit::PromptButton;
 
-    #[test]
-    fn the_ok_button_is_the_default() {
-        let answers = [
+    fn save() -> [PromptButton; 3] {
+        [
             PromptButton::ok("保存"),
             PromptButton::new("保存しない"),
             PromptButton::cancel("キャンセル"),
-        ];
-        assert_eq!(default_index(&answers), Some(0));
+        ]
     }
 
-    #[test]
-    fn without_an_ok_button_nothing_is_the_default() {
-        let answers = [
+    fn overwrite() -> [PromptButton; 3] {
+        [
             PromptButton::new("上書き"),
-            PromptButton::new("変更を破棄"),
+            PromptButton::new("編集を破棄"),
             PromptButton::cancel("キャンセル"),
-        ];
-        assert_eq!(default_index(&answers), None);
+        ]
     }
 
     #[test]
-    fn steps_round_the_ends() {
-        assert_eq!(step(Some(0), 3, true), Some(1));
-        assert_eq!(step(Some(2), 3, true), Some(0));
-        assert_eq!(step(Some(0), 3, false), Some(2));
-        assert_eq!(step(None, 3, true), Some(0));
-        assert_eq!(step(None, 3, false), Some(2));
-        assert_eq!(step(None, 0, true), None);
+    fn enter_loses_nothing_when_a_prompt_opens() {
+        assert_eq!(default_index(&save()), 0);
+        assert_eq!(default_index(&overwrite()), 2);
+        for answers in [save(), overwrite()] {
+            assert!(!loses(&answers[default_index(&answers)]));
+        }
+    }
+
+    #[test]
+    fn tab_and_enter_lose_nothing_when_asked_to_save() {
+        let answers = save();
+        let next = step(default_index(&answers), answers.len(), true);
+        assert_eq!(next, cancel_index(&answers));
+    }
+
+    #[test]
+    fn only_answers_that_lose_something_are_red() {
+        assert_eq!(save().map(|answer| loses(&answer)), [false, true, false]);
+        assert_eq!(
+            overwrite().map(|answer| loses(&answer)),
+            [true, true, false]
+        );
+        assert!(!loses(&PromptButton::Ok("OK".into())));
+    }
+
+    #[test]
+    fn steps_to_the_side_shown_round_the_ends() {
+        // Shown as 2, 1, 0.
+        assert_eq!(step(2, 3, true), 1);
+        assert_eq!(step(0, 3, true), 2);
+        assert_eq!(step(1, 3, false), 2);
+        assert_eq!(step(2, 3, false), 0);
+        assert_eq!(step(0, 1, true), 0);
+        assert_eq!(step(0, 0, true), 0);
     }
 }
