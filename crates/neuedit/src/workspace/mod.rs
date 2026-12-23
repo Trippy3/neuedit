@@ -18,7 +18,7 @@ pub use open::open_paths;
 
 use crate::actions::{NextTab, PreviousTab};
 use crate::document_view::{
-    DiskStatus, DocumentEvent, DocumentView, file_name, name_label, tab_dot,
+    DiskStatus, DocumentEvent, DocumentView, TAB_DOT, file_name, name_label, tab_dot,
 };
 use close::CloseState;
 use detach::DraggedTab;
@@ -54,18 +54,23 @@ pub struct Workspace {
     dragging: Option<Entity<DocumentView>>,
     /// The tab this window was opened for, until it is here (`detach`).
     arriving: Option<detach::Arriving>,
+    /// How far the tab bar is scrolled, when the tabs are wider than the window.
+    tab_scroll: ScrollHandle,
 }
 
 impl Workspace {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         open::register(window, cx);
         close::watch_close_button(window, cx);
+        cx.observe_window_bounds(window, |this, _, _| this.reveal_tab())
+            .detach();
         Self {
             tabs: Tabs::default(),
             close_state: CloseState::Idle,
             prompts: 0,
             dragging: None,
             arriving: None,
+            tab_scroll: ScrollHandle::new(),
         }
     }
 
@@ -127,11 +132,22 @@ impl Workspace {
     /// Show or hide the selected tab's document (its WebView, its keyboard focus).
     fn show_active(&self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let covered = self.prompts > 0;
+        if shown {
+            self.reveal_tab();
+        }
         if let Some(tab) = self.tabs.active_item() {
             tab.document.update(cx, |document, cx| {
                 document.set_covered(covered, cx);
                 document.set_active(shown, window, cx);
             });
+        }
+    }
+
+    /// Scroll the tab bar to the selected tab: opened last, selected with a key, or in a
+    /// window made narrower, it may be past the end of the bar.
+    fn reveal_tab(&self) {
+        if let Some(index) = self.tabs.active() {
+            self.tab_scroll.scroll_to_item(index);
         }
     }
 
@@ -248,12 +264,18 @@ impl Workspace {
                     h_flex()
                         .gap_1()
                         .items_center()
-                        .children(tab_dot(dirty, document.disk_status()))
+                        // Its room is kept, or the tabs would shift at the first edit.
+                        .child(
+                            div()
+                                .size(TAB_DOT)
+                                .children(tab_dot(dirty, document.disk_status())),
+                        )
                         .child(close),
                 )
         });
         TabBar::new("tabs")
             .selected_index(self.tabs.active().unwrap_or_default())
+            .track_scroll(&self.tab_scroll)
             .children(tabs)
             .suffix(self.controls(cx))
             .on_click(move |index, window, cx| {

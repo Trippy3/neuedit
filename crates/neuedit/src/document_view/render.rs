@@ -6,6 +6,7 @@ use gpui_kit::component::input::Editor;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
@@ -17,6 +18,8 @@ const TEXT_COLUMN: Pixels = px(860.);
 /// Room above the rendered Markdown, below the tab bar, and below its end.
 const TEXT_TOP: Pixels = px(32.);
 const TEXT_BOTTOM: Pixels = px(48.);
+/// The size of a tab's dot.
+pub const TAB_DOT: Pixels = px(6.);
 
 impl DocumentView {
     fn content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -72,7 +75,13 @@ pub fn tab_dot(dirty: bool, disk: &DiskStatus) -> Option<Div> {
         DiskStatus::InSync | DiskStatus::Deleted if dirty => theme::BLUE,
         DiskStatus::InSync | DiskStatus::Deleted => return None,
     };
-    Some(div().flex_none().size(px(6.)).rounded_full().bg(rgb(color)))
+    Some(
+        div()
+            .flex_none()
+            .size(TAB_DOT)
+            .rounded_full()
+            .bg(rgb(color)),
+    )
 }
 
 /// The file name, struck through when the file was deleted (its dot tells the rest).
@@ -83,7 +92,14 @@ pub fn name_label(
     disk: &DiskStatus,
     cx: &App,
 ) -> Stateful<Div> {
-    let label = div().id(id).min_w_0().truncate().child(name);
+    // A tab's own line is lower than the Japanese font is tall, and `truncate` clips to the
+    // line: the tails of g and p would be cut off.
+    let label = div()
+        .id(id)
+        .min_w_0()
+        .line_height(relative(1.5))
+        .truncate()
+        .child(name);
     let label = match disk {
         DiskStatus::Deleted => label.line_through().text_color(cx.theme().muted_foreground),
         DiskStatus::InSync | DiskStatus::Changed | DiskStatus::Unreadable(_) => label,
@@ -129,6 +145,10 @@ impl Render for DocumentView {
             .on_action(cx.listener(Self::toggle_mode))
             .on_action(cx.listener(Self::toggle_theme))
             .on_action(cx.listener(Self::save))
+            .when(
+                self.mode == Mode::View && self.kind == FileKind::Markdown,
+                |this| this.on_key_down(cx.listener(Self::scroll_with_key)),
+            )
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

@@ -20,13 +20,14 @@ mod close;
 mod outside;
 mod render;
 mod save;
+mod scroll;
 mod spot;
 mod status;
 
 pub use carry::{Carried, NewPage};
 pub use close::LOST_UNLESS_SAVED;
 pub use outside::DiskStatus;
-pub use render::{name_label, tab_dot};
+pub use render::{TAB_DOT, name_label, tab_dot};
 
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
 use crate::{html, theme, timing};
