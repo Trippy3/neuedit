@@ -12,7 +12,14 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 1 ] || { echo "usage: $0 WORKDIR [GROUP...]" >&2; exit 2; }
 mkdir -p "$1" && work=$(cd "$1" && pwd) || exit 2
 shift
-if [ $# -gt 0 ]; then groups=("$@"); else mapfile -t groups < <(python3 -I "$here/smoke.py" --list); fi
+if [ $# -gt 0 ]; then
+    groups=("$@")
+else
+    # Not in a process substitution, which would hide a failure: no groups, and so no failures.
+    listing=$(python3 -I "$here/smoke.py" --list) && [ -n "$listing" ] ||
+        { echo "cannot list the groups of smoke.py" >&2; exit 1; }
+    mapfile -t groups <<< "$listing"
+fi
 wm=${NE_TEST_WM:-fluxbox}
 command -v "${wm%% *}" > /dev/null || { echo "no window manager: $wm" >&2; exit 2; }
 
@@ -36,11 +43,19 @@ for group in "${groups[@]}"; do
     run_group "$group" & jobs[$group]=$!
     sleep 0.3 # xvfb-run -a looks for a free display number: not two at the same moment
 done
-failed=0
+failed=0 passed=0 checks=0
 for group in "${groups[@]}"; do
     wait "${jobs[$group]}"; code=$?
     grep -E '^FAIL|^Traceback|^\w*Error' "$work/$group.log"
-    echo "$group: $(grep -E '^[0-9]+/[0-9]+ passed$' "$work/$group.log" || echo stopped) (exit $code)"
+    result=$(grep -oE '^[0-9]+/[0-9]+ passed$' "$work/$group.log" || echo stopped)
+    echo "$group: $result (exit $code)"
+    # A group that stopped, or checked nothing, has failed too.
+    if [[ $result =~ ^([0-9]+)/([0-9]+) ]] && [ "${BASH_REMATCH[2]}" -gt 0 ]; then
+        passed=$((passed + BASH_REMATCH[1])) checks=$((checks + BASH_REMATCH[2]))
+    else
+        failed=1
+    fi
     [ $code -eq 0 ] || failed=1
 done
+echo "all: $passed/$checks passed in ${#groups[@]} groups"
 exit $failed

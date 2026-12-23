@@ -32,9 +32,16 @@ Code, comments and commit messages are in English; the user interface and the do
 
 ## Tests that need a screen
 
-These are not run in CI. They are run before a pull request is merged,
-not for every commit: `smoke-parallel.sh` for any change to the app, the others when input or
-prompts change. Build with `cargo build --release` first.
+These are not run in CI. Build with `cargo build --release` first, and choose by what changed:
+
+| What changed | What to run |
+|---|---|
+| Colors, spacing, text sizes | A look at the screen, in Light and Dark |
+| Prompts, the order of their buttons | `tools/prompts/run.sh`, `tools/ime/run.sh n-ask.b` |
+| Tabs, focus, moving tabs | `tools/ime/run.sh detach gap.b nofocus.b` |
+| Saving, changes by other programs | The groups of `smoke-parallel.sh` for it |
+| Japanese input, `vendor/` | All of `tools/ime/run.sh` |
+| Any change to the app, once before its pull request is merged | All of `smoke-parallel.sh` |
 
 | Command | What it checks |
 |---|---|
