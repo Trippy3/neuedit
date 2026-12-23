@@ -1,0 +1,58 @@
+# Contributing
+
+Issues and pull requests are welcome in English or Japanese（日本語でどうぞ）. Neu Edit is
+maintained by one person in their spare time, so an answer may take a while.
+
+**Please open an issue before a large change.** Neu Edit is for reading files and editing
+them lightly; language servers, completion and the like are out of scope.
+[docs/design.md](docs/design.md) (Japanese) says what has been decided and why.
+
+## Making a change
+
+1. Branch from `main`.
+2. Add a test for what you fix or add. What does not need a window belongs in `ne-core`, where it is easy to test.
+3. Run what CI runs:
+
+   ```bash
+   cargo fmt --all --check
+   cargo clippy --workspace --all-targets --locked -- -D warnings
+   cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
+   cargo test --workspace --locked
+   cargo build -p neuedit --no-default-features --locked
+   python3 tools/check_vendor.py
+   tools/ime/unit.sh
+   cargo deny check    # cargo install cargo-deny
+   ```
+
+4. Open a pull request. Say what you changed, why, and how you tried it.
+
+Code, comments and commit messages are in English; the user interface and the documents in
+`docs/` are in Japanese. Commit subjects start with a type: `feat:`, `fix:`, `refactor:`,
+`docs:`, `test:`, `perf:`, `ci:` or `chore:`.
+
+## Tests that need a screen
+
+These are not run in CI. They are run before a release, and when input, tabs, saving or
+closing change. Build with `cargo build --release` first.
+
+| Command | What it checks |
+|---|---|
+| `python3 -I tools/smoke.py WORKDIR` | Opening, saving, tabs, prompts, HTML. Works in a new folder inside `WORKDIR`. Takes the keyboard for about 5 minutes |
+| `tools/ime/run.sh` | Japanese input, in a private X server ([tools/ime/README.md](tools/ime/README.md)) |
+| `tools/prompts/run.sh` | Prompts opened again and again under OpenGL |
+
+## The vendored crate
+
+`vendor/gpui-fast-linux` is a published crate with our changes to Japanese input. Read
+[vendor/README.md](vendor/README.md) before touching it, and offer fixes upstream where you can.
+
+## AI tools
+
+Neu Edit is developed with the help of AI coding tools, and you may use them too. You are
+responsible for what you submit: read it, understand it and try it before opening a pull
+request.
+
+## License
+
+Contributions are accepted under the [Apache License 2.0](LICENSE), as its section 5 says.
+There is no contributor agreement to sign.

@@ -16,7 +16,7 @@ IBus、fcitx5 と Mozc で、日本語入力の途中にクリックやタブの
 - 入力メソッドの応答を待っているキー（Delete など）が、後から選んだタブの本文を変える
 - 打った直後に別のウィンドウへ移ると、入力メソッドが処理中のキーが失われる
 
-調査と設計の記録は `docs/investigations/2026-12-22-ime-click-stage-c.md` と `2026-12-23-ime-click-stage-d.md` にある。
+設計は [docs/ime.md](../docs/ime.md) にまとめた。
 
 ### 変更したところ
 

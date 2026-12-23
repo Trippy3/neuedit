@@ -1,0 +1,101 @@
+# Neu Edit
+
+[日本語](README.ja.md)
+
+Open, read and lightly edit the files an AI agent leaves behind.
+
+Coding agents produce Markdown notes, HTML reports and config files. Neu Edit opens them
+from the terminal, shows them rendered, and lets you fix a line and go back to work. It
+does not try to replace your code editor.
+
+```bash
+neuedit report.html notes.md .env
+```
+
+- **Reads well.** Markdown with tables, code highlighting, Mermaid diagrams and local images; HTML with its own styles and scripts.
+- **One key to the source.** `Ctrl+E` switches between the rendered view and the source, and scrolls to what you were reading, so there is less to search for.
+- **Made for Japanese.** Text layout and input were built and tested with Japanese, using IBus and fcitx5 with Mozc.
+- **Restricted HTML.** A page's JavaScript runs, but requests to the network are blocked, and it can load only files used for display, such as images and styles, from its own folder and below. External links you click open in your default browser.
+- **Follows the agent.** A file changed on disk reloads by itself. If you have unsaved edits, they stay, and you are asked before anything is overwritten.
+
+> **Status:** early development. There is no release yet, and anything may change before 1.0.
+> The user interface is in Japanese only.
+
+## Platforms
+
+Linux on X11, or on Wayland through XWayland. Developed on Ubuntu 22.04 with GNOME. The
+code is meant to work on macOS too, but this has not been tried.
+
+## Build
+
+You need [Rust](https://rustup.rs) (the right version is installed by itself) and, on
+Ubuntu 22.04 or 24.04:
+
+```bash
+sudo apt install build-essential pkg-config \
+  libfontconfig-dev libwebkit2gtk-4.1-dev \
+  libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+```
+
+Then:
+
+```bash
+git clone https://github.com/Trippy3/neuedit
+cd neuedit
+cargo install --path crates/neuedit --locked
+```
+
+The command is `neuedit`. For something shorter, add an alias to your shell:
+
+```bash
+alias ne=neuedit
+```
+
+## Use
+
+```text
+neuedit [--light | --dark] [--] FILE...
+```
+
+Files open as tabs in one window. Starting `neuedit` again adds tabs to the window that is
+already open.
+
+| Key | Action |
+|---|---|
+| `Ctrl+E` | Switch between the rendered view and the source |
+| `Ctrl+S` | Save |
+| `Ctrl+W` | Close the tab |
+| `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (also `Ctrl+PageDown`, `Ctrl+PageUp`) |
+| `Ctrl+Shift+N` | Move the tab to a window of its own (or drag it out) |
+| `Ctrl+Shift+T` | Switch between Solarized Light and Dark |
+
+The rendered view of Markdown shows your unsaved edits. The rendered view of HTML shows the
+file as last loaded or saved: press `Ctrl+S` to see your edits.
+
+Settings are read from `~/.config/neuedit/config.toml`:
+
+```toml
+theme = "dark"       # "light" (default) or "dark"
+window = "windows"   # "tabs" (default) or "windows": one window per file
+```
+
+## Limits
+
+- UTF-8 only. Other encodings are refused rather than damaged. Byte order marks and line endings are kept as they were.
+- Files over 10 MB do not open yet.
+- Images from the web are not loaded in Markdown.
+- With fcitx5, a tab moved to a new window starts with Japanese input turned off.
+
+Planned: a folder tree, opening files by fuzzy search, an outline, and search in the text.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in
+[SECURITY.md](SECURITY.md).
+
+## License
+
+[Apache-2.0](LICENSE). Neu Edit is built on [GPUI](https://github.com/zed-industries/gpui),
+[GPUI Fast](https://github.com/longbridge/gpui-fast) and
+[GPUI Kit](https://github.com/longbridge/gpui-kit). Material from other projects in this
+repository is listed in [THIRD_PARTY.md](THIRD_PARTY.md).

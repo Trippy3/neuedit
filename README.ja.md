@@ -1,0 +1,90 @@
+# Neu Edit
+
+[English](README.md)
+
+AI エージェントが作ったファイルを、すぐに開いて読み、少しだけ直すための道具です。
+
+AI エージェントと開発していると、Markdown のメモ、HTML のレポート、設定ファイルが次々にできます。Neu Edit はそれらをターミナルから開き、読みやすい形で表示します。気になった行を直したら、すぐ元の作業に戻れます。コードエディターの代わりを目指すものではありません。
+
+```bash
+neuedit report.html notes.md .env
+```
+
+- **そのまま読める：** Markdown は表、コードの色分け、Mermaid の図、手元の画像まで表示します。HTML はページ自身のスタイルとスクリプトで表示します
+- **ソースへはキー 1 つ：** `Ctrl+E` で閲覧とソースを切り替えます。読んでいた箇所に合わせてスクロールするので、直したい行を探し直す手間が減ります
+- **日本語を前提に作成：** 日本語の表示と入力を、IBus と fcitx5 の Mozc で試験しています
+- **HTML の通信を制限：** ページの JavaScript を動かしながら、外部への通信を止めます。読み込める手元のファイルは、同じフォルダー以下にある画像やスタイルなど、表示に使う種類だけです。クリックした外部リンクは、既定のブラウザーで開きます
+- **エージェントの書き換えに追従：** ファイルが変わると自動で読み直します。未保存の編集があれば残し、上書きする前に確認します
+
+> **開発の初期段階です。** まだリリースはなく、1.0 までは仕様が変わることがあります。
+
+## 対応環境
+
+Linux の X11 と、Wayland 上の XWayland で動きます。開発には Ubuntu 22.04 の GNOME を使っています。macOS でも動くように書いていますが、まだ試していません。
+
+## ビルド
+
+[Rust](https://rustup.rs) が必要です（合った版は自動で入ります）。Ubuntu 22.04 と 24.04 では、次のライブラリも入れてください。
+
+```bash
+sudo apt install build-essential pkg-config \
+  libfontconfig-dev libwebkit2gtk-4.1-dev \
+  libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+```
+
+続けてビルドします。
+
+```bash
+git clone https://github.com/Trippy3/neuedit
+cd neuedit
+cargo install --path crates/neuedit --locked
+```
+
+コマンド名は `neuedit` です。短くしたいときは、シェルに別名を設定してください。
+
+```bash
+alias ne=neuedit
+```
+
+## 使い方
+
+```text
+neuedit [--light | --dark] [--] FILE...
+```
+
+ファイルは 1 つのウィンドウのタブとして開きます。もう一度 `neuedit` を実行すると、開いているウィンドウにタブが増えます。
+
+| キー | 動作 |
+|---|---|
+| `Ctrl+E` | 閲覧とソースを切り替える |
+| `Ctrl+S` | 保存する |
+| `Ctrl+W` | タブを閉じる |
+| `Ctrl+Tab`、`Ctrl+Shift+Tab` | 次のタブ、前のタブ（`Ctrl+PageDown`、`Ctrl+PageUp` でも可） |
+| `Ctrl+Shift+N` | タブを新しいウィンドウに移す（ドラッグでも可） |
+| `Ctrl+Shift+T` | Solarized の Light と Dark を切り替える |
+
+Markdown の閲覧には、編集中の内容がそのまま出ます。HTML の閲覧に出るのは、最後に読み込んだか保存した内容です。編集を反映するには、`Ctrl+S` で保存してください。
+
+設定は `~/.config/neuedit/config.toml` に書きます。
+
+```toml
+theme = "dark"       # "light"（既定）か "dark"
+window = "windows"   # "tabs"（既定）か "windows"（1 ファイル 1 ウィンドウ）
+```
+
+## できないこと
+
+- 文字コードは UTF-8 だけです。ほかの文字コードのファイルは、壊さないように開きません。BOM と改行コードは元のまま保ちます
+- 10 MB を超えるファイルは、まだ開けません
+- Markdown の中の、Web 上の画像は読み込みません
+- fcitx5 では、新しいウィンドウに移したタブの日本語入力がオフで始まります
+
+今後は、フォルダーツリー、あいまい検索でのファイル選択、目次、本文の検索を加える予定です。
+
+## 開発に参加する
+
+[CONTRIBUTING.md](CONTRIBUTING.md) を見てください。日本語の Issue と Pull Request も歓迎します。脆弱性の報告方法は [SECURITY.md](SECURITY.md) にあります。
+
+## ライセンス
+
+[Apache-2.0](LICENSE) です。[GPUI](https://github.com/zed-industries/gpui)、[GPUI Fast](https://github.com/longbridge/gpui-fast)、[GPUI Kit](https://github.com/longbridge/gpui-kit) を土台にしています。リポジトリに含まれるほかのプロジェクトの成果物は [THIRD_PARTY.md](THIRD_PARTY.md) にまとめました。
