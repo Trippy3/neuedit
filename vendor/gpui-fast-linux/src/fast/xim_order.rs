@@ -8,7 +8,9 @@
 //! the key tells that later, and dropping it would lose input. So a press
 //! waits until the keys before it are done with, and what follows the press
 //! waits behind it. So does what else may move the focus: a request to close a
-//! window, and what the app does on its own (`fast::input_order`).
+//! window, and what the app does on its own (`fast::input_order`). So does the
+//! focus moving to another window: `FocusOut` ends the composition, and would
+//! lose the keys the input method has yet to add to it.
 //!
 //! A forwarded key is done with when it, or a later one, comes back. A press
 //! the input method took does not come back: IBus returns its release first and
@@ -32,8 +34,8 @@ pub(crate) const TRAILING: Duration = Duration::from_millis(50);
 
 pub(crate) enum Held {
     Key(xproto::KeyPressEvent),
-    /// A button press or a request to close a window, or a pointer event after
-    /// something held that is no key.
+    /// A button press, a change of the focus or a request to close a window, or
+    /// a pointer event after something held that is no key.
     Event(Event),
     /// What the app does in the order of the input (`fast::input_order`).
     Call(Box<dyn FnOnce()>),

@@ -52,6 +52,8 @@ pub struct Workspace {
     /// The document whose tab is being dragged (`detach`). Cleared by any release inside
     /// the window, so it never outlives its drag.
     dragging: Option<Entity<DocumentView>>,
+    /// The tab this window was opened for, until it is here (`detach`).
+    arriving: Option<detach::Arriving>,
 }
 
 impl Workspace {
@@ -63,6 +65,7 @@ impl Workspace {
             close_state: CloseState::Idle,
             prompts: 0,
             dragging: None,
+            arriving: None,
         }
     }
 

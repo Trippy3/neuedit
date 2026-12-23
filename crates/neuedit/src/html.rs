@@ -45,7 +45,8 @@ impl PageBytes {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = bytes.into();
     }
 
-    fn get(&self) -> Arc<[u8]> {
+    /// What is served now.
+    pub fn get(&self) -> Arc<[u8]> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

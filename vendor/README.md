@@ -14,6 +14,7 @@ IBus、fcitx5 と Mozc で、日本語入力の途中にクリックやタブの
 
 - 変換中の文字がクリックした位置に重ねて入る。別のタブやウィンドウに入る。または消える
 - 入力メソッドの応答を待っているキー（Delete など）が、後から選んだタブの本文を変える
+- 打った直後に別のウィンドウへ移ると、入力メソッドが処理中のキーが失われる
 
 調査と設計の記録は `docs/investigations/2026-12-22-ime-click-stage-c.md` と `2026-12-23-ime-click-stage-d.md` にある。
 
@@ -22,7 +23,7 @@ IBus、fcitx5 と Mozc で、日本語入力の途中にクリックやタブの
 | ファイル（`src/`） | 内容 |
 |---|---|
 | `fast/xim.rs` | 入力コンテキストとウィンドウの対応、変換中に離れたときの処理 |
-| `fast/xim_order.rs`（追加） | キー、クリック、閉じる要求、アプリの処理を、入力した順に進める |
+| `fast/xim_order.rs`（追加） | キー、クリック、フォーカスの移動、閉じる要求、アプリの処理を、入力した順に進める |
 | `fast/left_composition.rs`（追加） | 離れた後に届く確定を、元の文書に残した文字と照合する |
 | `fast/input_order.rs`（追加） | アプリ向けの関数 `after_input` と `leave_composition` |
 | `linux/x11/{client,window,xim_handler}.rs`、`fast/mod.rs`、`gpui_platform_linux.rs` | 上の処理を呼び出す行 |

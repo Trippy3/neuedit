@@ -7,7 +7,10 @@ Steps: an X key name or combination (`Control_L+z`); `@SPOT` clicks (`@other:SPO
 other window); `~SECONDS` waits; `!STOP`, `!CONT` and `!KILL` signal the XIM server of the
 case's own session; `!open:NAME` runs `ne NAME.txt` as another process, without waiting for
 it; `!close` asks the window to close, as its close button does; `!focus:NAME` moves the
-focus to that file's window; `!undoN` saves and notes the text.
+focus to that file's window; `!undoN` saves and notes the text. For a tab being moved:
+`!tonew` moves the focus to the new window and `!away` to no window; `!stopapp` and
+`!contapp` stop the app and let it go on. `!outside:TEXT` writes sample.txt as another
+program does. `!disk:NAME=TEXT` checks what the file holds now, before the last saves.
 """
 
 W, V, L = "赤坂", "赤坂駅", "赤坂見附駅"
@@ -16,8 +19,10 @@ SAMPLE, OTHER, THIRD = "sample.txt", "other.txt", "third.txt"
 
 
 class Case:
-    def __init__(self, steps, want, doc="ABCDE", im="mozc", layout="one"):
+    def __init__(self, steps, want, doc="ABCDE", im="mozc", layout="one", moves=True, focuses=True):
         self.steps, self.want, self.doc, self.im, self.layout = steps, want, doc, im, layout
+        self.moves = moves  # `detach`: whether the tab gets its window
+        self.focuses = focuses  # `detach`: whether the window manager gives that window the focus
 
 
 def one(steps, want, **more):
@@ -184,13 +189,90 @@ WINDOWS = {
     "winstop": windows("Tab !STOP @end @other:far ~.1 !CONT ~.4 x Return", W + "ABCDE", "SECONDｘ"),
     "winhold": windows("Tab !STOP @end @other:far x !CONT ~.4 Return", W + "ABCDE", "SECONDｘ"),
     "winlate": windows("Tab !STOP @end @other:far ~.1 !CONT ~.5", "アカサカABCDE", im="other"),
+    # The focus moves while the input method has keys of the composition: they stay in it.
+    "wintyping": windows("Tab Return a i u e o !focus:other ~.4 x Return", W + "あいうえおABCDE", "ｘSECOND"),
     "winopen": windows("Tab !open:other ~.6", W + "ABCDE"),
     "winopenq": windows(_Q + "Delete !open:other !CONT ~.6", W + "ABCDE"),
 }
 
+# The tab moves into a window of its own (Control+Shift+N) with keys still on their way; needs
+# a window manager, which gives the new window the focus. While text is being composed the tab
+# stays: a key the input method takes up (`charq`, `fchar`) starts that.
+_NEW = "Control_L+Shift_L+n"
+_OFF = "Tab Return Zenkaku_Hankaku ~.3"
+
+
+def detach(steps, sample, **more):
+    return Case(steps, {SAMPLE: sample, OTHER: "SECOND"}, layout="detach", **more)
+
+
+DETACH = {
+    "d-plain": detach(f"Tab Return ~.2 {_NEW} ~1 x Return", W + "ｘABCDE"),
+    "d-left": detach(f"Tab @end {_NEW} ~1 x Return", W + "ABCDEｘ"),
+    **{f"d-{name}": detach(f"{keys} {_NEW} !CONT ~1.2", soon)
+       for name, (keys, soon, _) in _KEYS.items() if "char" not in name},
+    **{f"d-{name}L": detach(f"{keys} {_NEW} ~1.2 !CONT ~1.2", late or soon)
+       for name, (keys, soon, late) in _KEYS.items() if name != "fchar"},
+    "d-charq": detach(f"{_Q}x {_NEW} !CONT ~1.2 Return ~.3", W + "ABCDEｘ", moves=False),
+    "d-fchar": detach(f"{_F}x {_NEW} !CONT ~1.2 Return ~.3", "ｘ" + W + "ABCDE", moves=False),
+    "d-fcharL": detach(f"{_F}x {_NEW} ~1.2 !CONT ~1.2 Return ~.3", "ｘ" + W + "ABCDE", moves=False),
+    # Typed while the window is being made, and as it gets the keyboard: all in the document
+    # that moves, in order, and nothing in the one left behind.
+    "d-during": detach(f"Tab Return ~.2 {_NEW} a i u e o a i u e o ~.8 Zenkaku_Hankaku ~.4",
+                       W + "あいうえおあいうえおABCDE"),
+    "d-offduring": detach(f"{_OFF} {_NEW} a i u e o a i u e o ~1.2", W + "aiueoaiueoABCDE"),
+}
+
+# One key so many milliseconds after Control+Shift+N, and one when the move is long over: the
+# caret must have gone along, also where the text around it does not tell where it was (an `a`
+# typed before an `a`). To be run as `gap.b`.
+GAP = {"g-close": detach(f"{_OFF} {_NEW} !close a ~1.2", W + "aABCDE")}
+for _ms in (0, 10, 20, 30, 40, 50, 60, 80, 100, 150):
+    _moving = f"{_OFF} {_NEW} ~{_ms / 1000}"
+    GAP[f"g-type{_ms}"] = detach(f"{_moving} a ~.6 b ~.4", W + "ababc", doc="abc")
+    GAP[f"g-bs{_ms}"] = detach(f"{_moving} a ~.6 BackSpace ~.4", W + "abc", doc="abc")
+    GAP[f"g-mix{_ms}"] = detach(f"{_moving} a Left BackSpace b ~.6 c ~.4", "赤bcaabc", doc="abc")
+    # The save in the middle is the document's, and saves what was typed before it.
+    GAP[f"g-save{_ms}"] = detach(
+        f"{_moving} x Control_L+s y ~.6 !disk:sample={W}xABCDE !disk:other=SECOND z ~.4", W + "xyzABCDE")
+
+# The new window is not given the keyboard: the tab stays, and what is typed goes on into it,
+# also past the end of the wait. To be run as `nofocus.b`.
+_LONG = " ~.12 ".join("abcdefghijklmno")
+_KANA = " ~.12 ".join("aiueoaiueoaiueo")
+
+
+def nofocus(steps, sample, **more):
+    return detach(steps, sample, **{"focuses": False, "moves": False, **more})
+
+
+NOFOCUS = {
+    "n-burst": nofocus(f"{_OFF} {_NEW} a b c ~1.6", W + "abcABCDE"),
+    "n-slow": nofocus(f"{_OFF} {_NEW} {_LONG} ~.5", W + "abcdefghijklmnoABCDE"),
+    "n-save": nofocus(
+        f"{_OFF} {_NEW} {_LONG} Control_L+s ~.5 !disk:other=SECOND !disk:sample={W}abcdefghijklmnoABCDE",
+        W + "abcdefghijklmnoABCDE"),
+    # A composition goes on too.
+    "n-kana": nofocus(f"Tab Return ~.2 {_NEW} {_KANA} ~.5 Return ~.3", W + "あいうえお" * 3 + "ABCDE"),
+    "n-again": nofocus(f"{_OFF} {_NEW} a ~1.6 {_NEW} b ~1.6 c ~.3", W + "abcABCDE"),
+    # The user is in another program when the wait ends.
+    "n-away": nofocus(f"{_OFF} {_NEW} a ~.3 !away ~1.4", W + "aABCDE"),
+    # The keyboard comes late, but it comes.
+    "n-late": nofocus(f"{_OFF} {_NEW} a ~.5 !tonew b ~1.4 c ~.3", W + "abcABCDE", moves=True),
+    # The app stands still for longer than the wait while it is given the keyboard.
+    **{f"n-stall{ms}": nofocus(f"{_OFF} {_NEW} ~{ms / 1000} !stopapp a b ~1.6 !contapp ~1 c ~.3",
+                               W + "abcABCDE", focuses=True, moves=True)
+       for ms in (30, 60, 90, 120, 200)},
+    # Another program changed the file, and it is asked about during the move.
+    "n-ask": nofocus(
+        f"{_OFF} !outside:EXTERNAL ~.25 {_NEW} ~.02 Control_L+s ~.8 Escape ~.2 x ~.3 !disk:sample=EXTERNAL "
+        "Control_L+s ~.4 Tab ~.2 Return ~.4", W + "xABCDE", focuses=True),
+}
+
 GROUPS = {
     "same": SAME, "fake": FAKE, "stalled": STALL, "tabs": TABS, "held": HELD, "open": OPEN,
-    "closing": CLOSE, "windows": WINDOWS,
+    "closing": CLOSE, "windows": WINDOWS, "detach": DETACH, "gap": GAP,
+    "nofocus": NOFOCUS,
 }
 CASES = {name: case for group in GROUPS.values() for name, case in group.items()}
 assert not GROUPS.keys() & CASES.keys(), "a group is named like a case"

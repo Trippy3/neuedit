@@ -578,8 +578,9 @@ pub(crate) fn takes_back(handler: &mut XimHandler, ic: u16, key: &xproto::KeyPre
     !(is_press(key) && contexts.is_retired(ic))
 }
 
-/// `xim_handle_event`: takes keys, and button presses and requests to close a
-/// window with what follows them, to handle or forward them in order. Returns any other event.
+/// `xim_handle_event`: takes keys, and button presses, changes of the focus and
+/// requests to close a window with what follows them, to handle or forward them
+/// in order. Returns any other event.
 pub(crate) fn hold(client: &X11Client, event: Event) -> Option<Event> {
     {
         let mut state = client.0.borrow_mut();
@@ -590,7 +591,9 @@ pub(crate) fn hold(client: &X11Client, event: Event) -> Option<Event> {
         let order = &mut handler.fast_contexts.order;
         let held = match event {
             Event::KeyPress(key) | Event::KeyRelease(key) => Held::Key(key),
-            Event::XinputButtonPress(_) => Held::Event(event),
+            Event::XinputButtonPress(_) | Event::FocusIn(_) | Event::FocusOut(_) => {
+                Held::Event(event)
+            }
             Event::ClientMessage(message) if message.data.as_data32()[0] == close => {
                 Held::Event(event)
             }

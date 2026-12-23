@@ -5,14 +5,24 @@
 //! button's release, wherever it happens (X11 and macOS give the release to the window
 //! the press was in), so a release outside the window is where the tab goes.
 //!
-//! The document is carried, not moved (`document_view::carry`): the new window makes
-//! its view again from the state taken as it is built, and only once it is open does
-//! the tab leave this window; if any part of it cannot be made there (its page), it
-//! stays, edits and all, and the user is told. Until then this window does not close, take files or
-//! move another tab (`CloseState::Moving`).
+//! The document is carried, not moved (`document_view::carry`): its view is made again in
+//! the new window. At any moment only one of the two can be edited:
+//!
+//! 1. The new window opens without the document ([`Arriving`]), but with its page made.
+//!    Until the window system gives it the keyboard, keys still go to the document here,
+//!    as they do before any move.
+//! 2. It is told so in the order of the input (`vendor/README.md`): the keys before that
+//!    are done with, here, and those after it wait. There [`Workspace::receive`] takes the
+//!    document's state and makes its view, and only then does the tab leave this window.
+//! 3. The keys that waited go to the document there.
+//!
+//! Nothing else moves the tab. If the new window is not given the keyboard
+//! ([`KEYBOARD_WAITS`]), the user is still typing here, and with the tab gone the rest
+//! would go to the document next to it. Then, or if the document cannot be made there (its
+//! page), or this window has come to ask something, the tab stays, edits and all, and the
+//! new window goes. Until then neither window closes, takes files or moves another tab
+//! (`CloseState::Moving`).
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
@@ -21,7 +31,7 @@ use gpui_kit::*;
 use super::close::CloseState;
 use super::{Workspace, open, window_title};
 use crate::actions::MoveToNewWindow;
-use crate::document_view::DocumentView;
+use crate::document_view::{Carried, DocumentView, NewPage};
 use crate::html::PageScroll;
 use crate::input_order;
 
@@ -31,6 +41,10 @@ const CASCADE: Pixels = px(32.);
 const GRAB: Point<Pixels> = point(px(80.), px(16.));
 /// How long to wait for a page to say where it is scrolled to.
 const PAGE_SCROLL_WAIT: Duration = Duration::from_millis(300);
+/// How long the new window waits for the keyboard before the tab stays where it is: so many
+/// times so long. In parts, for the app to read its events in between: after a stall, one
+/// long wait could be over before the keyboard, given long ago, is noticed.
+const KEYBOARD_WAITS: (usize, Duration) = (10, Duration::from_millis(100));
 
 /// A tab being dragged.
 #[derive(Clone)]
@@ -142,6 +156,14 @@ impl Workspace {
         }
         self.close_state = CloseState::Moving;
         let bounds = Bounds::new(origin, window.bounds().size);
+        let title = {
+            let document = document.read(cx);
+            window_title(
+                Some(document.path()),
+                document.is_dirty(),
+                document.disk_status(),
+            )
+        };
         let scroll = document.read(cx).page_scroll(cx);
         cx.spawn_in(window, async move |this, cx| {
             let limit = cx.background_executor().timer(PAGE_SCROLL_WAIT);
@@ -149,83 +171,187 @@ impl Workspace {
                 futures::future::Either::Left((Ok(scroll), _)) => scroll,
                 _ => None,
             };
-            let built = Rc::new(RefCell::new(Built::NotCarried));
-            // Keys typed meanwhile, and still with the input method, belong to the document:
-            // it is carried with them, rather than leaving them to the tab shown next.
-            let opening = {
-                let (document, built, mut cx) = (document.clone(), built.clone(), cx.clone());
-                input_order::after_input(move || {
-                    cx.update(|_, cx| open_carried(document, scroll, bounds, built, cx))
-                })
-                .await
+            let from = Source {
+                document,
+                window: cx.window_handle(),
+                workspace: this.clone(),
             };
-            let opened = match opening.flatten() {
+            let opening = cx.update(|_, cx| {
+                open::open_window_with(bounds, title, cx, move |workspace, window, cx| {
+                    workspace.expect_tab(from, scroll, window, cx);
+                })
+            });
+            let opened = match opening {
                 Ok(opening) => opening.await,
                 Err(error) => Err(error),
             };
-            let built = built.replace(Built::NotCarried);
-            match (&opened, &built) {
-                (Ok(_), Built::Moved) => {}
-                (Ok((handle, _)), _) => {
-                    // Nothing was moved into it.
-                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+            match opened {
+                Ok((window, workspace)) => {
+                    let (times, wait) = KEYBOARD_WAITS;
+                    for _ in 0..times {
+                        cx.background_executor().timer(wait).await;
+                    }
+                    let mut cx = (**cx).clone();
+                    let workspace = workspace.downgrade();
+                    let given_up =
+                        input_order::after_input(move || give_up(window, &workspace, &mut cx));
+                    // An error means that the app is quitting.
+                    let _ = given_up.await;
                 }
-                (Err(error), _) => eprintln!("cannot open a window for the tab: {error:#}"),
+                Err(error) => {
+                    eprintln!("cannot open a window for the tab: {error:#}");
+                    let _ = this.update(cx, |this, _| this.close_state = CloseState::Idle);
+                }
             }
-            let moved = opened.is_ok() && matches!(built, Built::Moved);
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.close_state = CloseState::Idle;
-                if moved {
-                    this.remove_document(&document, window, cx);
-                } else if let Built::PageFailed(reason) = &built {
-                    document.update(cx, |document, cx| {
-                        document.report_not_moved(reason, window, cx)
-                    });
-                }
-            });
         })
         .detach();
     }
-}
 
-/// What building the new window made of the document.
-enum Built {
-    /// It moved: the new window holds it.
-    Moved,
-    /// It could not be carried as the window was built (text came to be composed).
-    NotCarried,
-    /// Its page could not be made in the new window, for this reason.
-    PageFailed(String),
-}
+    /// This new window is for the tab `from`: make its page here, and receive the tab
+    /// when this window gets the keyboard.
+    fn expect_tab(
+        &mut self,
+        from: Source,
+        scroll: Option<PageScroll>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_state = CloseState::Moving;
+        let page = NewPage::make(from.document.read(cx).page_source(), window, cx);
+        let keyboard = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.receive(window, cx);
+            }
+        });
+        self.arriving = Some(Arriving {
+            from,
+            scroll,
+            page,
+            _keyboard: keyboard,
+        });
+    }
 
-/// Open a window at `bounds` holding `document`, carried from its window as the new
-/// window is built; `built` tells what came of it. Only a document whose every part
-/// was made again there is put in it.
-fn open_carried(
-    document: Entity<DocumentView>,
-    scroll: Option<PageScroll>,
-    bounds: Bounds<Pixels>,
-    built: Rc<RefCell<Built>>,
-    cx: &mut App,
-) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Workspace>)>> {
-    let title = {
-        let document = document.read(cx);
-        window_title(
-            Some(document.path()),
-            document.is_dirty(),
-            document.disk_status(),
-        )
-    };
-    open::open_window_with(bounds, title, cx, move |workspace, window, cx| {
-        let Some(mut carried) = document.read(cx).carry(scroll, cx) else {
+    /// Take the tab this window was opened for out of its window, as it is now; nothing
+    /// happens if it is here already. If it cannot be made here it stays there, and this
+    /// window goes.
+    fn receive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Arriving {
+            from, scroll, page, ..
+        }) = self.arriving.take()
+        else {
             return;
         };
-        if let Err(error) = carried.make_page(window, cx) {
-            *built.borrow_mut() = Built::PageFailed(format!("{error:#}"));
-            return;
+        let received = page.map_err(NotMoved::PageFailed).and_then(|page| {
+            let mut carried = from.carry(scroll, cx)?;
+            carried
+                .take_page(page, window, cx)
+                .map_err(NotMoved::PageFailed)?;
+            Ok(carried)
+        });
+        match received {
+            Ok(carried) => {
+                let document = cx.new(|cx| DocumentView::adopt(carried, window, cx));
+                self.insert(document, window, cx);
+                self.close_state = CloseState::Idle;
+                from.tab_left(cx);
+            }
+            Err(reason) => {
+                from.tab_stays(reason, cx);
+                window.remove_window();
+            }
         }
-        let adopted = cx.new(|cx| DocumentView::adopt(carried, window, cx));
-        workspace.insert(adopted, window, cx);
-        *built.borrow_mut() = Built::Moved;
-    })
+    }
+}
+
+/// The tab a new window was opened for, which is still in its old window.
+pub(super) struct Arriving {
+    from: Source,
+    scroll: Option<PageScroll>,
+    /// The tab's page, made in the new window, or why it could not be.
+    page: anyhow::Result<Option<NewPage>>,
+    _keyboard: Subscription,
+}
+
+/// Why a tab stays in its window.
+enum NotMoved {
+    /// The window has gone, or is asking about something, or text is being composed there.
+    NotNow,
+    /// The new window was not given the keyboard.
+    NoKeyboard,
+    /// Its page could not be made in the new window.
+    PageFailed(anyhow::Error),
+}
+
+/// A tab that is moving, in the window it is in.
+struct Source {
+    document: Entity<DocumentView>,
+    window: AnyWindowHandle,
+    workspace: WeakEntity<Workspace>,
+}
+
+impl Source {
+    /// The document's state now, if it may still move.
+    fn carry(&self, scroll: Option<PageScroll>, cx: &App) -> Result<Carried, NotMoved> {
+        let workspace = self.workspace.upgrade().ok_or(NotMoved::NotNow)?;
+        let workspace = workspace.read(cx);
+        let is_here = workspace.tabs.position(|tab| tab.document == self.document);
+        if is_here.is_none() || workspace.prompts > 0 {
+            return Err(NotMoved::NotNow);
+        }
+        let document = self.document.read(cx);
+        document.carry(scroll, cx).ok_or(NotMoved::NotNow)
+    }
+
+    /// The document is in its new window: its tab leaves this one.
+    fn tab_left(&self, cx: &mut App) {
+        self.update(cx, |workspace, window, cx| {
+            workspace.remove_document(&self.document, window, cx);
+        });
+    }
+
+    /// The document stays here, for `reason`.
+    fn tab_stays(&self, reason: NotMoved, cx: &mut App) {
+        self.update(cx, |_, window, cx| match reason {
+            NotMoved::NotNow => {}
+            // Not a prompt: it would take the keys the user is typing.
+            NotMoved::NoKeyboard => {
+                eprintln!("the tab stays: its new window was not given the keyboard");
+            }
+            NotMoved::PageFailed(error) => self.document.update(cx, |document, cx| {
+                document.report_not_moved(&format!("{error:#}"), window, cx)
+            }),
+        });
+    }
+
+    /// The move is over: `end` it in this window, which may be closed again.
+    fn update(
+        &self,
+        cx: &mut App,
+        end: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>),
+    ) {
+        let ended = self.window.update(cx, |_, window, cx| {
+            self.workspace.update(cx, |workspace, cx| {
+                workspace.close_state = CloseState::Idle;
+                end(workspace, window, cx);
+            })
+        });
+        if let Err(error) = ended.flatten() {
+            eprintln!("the window of the moved tab is gone: {error:#}");
+        }
+    }
+}
+
+/// The new window `window` was not given the keyboard: its tab stays where it is, and this
+/// window goes. For an action in the order of the input: the keyboard may have come before
+/// it. Nothing happens if the tab is here already.
+fn give_up(window: AnyWindowHandle, workspace: &WeakEntity<Workspace>, cx: &mut AsyncApp) {
+    // An error means that the window is gone: it could not receive the tab.
+    let _ = window.update(cx, |_, window, cx| {
+        let arriving = workspace.update(cx, |workspace, _| workspace.arriving.take());
+        if let Ok(Some(Arriving { from, page, .. })) = arriving {
+            drop(page);
+            from.tab_stays(NotMoved::NoKeyboard, cx);
+            window.remove_window();
+        }
+    });
 }

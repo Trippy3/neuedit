@@ -103,7 +103,7 @@ def click(spot, pace):
     window = SAMPLE_WINDOW
     if ":" in spot:
         window, spot = other_window(), spot.split(":")[1]
-    left, top = origin(window) if CASE.layout == "windows" else ORIGIN
+    left, top = origin(window) if CASE.layout in ("windows", "detach") else ORIGIN
     mark("click " + spot)
 
     def move(at):
@@ -138,12 +138,19 @@ def find(title, limit=15):
         return bool(found)
 
     until(look, f"window {title!r}", limit)
+    # A window manager takes the window in first; until it shows, it cannot get the focus.
+    until(lambda: "IsViewable" in out("xwininfo", "-id", hex(found[0])), f"{title!r} to show")
     return found[0]
 
 
 def origin(window):
     info = out("xwininfo", "-id", hex(window))
     return [int(re.search(rf"Absolute upper-left {axis}:\s+(-?\d+)", info)[1]) for axis in "XY"]
+
+
+def opened():
+    tree = out("xwininfo", "-root", "-tree")
+    return [int(window, 16) for window in re.findall(r'(0x[0-9a-f]+) "[^"]* — Neu Edit"', tree)]
 
 
 def other_window():
@@ -226,6 +233,9 @@ def start_ibus():
 def start_window_manager():
     command = os.environ.get("NE_TEST_WM") or shutil.which("fluxbox")
     assert command, "set NE_TEST_WM"
+    if not CASE.focuses:
+        (HERE / ".fluxbox").mkdir()
+        (HERE / ".fluxbox/init").write_text("session.screen0.focusNewWindows: false\n")
     subprocess.Popen(shlex.split(command), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.5)
 
@@ -258,10 +268,12 @@ if CASE.layout == "windows":
     (HERE / "conf/neuedit").mkdir(parents=True)
     (HERE / "conf/neuedit/config.toml").write_text('window = "windows"')
     start_window_manager()
+if CASE.layout == "detach":
+    start_window_manager()
 app = subprocess.Popen([BINARY, *map(str, files)], stdout=open("app.log", "w"), stderr=subprocess.STDOUT)
 handed, notes, WINDOWS = [], {}, {}
 try:
-    if CASE.layout == "tabs":
+    if CASE.layout in ("tabs", "detach"):
         focus(find("other.txt — Neu Edit"), 0.8)
         keys("Control_L+Prior")
     SAMPLE_WINDOW = find("sample.txt — Neu Edit")
@@ -312,6 +324,23 @@ try:
         elif step.startswith("!focus:"):
             mark(step[1:])
             focus(WINDOWS[step[7:] + ".txt"], PACE)
+        elif step == "!tonew":
+            mark(step[1:])
+            (window,) = set(opened()) - {SAMPLE_WINDOW}
+            focus(window, PACE)
+        elif step == "!away":
+            mark(step[1:])
+            focus(0, PACE)
+        elif step in ("!stopapp", "!contapp"):
+            mark(step[1:])
+            app.send_signal(signal.SIGSTOP if step == "!stopapp" else signal.SIGCONT)
+        elif step.startswith("!outside:"):
+            mark("outside")
+            sample.write_text(step[9:])
+        elif step.startswith("!disk:"):
+            name, text = step[6:].split("=")
+            holds = (HERE / f"{name}.txt").read_text()
+            assert holds == text, f"{name}.txt holds {holds!r} here, not {text!r}"
         else:
             keys("Control_L+s")
             time.sleep(0.3)
@@ -323,6 +352,14 @@ try:
         for window in WINDOWS.values():
             focus(window, 0.2)
             keys("Control_L+s", 0.25)
+    elif CASE.layout == "detach" and app.poll() is None:
+        there = opened()
+        assert len(there) == (2 if CASE.moves else 1), f"windows: {len(there)}"
+        for window in there:
+            focus(window, 0.2)
+            for _ in CASE.want:
+                keys("Control_L+s", 0.3)
+                keys("Control_L+Next", 0.2)
     elif app.poll() is None:
         for _ in CASE.want:
             keys("Control_L+s", 0.3)
@@ -332,6 +369,7 @@ try:
     result = "NG-CRASHED" if crashed else "NG-REFUSED" if refused else verdict(CASE.want, got, notes)
     print("RESULT", RUN, result, *([notes] if notes else [got, "want", CASE.want]), flush=True)
 finally:
+    app.send_signal(signal.SIGCONT)
     for process in (app, *handed, *reversed(started)):
         process.terminate()
     app.wait(5)

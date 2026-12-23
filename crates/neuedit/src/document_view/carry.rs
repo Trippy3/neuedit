@@ -10,12 +10,14 @@
 //! - moved whole: the Markdown view, which belongs to no window, with its scroll;
 //! - made again: the editor, holding the unsaved text, with its cursor and scroll (not
 //!   its undo history, which the editor keeps to itself); the WebView, from the page's
-//!   bytes, scrolled where it was. The WebView is made first ([`Carried::make_page`]),
-//!   as it can fail: then the document does not move, and keeps its edits where it is;
+//!   bytes, scrolled where it was. The WebView is made first ([`NewPage`]), before the
+//!   state is taken: it takes a while, and can fail. Then the document does not move, and
+//!   keeps its edits where it is;
 //! - set up again: the watch, the subscriptions and the focus. The watch checks the
 //!   file once it is set up, so the status carried is brought up to date.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::text::TextViewState;
@@ -41,20 +43,79 @@ pub struct Carried {
     page: Option<html::PageBytes>,
     preview_from: Option<PathBuf>,
     page_scroll: Option<PageScroll>,
-    /// The page made in the new window ([`Carried::make_page`]).
+    /// The page made in the new window ([`Carried::take_page`]).
     preview: Option<html::Preview>,
 }
 
 impl Carried {
-    /// Make the page in `window`, the window the document moves into, before the
-    /// document is made there. A document without a page has nothing to make.
-    pub fn make_page(&mut self, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
-        let (Ok(_), Some(page), Some(file)) = (&self.opened, &self.page, &self.preview_from) else {
-            return Ok(());
+    /// Take `made`, the page made in `window` for this document, along. If the document
+    /// has come to show another page since, that one is made now.
+    pub fn take_page(
+        &mut self,
+        made: Option<NewPage>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> anyhow::Result<()> {
+        let source = page_source(&self.opened, &self.page, &self.preview_from);
+        let made = match (made, source) {
+            (Some(made), Some(source)) if made.shows(&source) => Some(made),
+            (_, source) => NewPage::make(source, window, cx)?,
         };
-        let dark = cx.theme().mode.is_dark();
-        self.preview = Some(html::build(file, page.clone(), dark, window, cx)?);
+        self.preview = made.map(|made| made.preview);
         Ok(())
+    }
+}
+
+/// The file a document's page is made from, and the page's bytes.
+pub struct PageSource {
+    file: PathBuf,
+    page: html::PageBytes,
+}
+
+/// A document's page, made in the window the document is about to move into.
+pub struct NewPage {
+    preview: html::Preview,
+    file: PathBuf,
+    bytes: Arc<[u8]>,
+}
+
+impl NewPage {
+    /// Make the page of `source` in `window`; a document without a page has none to make.
+    pub fn make(
+        source: Option<PageSource>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> anyhow::Result<Option<Self>> {
+        let Some(PageSource { file, page }) = source else {
+            return Ok(None);
+        };
+        let bytes = page.get();
+        let dark = cx.theme().mode.is_dark();
+        let preview = html::build(&file, page, dark, window, cx)?;
+        Ok(Some(Self {
+            preview,
+            file,
+            bytes,
+        }))
+    }
+
+    /// Whether this is still the page of `source`.
+    fn shows(&self, source: &PageSource) -> bool {
+        self.file == source.file && Arc::ptr_eq(&self.bytes, &source.page.get())
+    }
+}
+
+fn page_source(
+    opened: &Result<Opened, String>,
+    page: &Option<html::PageBytes>,
+    file: &Option<PathBuf>,
+) -> Option<PageSource> {
+    match (opened, page, file) {
+        (Ok(_), Some(page), Some(file)) => Some(PageSource {
+            file: file.clone(),
+            page: page.clone(),
+        }),
+        _ => None,
     }
 }
 
@@ -77,6 +138,11 @@ impl DocumentView {
                 receiver
             }
         }
+    }
+
+    /// What the document's page is to be made from in another window, if it shows one.
+    pub fn page_source(&self) -> Option<PageSource> {
+        page_source(&self.opened, &self.page, &self.preview_from)
     }
 
     /// Whether the document may move into another window now: not while text is being
@@ -118,7 +184,7 @@ impl DocumentView {
     }
 
     /// The document `carried` brought, shown in `window`, with the page made for it
-    /// there ([`Carried::make_page`]).
+    /// there ([`Carried::take_page`]).
     pub fn adopt(carried: Carried, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Carried {
             path,

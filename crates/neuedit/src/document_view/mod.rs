@@ -23,6 +23,7 @@ mod save;
 mod spot;
 mod status;
 
+pub use carry::{Carried, NewPage};
 pub use close::LOST_UNLESS_SAVED;
 pub use outside::DiskStatus;
 pub use render::{name_label, tab_dot};

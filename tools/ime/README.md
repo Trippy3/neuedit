@@ -31,13 +31,16 @@ tools/ime/unit.sh                  # vendor/gpui-fast-linux に加えた部品�
 | `open` | 同じ場面で、別の `ne` がファイルを渡してタブが切り替わる。変換中の場面も含む |
 | `closing` | ウィンドウの閉じるボタン |
 | `windows` | 2 つのウィンドウ（ウィンドウマネージャーが要る。`run.sh` の既定には入らない） |
+| `detach` | タブを新しいウィンドウに移す（Ctrl+Shift+N）。応答待ちのキーがある場合、移している間に打つ場合（同上） |
+| `gap` | 移し始めてから 0〜150 ms 後に 1 キー、移し終えてからもう 1 キー。途中の Ctrl+S で保存された内容と、閉じる要求が来た場合も。`gap.b` で動かす（同上） |
+| `nofocus` | 新しいウィンドウがフォーカスを得ない、遅れて得る、別のアプリに移る場合。移している間にアプリが固まる場合と、確認画面が出る場合も。`nofocus.b` で動かす（同上） |
 
 結果は `OK`、`OK-CARET`（文字は正しいが、カーソルがクリックした位置と違う。`.b` だけ）、`KNOWN`（`cases.KNOWN` に書いた既知の結果になった）、`NG`。既知の場面でも、違う結果、タイムアウト、異常終了、ファイルを開けなかった場合は失敗として扱う。
 
 ## 必要なもの
 
 - `xvfb`、`dbus-run-session`、`ibus`、`ibus-mozc`、`x11-utils`、`x11-xserver-utils`、Python の `psutil`
-- `windows` には `fluxbox`。インストールしていなければ `NE_TEST_WM` に起動コマンドを書く
+- `windows`、`detach`、`gap`、`nofocus` には `fluxbox`。インストールしていなければ `NE_TEST_WM` に起動コマンドを書く
 - fcitx5 で試すときは、`fcitx5` と `fcitx5-mozc` を展開した `usr` フォルダーを `NE_FCITX_ROOT` に書く。`fake` は IBus だけで動く
 
 候補の文字は Mozc の辞書による（IBus 1.5.26、Mozc 2.26.4220 で確認）。辞書が違うと、`tab3` と `shifttab` の期待値が合わないことがある。
