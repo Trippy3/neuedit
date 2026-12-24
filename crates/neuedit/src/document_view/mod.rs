@@ -17,6 +17,7 @@ use ne_core::shortcut::Shortcut;
 mod banner;
 mod carry;
 mod close;
+mod code_actions;
 mod outside;
 mod page_window;
 mod render;
