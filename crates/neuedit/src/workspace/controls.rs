@@ -2,8 +2,10 @@
 //! the theme. They share the tabs' line, as editors put a document's actions there.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
-use gpui_kit::component::{Icon, Selectable as _, Sizable as _, h_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ne_core::kind::Mode;
@@ -49,26 +51,23 @@ impl Workspace {
             .items_center()
             .when_some(switching, |this, document| {
                 let mode = document.read(cx).mode();
+                let segment = |name, icon, selected| {
+                    Tab::new()
+                        .icon(segment_icon(icon, selected))
+                        .aria_label(name)
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(tip(name, Shortcut::ToggleMode)).build(window, cx)
+                        })
+                };
                 this.child(
-                    ButtonGroup::new("mode")
+                    TabBar::new("mode")
+                        .segmented()
                         .small()
-                        .outline()
-                        .child(
-                            Button::new("view")
-                                .icon(segment_icon(IconName::BookOpen, mode == Mode::View))
-                                .tooltip(tip("閲覧", Shortcut::ToggleMode))
-                                .aria_selected(mode == Mode::View)
-                                .selected(mode == Mode::View),
-                        )
-                        .child(
-                            Button::new("source")
-                                .icon(segment_icon(IconName::CodeXml, mode == Mode::Source))
-                                .tooltip(tip("ソース", Shortcut::ToggleMode))
-                                .aria_selected(mode == Mode::Source)
-                                .selected(mode == Mode::Source),
-                        )
-                        .on_click(move |selected: &Vec<usize>, window, cx| {
-                            let mode = if selected.contains(&1) {
+                        .selected_index(usize::from(mode == Mode::Source))
+                        .child(segment("閲覧", IconName::BookOpen, mode == Mode::View))
+                        .child(segment("ソース", IconName::CodeXml, mode == Mode::Source))
+                        .on_click(move |index, window, cx| {
+                            let mode = if *index == 1 {
                                 Mode::Source
                             } else {
                                 Mode::View

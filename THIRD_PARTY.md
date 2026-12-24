@@ -15,7 +15,7 @@ downloads are not listed here; `deny.toml` says which licenses they may have.
 - **Where:** `crates/neuedit/assets/solarized.json`
 - **From:** `themes/solarized.json` of GPUI Kit, <https://github.com/longbridge/gpui-kit>
 - **License:** Apache-2.0, Copyright 2024 - 2026 Longbridge. The text is in `LICENSE`
-- **Changes:** none
+- **Changes:** `tab_bar.segmented.background` is set in both themes; `muted.foreground` of Light is darker
 
 The colors are the Solarized palette by Ethan Schoonover,
 <https://github.com/altercation/solarized>, under the MIT License:
