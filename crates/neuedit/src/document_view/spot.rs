@@ -56,6 +56,8 @@ pub(super) struct Spots {
     /// with the Markdown view's scroll handler, which counts the reader's scrolls.
     generation: Rc<Cell<u64>>,
     shown: Option<Shown>,
+    /// What waits for the page, to place it or the source. The next switch replaces it.
+    placing: Option<Task<()>>,
 }
 
 impl Spots {
@@ -153,7 +155,7 @@ impl DocumentView {
             Leaving::Page(asked) => {
                 // The page answers later; meanwhile the user may already be at work.
                 let before = self.editor_at(cx);
-                self.tasks.push(cx.spawn_in(window, async move |this, cx| {
+                self.spots.placing = Some(cx.spawn_in(window, async move |this, cx| {
                     let Ok(Some(page)) = asked.await else {
                         return;
                     };
@@ -204,7 +206,7 @@ impl DocumentView {
         })
     }
 
-    fn page_loads(&self) -> usize {
+    pub(super) fn page_loads(&self) -> usize {
         self.page_loads
             .as_ref()
             .map_or(0, |loads| loads.load(Ordering::SeqCst))
@@ -439,7 +441,7 @@ impl DocumentView {
             spot.offset as f64 / text.len() as f64
         };
         let loads = self.page_loads.clone();
-        self.tasks.push(cx.spawn(async move |this, cx| {
+        self.spots.placing = Some(cx.spawn(async move |this, cx| {
             if let (Some(before), Some(loads)) = (reloading, loads) {
                 wait_for_load(&loads, before, cx).await;
             }

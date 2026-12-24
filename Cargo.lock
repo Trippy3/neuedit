@@ -5241,6 +5241,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures",
+ "gdkx11",
  "gpui-fast-linux",
  "gpui-kit",
  "gpui-webview",
@@ -5253,6 +5254,7 @@ dependencies = [
  "serde_json",
  "webkit2gtk",
  "wry",
+ "x11",
 ]
 
 [[package]]

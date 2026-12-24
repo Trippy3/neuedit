@@ -49,11 +49,18 @@ impl DocumentView {
                     .into_any_element()
             }
             (Mode::View, FileKind::Html) => match &self.webview {
-                Some(webview) => div().size_full().child(webview.clone()).into_any_element(),
-                None => div().into_any_element(),
+                Some(webview) if self.page_window.in_place() => {
+                    div().size_full().child(webview.clone()).into_any_element()
+                }
+                _ => div().into_any_element(),
             },
             _ => match &self.editor {
-                Some(editor) => Editor::new(editor).size_full().into_any_element(),
+                // The whole of the document, not a field in it: no frame.
+                Some(editor) => Editor::new(editor)
+                    .bordered(false)
+                    .rounded_none()
+                    .size_full()
+                    .into_any_element(),
                 None => div().into_any_element(),
             },
         }
@@ -155,6 +162,27 @@ impl Render for DocumentView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .children(self.disk_banner(cx))
-            .child(div().flex_1().min_h_0().child(self.content(window, cx)))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .when(self.webview.is_some(), |this| {
+                        let document = cx.entity();
+                        this.child(
+                            canvas(
+                                move |area, window, cx| {
+                                    document.update(cx, |document, cx| {
+                                        document.page_area(area, window.scale_factor(), cx)
+                                    })
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                    })
+                    .child(self.content(window, cx)),
+            )
     }
 }
