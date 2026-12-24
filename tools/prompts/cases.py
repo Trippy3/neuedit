@@ -56,7 +56,7 @@ def run(case):
         else:
             if ask(int(times) + 1):
                 if end == "save": press("Return")
-                elif end == "discard": press("Tab"); press("Return")
+                elif end == "discard": press("Left"); press("Return")
                 else:
                     press("Escape")
                     if app.wait(1) is not None: notes.append("closed on cancel")

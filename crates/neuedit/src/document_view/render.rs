@@ -84,30 +84,39 @@ pub fn tab_dot(dirty: bool, disk: &DiskStatus) -> Option<Div> {
     )
 }
 
-/// The file name, struck through when the file was deleted (its dot tells the rest).
-/// Hovering it tells what happened.
+/// The longest file name a tab shows whole: about 14 Japanese or 25 Latin letters.
+const NAME_WIDTH: Pixels = px(220.);
+
+/// The file name, struck through when the file was deleted (its dot tells the rest). Of a
+/// long one the middle is left out: names in a series differ at the start (a date) or at
+/// the end (a number). Hovering it tells the whole `path`, and what happened to the file.
 pub fn name_label(
     id: impl Into<ElementId>,
     name: String,
+    path: String,
     disk: &DiskStatus,
     cx: &App,
 ) -> Stateful<Div> {
-    // A tab's own line is lower than the Japanese font is tall, and `truncate` clips to the
-    // line: the tails of g and p would be cut off.
+    // A tab's own line is lower than the Japanese font is tall, and the text is clipped to
+    // the line: the tails of g and p would be cut off.
     let label = div()
         .id(id)
         .min_w_0()
+        .max_w(NAME_WIDTH)
         .line_height(relative(1.5))
-        .truncate()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_middle()
         .child(name);
     let label = match disk {
         DiskStatus::Deleted => label.line_through().text_color(cx.theme().muted_foreground),
         DiskStatus::InSync | DiskStatus::Changed | DiskStatus::Unreadable(_) => label,
     };
-    match disk.note() {
-        Some(note) => label.tooltip(move |window, cx| Tooltip::new(note.clone()).build(window, cx)),
-        None => label,
-    }
+    let told: SharedString = match disk.note() {
+        Some(note) => format!("{path}\n{note}").into(),
+        None => path.into(),
+    };
+    label.tooltip(move |window, cx| Tooltip::new(told.clone()).build(window, cx))
 }
 
 /// Images resolve against the document's folder; remote and data URLs pass through.

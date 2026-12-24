@@ -263,10 +263,11 @@ NOFOCUS = {
     **{f"n-stall{ms}": nofocus(f"{_OFF} {_NEW} ~{ms / 1000} !stopapp a b ~1.6 !contapp ~1 c ~.3",
                                W + "abcABCDE", focuses=True, moves=True)
        for ms in (30, 60, 90, 120, 200)},
-    # Another program changed the file, and it is asked about during the move.
+    # Another program changed the file, and it is asked about during the move. The question
+    # opens on cancel; the second Tab comes to "overwrite".
     "n-ask": nofocus(
         f"{_OFF} !outside:EXTERNAL ~.25 {_NEW} ~.02 Control_L+s ~.8 Escape ~.2 x ~.3 !disk:sample=EXTERNAL "
-        "Control_L+s ~.4 Tab ~.2 Return ~.4", W + "xABCDE", focuses=True),
+        "Control_L+s ~.4 Tab ~.2 Tab ~.2 Return ~.4", W + "xABCDE", focuses=True),
 }
 
 GROUPS = {

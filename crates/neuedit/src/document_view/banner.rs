@@ -14,7 +14,7 @@ use crate::theme;
 
 impl DocumentView {
     /// The band's button appears where text was, and dropping edits cannot be undone:
-    /// ask first. Neither answer is the default (no `Ok` button), as when saving asks.
+    /// ask first. The prompt opens on cancel (no `Ok` button), as when saving asks.
     fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let message = format!(
             "このタブで加えた編集を破棄して、{} を読み直しますか？",

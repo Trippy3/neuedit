@@ -46,6 +46,10 @@ const PAGE_SCROLL_WAIT: Duration = Duration::from_millis(300);
 /// long wait could be over before the keyboard, given long ago, is noticed.
 const KEYBOARD_WAITS: (usize, Duration) = (10, Duration::from_millis(100));
 
+const ONLY_TAB: &str = "タブが 1 つだけなので、新しいウィンドウには移しません";
+const COMPOSING: &str = "変換中の文字を確定してから、もう一度タブを移してください";
+const NOT_MOVED: &str = "タブを新しいウィンドウに移せませんでした。もう一度試してください";
+
 /// A tab being dragged.
 #[derive(Clone)]
 pub(super) struct DraggedTab {
@@ -135,9 +139,9 @@ impl Workspace {
         }
     }
 
-    /// Move `document` into a new window at `origin`, the size of this one. Nothing
-    /// happens for the window's only tab, while something is being closed or asked
-    /// about, or while text is being composed.
+    /// Move `document` into a new window at `origin`, the size of this one. The
+    /// window's only tab stays, and so does one in which text is being composed; the
+    /// status line says so. Nothing happens while something is being closed or asked about.
     fn detach(
         &mut self,
         document: Entity<DocumentView>,
@@ -146,13 +150,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let in_this_window = self.tabs.position(|tab| tab.document == document).is_some();
-        if self.tabs.len() < 2
-            || !in_this_window
-            || !self.accepts_files()
-            || window.has_active_prompt()
-            || !document.read(cx).can_move(cx)
-        {
+        if !in_this_window || !self.accepts_files() || window.has_active_prompt() {
             return;
+        }
+        if self.tabs.len() < 2 {
+            return self.notify_user(ONLY_TAB, cx);
+        }
+        if !document.read(cx).can_move(cx) {
+            return self.notify_user(COMPOSING, cx);
         }
         self.close_state = CloseState::Moving;
         let bounds = Bounds::new(origin, window.bounds().size);
@@ -200,7 +205,10 @@ impl Workspace {
                 }
                 Err(error) => {
                     eprintln!("cannot open a window for the tab: {error:#}");
-                    let _ = this.update(cx, |this, _| this.close_state = CloseState::Idle);
+                    let _ = this.update(cx, |this, cx| {
+                        this.close_state = CloseState::Idle;
+                        this.notify_user(NOT_MOVED, cx);
+                    });
                 }
             }
         })
@@ -311,11 +319,12 @@ impl Source {
 
     /// The document stays here, for `reason`.
     fn tab_stays(&self, reason: NotMoved, cx: &mut App) {
-        self.update(cx, |_, window, cx| match reason {
-            NotMoved::NotNow => {}
+        self.update(cx, |workspace, window, cx| match reason {
+            NotMoved::NotNow => workspace.notify_user(NOT_MOVED, cx),
             // Not a prompt: it would take the keys the user is typing.
             NotMoved::NoKeyboard => {
                 eprintln!("the tab stays: its new window was not given the keyboard");
+                workspace.notify_user(NOT_MOVED, cx);
             }
             NotMoved::PageFailed(error) => self.document.update(cx, |document, cx| {
                 document.report_not_moved(&format!("{error:#}"), window, cx)

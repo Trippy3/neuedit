@@ -32,12 +32,21 @@ Code, comments and commit messages are in English; the user interface and the do
 
 ## Tests that need a screen
 
-These are not run in CI. They are run before a release, and when input, tabs, saving or
-closing change. Build with `cargo build --release` first.
+These are not run in CI. Build with `cargo build --release` first, and choose by what changed:
+
+| What changed | What to run |
+|---|---|
+| Colors, spacing, text sizes | A look at the screen, in Light and Dark |
+| Prompts, the order of their buttons | `tools/prompts/run.sh`, `tools/ime/run.sh n-ask.b` |
+| Tabs, focus, moving tabs | `tools/ime/run.sh detach gap.b nofocus.b` |
+| Saving, changes by other programs | The groups of `smoke-parallel.sh` for it |
+| Japanese input, `vendor/` | All of `tools/ime/run.sh` |
+| Any change to the app, once before its pull request is merged | All of `smoke-parallel.sh` |
 
 | Command | What it checks |
 |---|---|
-| `python3 -I tools/smoke.py WORKDIR` | Opening, saving, tabs, prompts, HTML. Works in a new folder inside `WORKDIR`. Takes the keyboard for about 5 minutes |
+| `tools/smoke-parallel.sh WORKDIR [GROUP...]` | Opening, saving, tabs, prompts, HTML, in about a minute. Works in new folders inside `WORKDIR`, on hidden displays. Needs `xvfb` and `fluxbox` (or another window manager, named in `NE_TEST_WM`) |
+| `python3 -I tools/smoke.py WORKDIR [GROUP...]` | The same, one after another on your own display. Takes the keyboard for about 5 minutes |
 | `tools/ime/run.sh` | Japanese input, in a private X server ([tools/ime/README.md](tools/ime/README.md)) |
 | `tools/prompts/run.sh` | Prompts opened again and again under OpenGL |
 

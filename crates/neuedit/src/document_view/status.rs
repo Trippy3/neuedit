@@ -34,7 +34,7 @@ pub struct StatusLine {
 
 impl DocumentView {
     /// The file's whole path as the user is shown it (the home folder as `~`).
-    pub(super) fn shown_path(&self) -> String {
+    pub fn shown_path(&self) -> String {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         status::path_label(&self.opened_by, home.as_deref())
     }
