@@ -23,6 +23,7 @@ mod save;
 mod scroll;
 mod spot;
 mod status;
+mod typography;
 
 pub use carry::{Carried, NewPage};
 pub use close::LOST_UNLESS_SAVED;

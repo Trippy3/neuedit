@@ -13,6 +13,8 @@ use gpui_kit::{
     AnyElement, App, Image, ImageFormat, IntoElement, ParentElement as _, Styled as _, Window, div,
     img, px,
 };
+use merman::theme::Color;
+use merman::{MermaidEngine, SourcePresentationConfig};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MermaidNode {
@@ -138,18 +140,72 @@ fn render_cached(source: &str, dark: bool) -> Result<Rendered, String> {
     result
 }
 
-fn render_svg(source: &str, dark: bool) -> Result<String, String> {
-    let themed;
-    let source = if dark && !source.trim_start().starts_with("%%{") {
-        themed = format!("%%{{init: {{\"theme\": \"dark\"}}}}%%\n{source}");
-        themed.as_str()
+/// The background of the text around the diagram.
+fn page(dark: bool) -> &'static str {
+    if dark { "#002b36" } else { "#fdf6e3" }
+}
+
+/// Solarized, as the text around the diagram.
+fn colors(dark: bool) -> SourcePresentationConfig {
+    let page = page(dark);
+    let (fill, other_fill, border, line, text) = if dark {
+        ("#073642", "#0b4351", "#839496", "#93a1a1", "#fdf6e3")
     } else {
-        source
+        ("#eee8d5", "#e4dcc3", "#93a1a1", "#657b83", "#073642")
     };
-    let renderer = merman::Renderer::builder()
-        .with_svg_pipeline(merman::svg::SvgPipeline::resvg_safe())
+    SourcePresentationConfig::from_value(serde_json::json!({
+        "theme": "base",
+        "themeVariables": {
+            "darkMode": dark,
+            "background": page,
+            "primaryColor": fill,
+            "primaryBorderColor": border,
+            "primaryTextColor": text,
+            "secondaryColor": other_fill,
+            "secondaryBorderColor": border,
+            "secondaryTextColor": text,
+            "tertiaryColor": page,
+            "tertiaryBorderColor": border,
+            "tertiaryTextColor": text,
+            "noteBkgColor": other_fill,
+            "noteBorderColor": border,
+            "noteTextColor": text,
+            "lineColor": line,
+            "textColor": text,
+            // No box behind the words on an arrow: they are often wider than it.
+            "edgeLabelBackground": page,
+        }
+    }))
+}
+
+/// Whether the source sets a theme or its colors itself, in the settings at its start.
+/// Ours are left out then: mixed with another theme's they can hide the text.
+fn has_own_theme(source: &str) -> bool {
+    let source = source.trim_start();
+    let settings = if let Some(rest) = source.strip_prefix("---") {
+        rest.split("\n---").next()
+    } else if let Some(rest) = source.strip_prefix("%%{") {
+        rest.split("}%%").next()
+    } else {
+        None
+    };
+    settings.is_some_and(|settings| settings.contains("theme"))
+}
+
+fn render_svg(source: &str, dark: bool) -> Result<String, String> {
+    let mut builder =
+        merman::Renderer::builder().with_svg_pipeline(merman::svg::SvgPipeline::resvg_safe());
+    let mut engine = MermaidEngine::new();
+    if !has_own_theme(source) {
+        engine = engine.with_site_config(colors(dark));
+        // On a clear ground, what is half clear gets a gray edge when drawn.
+        let ground = Color::parse(page(dark)).map_err(|error| error.to_string())?;
+        builder = builder.with_background(ground);
+    }
+    let renderer = builder
         .build()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())?
+        .with_presentation_engine(engine);
     let svg = renderer
         .render_svg(source)
         .map_err(|error| error.to_string())?;
@@ -178,4 +234,39 @@ fn svg_size(svg: &str) -> Option<(f32, f32)> {
         .filter_map(|part| part.parse().ok())
         .collect();
     (parts.len() == 4).then(|| (parts[2], parts[3]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{has_own_theme, render_svg};
+
+    const FLOW: &str = "flowchart LR\n  A[Start] -->|go| B[End]\n";
+
+    #[test]
+    fn diagrams_take_the_colors_of_the_text_around_them() {
+        assert!(render_svg(FLOW, false).unwrap().contains("#eee8d5"));
+        assert!(render_svg(FLOW, true).unwrap().contains("#073642"));
+    }
+
+    #[test]
+    fn a_source_with_its_own_theme_keeps_it() {
+        let front = format!("---\nconfig:\n  theme: forest\n---\n{FLOW}");
+        let directive = format!("%%{{init: {{\"theme\": \"forest\"}}}}%%\n{FLOW}");
+        for source in [front, directive] {
+            let svg = render_svg(&source, true).unwrap();
+            assert!(svg.contains("#cde498"), "forest's fill");
+            assert!(!svg.contains("#fdf6e3"), "none of ours");
+        }
+    }
+
+    #[test]
+    fn only_the_settings_say_whose_theme_it_is() {
+        assert!(!has_own_theme("flowchart LR\n  A[theme] --> B"));
+        assert!(!has_own_theme(
+            "---\ntitle: x\n---\nflowchart LR\n  A[theme] --> B"
+        ));
+        assert!(has_own_theme(
+            "%%{init: {'themeVariables': {}}}%%\nflowchart LR"
+        ));
+    }
 }
