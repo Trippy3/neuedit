@@ -48,18 +48,24 @@ enum Place {
 #[derive(Default)]
 pub(super) struct PageWindow {
     place: Place,
-    /// Counts the changes of `place`: what waits for an older count stops.
-    turn: u64,
+    /// What is to change `place` after a while. Replaced or dropped, it does not.
+    waiting: Option<Task<()>>,
     /// The document's content on the window, in device pixels, for the page aside to have
     /// the size it is to be shown in.
     area: Bounds<DevicePixels>,
 }
 
 impl PageWindow {
-    fn go(&mut self, place: Place) -> u64 {
+    /// Be at `place` until something else happens.
+    fn stay(&mut self, place: Place) {
         self.place = place;
-        self.turn += 1;
-        self.turn
+        self.waiting = None;
+    }
+
+    /// Be at `place` until `next` has waited and changes it.
+    fn stay_until(&mut self, place: Place, next: Task<()>) {
+        self.place = place;
+        self.waiting = Some(next);
     }
 
     /// Whether the document is to draw the page, which puts it in place.
@@ -82,7 +88,7 @@ impl DocumentView {
         };
         if !HAS_OWN_WINDOW {
             self.page_window
-                .go(if visible { Place::Shown } else { Place::Off });
+                .stay(if visible { Place::Shown } else { Place::Off });
             webview.update(cx, |webview, _| {
                 if visible {
                     webview.show();
@@ -95,13 +101,13 @@ impl DocumentView {
         let place = self.page_window.place;
         match (visible, place) {
             (true, Place::Aside) if loads.is_none() => {
-                self.page_window.go(Place::Shown);
+                self.page_window.stay(Place::Shown);
             }
             (true, Place::Off | Place::Aside) => {
                 webview.update(cx, |webview, _| webview.show());
                 self.put_aside(cx);
-                let turn = self.page_window.go(Place::Coming);
-                self.bring_when_painted(turn, loads, cx);
+                let shown = Self::bring_when_painted(loads, cx);
+                self.page_window.stay_until(Place::Coming, shown);
             }
             (true, Place::Coming | Place::Shown) => {}
             (false, Place::Coming | Place::Shown) => {
@@ -109,8 +115,8 @@ impl DocumentView {
                     linux::give_back_keyboard(webview.read(cx).raw(), host);
                 }
                 self.put_aside(cx);
-                let turn = self.page_window.go(Place::Aside);
-                self.take_off_later(turn, cx);
+                let off = Self::take_off_later(cx);
+                self.page_window.stay_until(Place::Aside, off);
             }
             (false, Place::Off) => webview.update(cx, |webview, _| webview.hide()),
             (false, Place::Aside) => {}
@@ -118,8 +124,8 @@ impl DocumentView {
         cx.notify();
     }
 
-    fn bring_when_painted(&mut self, turn: u64, loads: Option<usize>, cx: &mut Context<Self>) {
-        self.tasks.push(cx.spawn(async move |this, cx| {
+    fn bring_when_painted(loads: Option<usize>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
             let started = Instant::now();
             while let Some(loads) = loads
                 && started.elapsed() < LOADING
@@ -133,26 +139,22 @@ impl DocumentView {
                 .timer(painted.saturating_duration_since(Instant::now()))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.page_window.turn == turn {
-                    this.page_window.go(Place::Shown);
-                    cx.notify();
-                }
+                this.page_window.place = Place::Shown;
+                cx.notify();
             });
-        }));
+        })
     }
 
-    fn take_off_later(&mut self, turn: u64, cx: &mut Context<Self>) {
-        self.tasks.push(cx.spawn(async move |this, cx| {
+    fn take_off_later(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
             cx.background_executor().timer(kept_painted()).await;
             let _ = this.update(cx, |this, cx| {
-                if this.page_window.turn == turn
-                    && let Some(webview) = this.webview.clone()
-                {
-                    this.page_window.go(Place::Off);
+                this.page_window.place = Place::Off;
+                if let Some(webview) = &this.webview {
                     webview.update(cx, |webview, _| webview.hide());
                 }
             });
-        }));
+        })
     }
 
     /// The document's content was laid out at `area`.
