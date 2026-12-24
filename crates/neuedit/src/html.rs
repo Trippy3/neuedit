@@ -160,6 +160,8 @@ pub fn build(
             }
         });
     let mut webview = WebView::build(builder, window, cx)?;
+    #[cfg(target_os = "linux")]
+    crate::page_canvas::fill(webview.raw());
     // Fonts must be set before the first load, so the URL is loaded only now.
     set_default_fonts(&webview);
     linux::silence_gtk();
