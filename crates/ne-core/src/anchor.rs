@@ -6,6 +6,8 @@
 //! `script`, `style`, `template`, `noscript` and `title`, with each run of whitespace
 //! made one space.
 
+use std::ops::Range;
+
 /// How many characters name a place.
 pub const SNIPPET_CHARS: usize = 24;
 
@@ -70,18 +72,21 @@ impl VisibleText {
         &self.text
     }
 
-    /// The place of the first text a reader sees at or after `source` (or, past the
-    /// last text, of the last text). `None` when the page shows no text.
-    pub fn anchor_at(&self, source: usize) -> Option<TextAnchor> {
-        let first = self
-            .chars
-            .iter()
-            .position(|&(_, from)| from >= source)
-            .unwrap_or(self.chars.len());
+    /// The place of the text a reader sees at `source`, an offset on the source line
+    /// `line`: the first at or after it on that line, else the last before it on that
+    /// line (a cursor at a line's end is on that line, not on the next text), else the
+    /// first after it, else the last of all. `None` when the page shows no text.
+    pub fn anchor_at(&self, source: usize, line: Range<usize>) -> Option<TextAnchor> {
+        let index_of = |offset: usize| self.chars.partition_point(|&(_, from)| from < offset);
+        let (first, line_start, line_end) =
+            (index_of(source), index_of(line.start), index_of(line.end));
         // Start at a character a reader sees, not at a space.
-        let start = (first..self.chars.len())
-            .find(|&index| self.char_at(index) != ' ')
-            .or_else(|| (0..first).rev().find(|&index| self.char_at(index) != ' '))?;
+        let seen = |&index: &usize| self.char_at(index) != ' ';
+        let start = (first..line_end)
+            .find(seen)
+            .or_else(|| (line_start..first).rev().find(seen))
+            .or_else(|| (first..self.chars.len()).find(seen))
+            .or_else(|| (0..first).rev().find(seen))?;
         let start_byte = self.chars[start].0;
         let snippet: String = self.text[start_byte..]
             .chars()
@@ -262,6 +267,15 @@ const ENTITY_REACH: usize = 11;
 mod tests {
     use super::*;
 
+    /// The line of `text` that `offset` is on.
+    fn line_at(text: &str, offset: usize) -> Range<usize> {
+        let start = text[..offset].rfind('\n').map_or(0, |at| at + 1);
+        let end = text[offset..]
+            .find('\n')
+            .map_or(text.len(), |at| offset + at);
+        start..end
+    }
+
     #[test]
     fn keeps_the_text_and_drops_the_markup() {
         let html = "<!doctype html><html><head><title>T</title><style>p{}</style></head>\
@@ -287,9 +301,25 @@ mod tests {
         let html = "<h1>Title</h1>\n<p>Second paragraph</p>";
         let visible = VisibleText::new(html);
         let at_tag = html.find("<p>").unwrap();
-        let anchor = visible.anchor_at(at_tag).unwrap();
+        let anchor = visible.anchor_at(at_tag, line_at(html, at_tag)).unwrap();
         assert_eq!(anchor.snippet, "Second paragraph");
         assert_eq!(anchor.nth, 0);
+    }
+
+    #[test]
+    fn the_end_of_a_line_names_that_lines_text() {
+        let html = "<h1>Title</h1>\n\n<p>Second</p>";
+        let visible = VisibleText::new(html);
+        let snippet_at = |offset| {
+            let anchor = visible.anchor_at(offset, line_at(html, offset)).unwrap();
+            anchor.snippet
+        };
+        let end = html.find('\n').unwrap();
+        // On the title's last character, before and after its closing tag.
+        assert_eq!(snippet_at(end), "e Second");
+        assert_eq!(snippet_at(html.find("</h1>").unwrap()), "e Second");
+        // An empty line has no text of its own: the next.
+        assert_eq!(snippet_at(end + 1), "Second");
     }
 
     #[test]
@@ -297,7 +327,7 @@ mod tests {
         let html = "<p>same</p><p>same</p><p>same</p>";
         let visible = VisibleText::new(html);
         let third = html.rfind("same").unwrap();
-        let anchor = visible.anchor_at(third).unwrap();
+        let anchor = visible.anchor_at(third, line_at(html, third)).unwrap();
         assert_eq!(
             anchor,
             TextAnchor {
@@ -313,7 +343,7 @@ mod tests {
         let html = "<p>見出し</p><p>見出し</p>";
         let visible = VisibleText::new(html);
         let second = html.rfind("見出し").unwrap();
-        let anchor = visible.anchor_at(second).unwrap();
+        let anchor = visible.anchor_at(second, line_at(html, second)).unwrap();
         assert_eq!(
             anchor,
             TextAnchor {
@@ -327,7 +357,9 @@ mod tests {
     #[test]
     fn past_the_last_text_names_the_last_text() {
         let html = "<p>end</p>\n</body>";
-        let anchor = VisibleText::new(html).anchor_at(html.len()).unwrap();
+        let anchor = VisibleText::new(html)
+            .anchor_at(html.len(), line_at(html, html.len()))
+            .unwrap();
         assert_eq!(anchor.snippet, "d");
     }
 
@@ -356,7 +388,7 @@ mod tests {
     #[test]
     fn a_page_without_text_has_no_anchor() {
         assert_eq!(
-            VisibleText::new("<html><body> </body></html>").anchor_at(0),
+            VisibleText::new("<html><body> </body></html>").anchor_at(0, 0..0),
             None
         );
     }

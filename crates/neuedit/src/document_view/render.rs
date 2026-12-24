@@ -10,14 +10,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
-use super::{DiskStatus, DocumentView};
+use super::{DiskStatus, DocumentView, typography};
 use crate::{mermaid::MermaidPlugin, theme, timing};
 
-/// The widest the rendered Markdown text gets, for comfortable reading.
-const TEXT_COLUMN: Pixels = px(860.);
-/// Room above the rendered Markdown, below the tab bar, and below its end.
-const TEXT_TOP: Pixels = px(32.);
-const TEXT_BOTTOM: Pixels = px(48.);
 /// The size of a tab's dot.
 pub const TAB_DOT: Pixels = px(6.);
 
@@ -42,8 +37,8 @@ impl DocumentView {
                     .unwrap_or_default();
                 // The view scrolls across the whole window, so its scrollbar sits at the
                 // window's edge; side padding keeps the text in a readable column.
-                let side = ((window.viewport_size().width - TEXT_COLUMN) / 2.).max(px(24.));
-                TextView::new(state)
+                let side = typography::side_padding(window.viewport_size().width);
+                typography::styled(TextView::new(state))
                     .plugin(MermaidPlugin)
                     .image_source(move |uri| resolve_image(&base, uri))
                     .on_link_click(|url, _, _, cx| cx.open_url(url))
@@ -51,8 +46,6 @@ impl DocumentView {
                     .scrollable(true)
                     .size_full()
                     .px(side)
-                    .pt(TEXT_TOP)
-                    .pb(TEXT_BOTTOM)
                     .into_any_element()
             }
             (Mode::View, FileKind::Html) => match &self.webview {
