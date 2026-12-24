@@ -1,5 +1,4 @@
-//! The status line under the selected tab (`DocumentView::status_line`), or a notice in
-//! place of the path (`notice`).
+//! The status line under the selected tab (`DocumentView::status_line`).
 
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
@@ -27,22 +26,16 @@ impl Workspace {
             .bg(cx.theme().background)
             .text_xs()
             .text_color(cx.theme().muted_foreground)
-            .child({
-                let line = div()
+            .child(
+                // The start and the file name stay; the middle gives way.
+                div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .whitespace_nowrap();
-                match &self.notice {
-                    Some(notice) => line
-                        .text_ellipsis()
-                        .text_color(cx.theme().foreground)
-                        .font_weight(FontWeight::BOLD)
-                        .child(notice.message.clone()),
-                    // The start and the file name stay; the middle gives way.
-                    None => line.text_ellipsis_middle().child(path),
-                }
-            })
+                    .whitespace_nowrap()
+                    .text_ellipsis_middle()
+                    .child(path),
+            )
             .children(
                 items
                     .into_iter()

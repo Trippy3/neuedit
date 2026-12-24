@@ -308,6 +308,11 @@ impl DocumentView {
         }
     }
 
+    /// Whether the HTML page is on the screen, over whatever the window draws there.
+    pub fn shows_page(&self) -> bool {
+        self.mode == Mode::View && self.webview.is_some()
+    }
+
     pub fn has_webview(&self) -> bool {
         self.webview.is_some()
     }

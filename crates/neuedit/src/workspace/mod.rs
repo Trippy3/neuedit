@@ -57,7 +57,7 @@ pub struct Workspace {
     arriving: Option<detach::Arriving>,
     /// How far the tab bar is scrolled, when the tabs are wider than the window.
     tab_scroll: ScrollHandle,
-    /// What the status line tells for a moment, in place of the path.
+    /// What is told for a moment under the tabs.
     notice: Option<notice::Notice>,
 }
 
@@ -292,6 +292,15 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.tabs.active_item().map(|tab| tab.document.clone());
+        // An HTML page is a window of its own, above all that is drawn here: the notice
+        // takes room from it. Elsewhere it floats, so that the text does not move.
+        let over_page = active
+            .as_ref()
+            .is_some_and(|document| document.read(cx).shows_page());
+        let (above, floating) = match self.notice_card(cx) {
+            Some(card) if over_page => (Some(card.flex_none().py_2()), None),
+            card => (None, card.map(|card| card.absolute().top_3().left_0())),
+        };
         v_flex()
             .id("workspace")
             .on_action(cx.listener(Self::close_tab))
@@ -304,7 +313,15 @@ impl Render for Workspace {
             .size_full()
             .bg(cx.theme().background)
             .child(self.tab_bar(cx))
-            .child(div().flex_1().min_h_0().children(active))
+            .children(above)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .children(active)
+                    .children(floating),
+            )
             .child(self.status_bar(cx))
     }
 }
