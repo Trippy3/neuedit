@@ -12,7 +12,7 @@ does not try to replace your code editor.
 neuedit report.html notes.md .env
 ```
 
-- **Reads well.** Markdown with tables, code highlighting, Mermaid diagrams and local images; HTML with its own styles and scripts.
+- **Reads well.** Markdown with tables, code highlighting and a copy button, Mermaid diagrams and local images; HTML with its own styles and scripts.
 - **One key to the source.** `Ctrl+E` switches between the rendered view and the source, and scrolls to what you were reading, so there is less to search for.
 - **Made for Japanese.** Text layout and input were built and tested with Japanese, using IBus and fcitx5 with Mozc.
 - **Restricted HTML.** A page's JavaScript runs, but requests to the network are blocked, and it can load only files used for display, such as images and styles, from its own folder and below. External links you click open in your default browser.
@@ -58,11 +58,13 @@ neuedit [--light | --dark] [--] [FILE...]
 ```
 
 Files open as tabs in one window. Starting `neuedit` again adds tabs to the window that is
-already open. Without a file it opens an empty window, to choose files from.
+already open. Without a file it opens an empty window, to choose files from. The files in the
+same folder can be shown beside the document; those Neu Edit cannot open are grey.
 
 | Key | Action |
 |---|---|
 | `Ctrl+O` | Choose files to open |
+| `Ctrl+B` | Show or hide the files of the folder |
 | `Ctrl+E` | Switch between the rendered view and the source |
 | `Ctrl+S` | Save |
 | `Ctrl+W` | Close the tab |

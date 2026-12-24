@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run every group of smoke.py at once, each on its own hidden display with its own window
+# Run the groups of smoke.py side by side, each on its own hidden display with its own window
 # manager, home and message bus: about as long as the longest group, and the desktop's
 # keyboard is left alone. OpenGL is used; Vulkan does not present on Xvfb.
 #
@@ -8,6 +8,9 @@
 # Needs xvfb-run, dbus-run-session, python3-gi and a window manager: fluxbox, or what NE_TEST_WM says.
 # The output of each group is in WORKDIR/GROUP.log.
 set -u
+# Each group takes about six of the file watchers (inotify instances) a user may have, often
+# 128 with the desktop's own. Without one, the app cannot see changes by other programs.
+AT_ONCE=8
 here=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 1 ] || { echo "usage: $0 WORKDIR [GROUP...]" >&2; exit 2; }
 mkdir -p "$1" && work=$(cd "$1" && pwd) || exit 2
@@ -40,6 +43,7 @@ run_group() {
 
 declare -A jobs
 for group in "${groups[@]}"; do
+    while [ "$(jobs -rp | wc -l)" -ge $AT_ONCE ]; do sleep 0.2; done
     run_group "$group" & jobs[$group]=$!
     sleep 0.3 # xvfb-run -a looks for a free display number: not two at the same moment
 done

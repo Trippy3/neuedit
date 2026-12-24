@@ -13,7 +13,7 @@ use ne_core::kind::Mode;
 use ne_core::shortcut::{self, Shortcut};
 
 use super::Workspace;
-use crate::actions::OpenFiles;
+use crate::actions::{OpenFiles, ToggleFolders};
 use crate::theme;
 
 /// An icon button's tooltip: what it is, and its shortcut as the platform writes it.
@@ -37,16 +37,38 @@ fn segment_icon(name: IconName, selected: bool) -> Icon {
 
 impl Workspace {
     pub(super) fn leading_controls(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        h_flex().h_full().px_2().items_center().child(
-            Button::new("open-files")
-                .small()
-                .ghost()
-                .icon(IconName::FolderOpen)
-                .tooltip(tip("ファイルを開く", Shortcut::OpenFiles))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.choose_files(&OpenFiles, window, cx);
-                })),
-        )
+        let shown = self.folders_shown();
+        let folders = Button::new("folders")
+            .small()
+            .ghost()
+            .icon(segment_icon(IconName::PanelLeft, shown))
+            .tooltip(tip(
+                if shown {
+                    "フォルダーを隠す"
+                } else {
+                    "フォルダーを表示する"
+                },
+                Shortcut::ToggleFolders,
+            ))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_folders(&ToggleFolders, window, cx);
+            }));
+        h_flex()
+            .h_full()
+            .px_2()
+            .gap_1()
+            .items_center()
+            .child(folders)
+            .child(
+                Button::new("open-files")
+                    .small()
+                    .ghost()
+                    .icon(IconName::FolderOpen)
+                    .tooltip(tip("ファイルを開く", Shortcut::OpenFiles))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.choose_files(&OpenFiles, window, cx);
+                    })),
+            )
     }
 
     pub(super) fn controls(&self, cx: &mut Context<Self>) -> impl IntoElement {

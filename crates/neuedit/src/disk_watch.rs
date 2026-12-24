@@ -1,4 +1,5 @@
-//! Watching open files for changes other programs make.
+//! Watching open files, and the folders the folder pane shows, for changes other programs
+//! make.
 //!
 //! One watcher serves the app. It watches the folders that hold open files, not the
 //! files: programs often replace a file by renaming a new one over it, and a watch on
@@ -50,7 +51,26 @@ enum Message {
 
 struct Watched {
     paths: Vec<PathBuf>,
+    /// Folders of which any change in them counts.
+    folders: Vec<PathBuf>,
     ping: Ping,
+}
+
+impl Watched {
+    fn concerns(&self, path: &Path) -> bool {
+        self.paths.iter().any(|watched| watched == path)
+            || path.parent().is_some_and(|folder| self.holds(folder))
+    }
+
+    fn holds(&self, folder: &Path) -> bool {
+        self.folders.iter().any(|watched| watched == folder)
+    }
+}
+
+/// The folders to watch for the files at `paths`.
+fn parents(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let parents = paths.iter().filter_map(|path| path.parent());
+    parents.map(Path::to_path_buf).collect()
 }
 
 struct DiskWatch {
@@ -68,6 +88,25 @@ impl Global for DiskWatch {}
 
 /// Watch a document's `paths` (absolute) and ping `ping` when any of them changes.
 pub fn watch(paths: Vec<PathBuf>, ping: Ping, cx: &mut App) -> WatchId {
+    let watched = Watched {
+        paths,
+        folders: Vec::new(),
+        ping,
+    };
+    add(watched, cx)
+}
+
+/// Ping `ping` when anything directly in one of `folders` (absolute) changes.
+pub fn watch_folders(folders: Vec<PathBuf>, ping: Ping, cx: &mut App) -> WatchId {
+    let watched = Watched {
+        paths: Vec::new(),
+        folders,
+        ping,
+    };
+    add(watched, cx)
+}
+
+fn add(watched: Watched, cx: &mut App) -> WatchId {
     if !cx.has_global::<DiskWatch>() {
         let watch = start(cx);
         cx.set_global(watch);
@@ -75,8 +114,9 @@ pub fn watch(paths: Vec<PathBuf>, ping: Ping, cx: &mut App) -> WatchId {
     let watch = cx.global_mut::<DiskWatch>();
     let id = WatchId(watch.next_id);
     watch.next_id += 1;
-    watch.add_paths(&paths);
-    watch.watched.insert(id, Watched { paths, ping });
+    watch.add_folders(&parents(&watched.paths));
+    watch.add_folders(&watched.folders);
+    watch.watched.insert(id, watched);
     id
 }
 
@@ -89,8 +129,8 @@ pub fn rewatch(id: WatchId, paths: Vec<PathBuf>, cx: &mut App) {
     let Some(old) = watch.watched.get(&id).map(|watched| watched.paths.clone()) else {
         return;
     };
-    watch.add_paths(&paths);
-    watch.remove_paths(&old);
+    watch.add_folders(&parents(&paths));
+    watch.remove_folders(&parents(&old));
     if let Some(watched) = watch.watched.get_mut(&id) {
         watched.paths = paths;
     }
@@ -102,7 +142,8 @@ pub fn unwatch(id: WatchId, cx: &mut App) {
     }
     let watch = cx.global_mut::<DiskWatch>();
     if let Some(watched) = watch.watched.remove(&id) {
-        watch.remove_paths(&watched.paths);
+        watch.remove_folders(&parents(&watched.paths));
+        watch.remove_folders(&watched.folders);
     }
 }
 
@@ -134,16 +175,16 @@ fn start(cx: &mut App) -> DiskWatch {
 }
 
 impl DiskWatch {
-    fn add_paths(&mut self, paths: &[PathBuf]) {
-        for folder in paths.iter().filter_map(|path| path.parent()) {
+    fn add_folders(&mut self, folders: &[PathBuf]) {
+        for folder in folders {
             if self.folders.add(folder) && !self.try_watch(folder) {
                 let _ = self.messages.unbounded_send(Message::Retry);
             }
         }
     }
 
-    fn remove_paths(&mut self, paths: &[PathBuf]) {
-        for folder in paths.iter().filter_map(|path| path.parent()) {
+    fn remove_folders(&mut self, folders: &[PathBuf]) {
+        for folder in folders {
             if self.folders.remove(folder)
                 && let Some(watcher) = &mut self.watcher
             {
@@ -188,10 +229,8 @@ impl DiskWatch {
         self.watched
             .iter()
             .filter(|(_, watched)| {
-                watched
-                    .paths
-                    .iter()
-                    .any(|path| path.parent() == Some(folder))
+                watched.holds(folder)
+                    || (watched.paths.iter()).any(|path| path.parent() == Some(folder))
             })
             .map(|(id, _)| *id)
             .collect()
@@ -214,7 +253,7 @@ impl DiskWatch {
             concerned.extend(
                 self.watched
                     .iter()
-                    .filter(|(_, watched)| watched.paths.contains(path))
+                    .filter(|(_, watched)| watched.concerns(path))
                     .map(|(id, _)| *id),
             );
             if self.folders.contains(path) {

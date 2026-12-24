@@ -9,7 +9,7 @@ use super::{DiskStatus, DocumentView, file_name, may_hold};
 use crate::actions::Save;
 
 impl DocumentView {
-    pub(super) fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
         // An unedited file another program deleted is saved too: that makes it again.
         if !self.dirty && self.disk != DiskStatus::Deleted {
             return;

@@ -7,8 +7,7 @@ use gpui_kit::*;
 use ne_core::shortcut::{self, Shortcut};
 
 use super::Workspace;
-use crate::actions::{OpenFiles, ToggleTheme};
-use crate::theme;
+use crate::actions::OpenFiles;
 
 impl Workspace {
     pub(super) fn blank_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -16,8 +15,6 @@ impl Workspace {
         v_flex()
             .id("blank")
             .track_focus(&self.focus_handle)
-            // With a file, its document does this.
-            .on_action(|_: &ToggleTheme, window, cx| theme::toggle(window, cx))
             .size_full()
             .items_center()
             .justify_center()
