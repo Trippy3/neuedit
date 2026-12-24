@@ -1615,6 +1615,27 @@ def ui_review(d, work):
                          and saved.replace("k", "", 1) == "x" + SCROLLED_SLOW_PAGE,
                          repr(saved[:60])))
     app.stop()
+
+    # 67. A page put aside (it stays painted, beside the window) gets neither the keys nor
+    # the pointer: both go to the source shown where the page was.
+    form = work / "form.html"
+    text = "<textarea autofocus style='width: 90%; height: 500px'></textarea>\n"
+    form.write_text(text, encoding="utf-8")
+    app = App(d, form)
+    time.sleep(1.0)
+    for key in "ab":
+        app.click(500, 300)  # into the page's field
+        app.keys("Control_L", "e")
+        app.click(500, 300)  # past the text's end, in the source
+        app.keys(key)
+        app.keys("Control_L", "e")
+        time.sleep(settle)
+    app.keys("Control_L", "s")
+    time.sleep(settle)
+    saved = form.read_text(encoding="utf-8")
+    results.append(check("a page put aside takes neither keys nor clicks", saved == text + "ab",
+                         repr(saved[-40:])))
+    app.stop()
     return results
 
 

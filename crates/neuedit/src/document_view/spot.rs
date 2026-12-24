@@ -204,7 +204,7 @@ impl DocumentView {
         })
     }
 
-    fn page_loads(&self) -> usize {
+    pub(super) fn page_loads(&self) -> usize {
         self.page_loads
             .as_ref()
             .map_or(0, |loads| loads.load(Ordering::SeqCst))

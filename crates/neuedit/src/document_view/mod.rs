@@ -18,6 +18,7 @@ mod banner;
 mod carry;
 mod close;
 mod outside;
+mod page_window;
 mod render;
 mod save;
 mod scroll;
@@ -31,7 +32,7 @@ pub use outside::DiskStatus;
 pub use render::{TAB_DOT, name_label, tab_dot};
 
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
-use crate::{html, theme, timing};
+use crate::{html, linux, theme, timing};
 
 /// Emitted when the tab's label or the window title may need to change.
 pub enum DocumentEvent {
@@ -142,6 +143,9 @@ pub struct DocumentView {
     /// Counts changes to the editor's text: typed, undone, or read again from the disk.
     edits: u64,
     webview: Option<Entity<WebView>>,
+    page_window: page_window::PageWindow,
+    /// The window's X11 id, to give the keyboard back to when the page is hidden.
+    host: Option<u32>,
     /// How many times the page has finished loading (`html::Preview::loads`).
     page_loads: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     /// The reader's place across switches between the source and the rendered view.
@@ -249,6 +253,8 @@ impl DocumentView {
             selection_status: Default::default(),
             edits: 0,
             webview: None,
+            page_window: Default::default(),
+            host: None,
             html_url: None,
             preview_from: None,
             page: None,
@@ -347,6 +353,8 @@ impl DocumentView {
         self.html_url = Some(preview.url);
         self.page_loads = Some(preview.loads);
         self.webview = Some(cx.new(|_| preview.webview));
+        self.page_window = Default::default();
+        self.host = linux::window_id(window);
     }
 
     /// A shortcut caught in the page goes the way a key press would: from the focused
@@ -501,19 +509,14 @@ impl DocumentView {
     fn refresh_webview(&mut self, cx: &mut Context<Self>) {
         let visible = self.active && self.mode == Mode::View && !self.covered;
         let reload = visible && std::mem::take(&mut self.html_stale);
-        if let Some(webview) = &self.webview {
-            webview.update(cx, |webview, _| {
-                if visible {
-                    webview.show();
-                } else {
-                    webview.hide();
-                }
-                // Reloading, unlike loading the URL again, keeps the scroll position.
-                if reload && let Err(error) = webview.raw().reload() {
-                    eprintln!("failed to reload the page: {error}");
-                }
-            });
+        let loads = self.page_loads();
+        if reload && let Some(webview) = &self.webview {
+            // Reloading, unlike loading the URL again, keeps the scroll position.
+            if let Err(error) = webview.read(cx).raw().reload() {
+                eprintln!("failed to reload the page: {error}");
+            }
         }
+        self.show_page(visible, (reload || loads == 0).then_some(loads), cx);
     }
 
     /// Show a prompt, telling the window while it is open. Resolves to the chosen answer,
