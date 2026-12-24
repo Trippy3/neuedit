@@ -1,0 +1,71 @@
+#!/bin/bash
+# Make a Debian package of the release build, in target/deb:
+#
+#     tools/package-deb.sh [REVISION]
+#
+# Build it on the oldest Ubuntu it is to run on: it needs at least the libraries it was
+# built with. Beside the package go the sources its licenses ask to offer, and SHA256SUMS.
+# Needs dpkg-dev, and what building Neu Edit needs.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+revision=${1:-1}
+[[ $revision =~ ^[0-9A-Za-z.+~]+$ ]] || { echo "not a revision: $revision" >&2; exit 2; }
+id=io.github.Trippy3.neuedit
+
+python3 -I tools/check_vendor.py
+cargo build --release --locked -p neuedit
+version=$(target/release/neuedit --version | cut -d' ' -f2)
+arch=$(dpkg --print-architecture)
+rm -rf target/deb
+out=target/deb
+root=$out/root doc=$out/root/usr/share/doc/neuedit
+umask 022
+mkdir -p "$root/DEBIAN" "$doc"
+install -D -m 755 target/release/neuedit "$root/usr/bin/neuedit"
+install -D -m 644 packaging/linux/$id.desktop "$root/usr/share/applications/$id.desktop"
+gzip -9n < CHANGELOG.md > "$doc/changelog.gz"
+python3 -I tools/licenses.py "$out/licenses" --sources "$out/sources"
+# All in this one file: small installations of Ubuntu drop every other one in the folder.
+{
+    echo "Neu Edit, https://github.com/Trippy3/neuedit"
+    sed -n 2p NOTICE
+    echo
+    echo "Licensed under the Apache License, Version 2.0, which follows. After it: the notices,"
+    echo "the material from others in Neu Edit's own source, and what it is built with."
+    for part in LICENSE NOTICE THIRD_PARTY.md "$out/licenses"; do
+        printf '\n%s\n\n' "$(printf '=%.0s' {1..80})"
+        cat "$part"
+    done
+} > "$doc/copyright"
+
+# dpkg-shlibdeps wants a source package around it.
+mkdir -p "$out/shlibs/debian"
+printf 'Source: neuedit\n\nPackage: neuedit\nArchitecture: any\n' > "$out/shlibs/debian/control"
+binary=$PWD/$root/usr/bin/neuedit
+depends=$(cd "$out/shlibs" && dpkg-shlibdeps -O "$binary" | sed -n 's/^shlibs:Depends=//p')
+[ -n "$depends" ] || { echo "dpkg-shlibdeps found no libraries" >&2; exit 1; }
+
+# Recommended: loaded while running, not linked. apt installs them too.
+cat > "$root/DEBIAN/control" <<END
+Package: neuedit
+Version: $version-$revision
+Architecture: $arch
+Maintainer: The Neu Edit Authors <4991409+Trippy3@users.noreply.github.com>
+Section: editors
+Priority: optional
+Homepage: https://github.com/Trippy3/neuedit
+Installed-Size: $(du -sk --apparent-size "$root/usr" | cut -f1)
+Depends: $depends
+Recommends: libegl1, libgl1-mesa-dri, libvulkan1, mesa-vulkan-drivers, xdg-desktop-portal, xdg-utils, fonts-noto-cjk
+Description: read and lightly edit the files an AI agent leaves behind
+ Neu Edit opens Markdown, HTML and plain text files quickly, shows them rendered or as
+ their source, and saves small changes. Its user interface is in Japanese.
+END
+(cd "$root" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+
+deb=neuedit_$version-${revision}_$arch.deb
+dpkg-deb --root-owner-group -Zxz -z6 --build "$root" "$out/$deb" > /dev/null
+tar -C "$out/sources" --sort=name --owner=0 --group=0 -cf "$out/neuedit_$version-${revision}_sources.tar" .
+(cd "$out" && sha256sum neuedit_* > SHA256SUMS)
+rm -rf target/deb/root target/deb/shlibs target/deb/sources target/deb/licenses
+ls -l "$out"
