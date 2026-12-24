@@ -55,7 +55,12 @@ impl DocumentView {
                 _ => div().into_any_element(),
             },
             _ => match &self.editor {
-                Some(editor) => Editor::new(editor).size_full().into_any_element(),
+                // The whole of the document, not a field in it: no frame.
+                Some(editor) => Editor::new(editor)
+                    .bordered(false)
+                    .rounded_none()
+                    .size_full()
+                    .into_any_element(),
                 None => div().into_any_element(),
             },
         }
