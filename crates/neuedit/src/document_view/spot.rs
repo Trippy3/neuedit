@@ -3,7 +3,9 @@
 //! a source offset and how far down the window it shows: leaving the source it is the
 //! cursor, or the top line if the cursor is out of sight; leaving the rendered view it
 //! is the text at the top of the window. The mode switched to shows that place as far
-//! down its window. Coming back to the source from a view not scrolled since it was
+//! down its window, but a source at its top leads to a view at its top, if the place
+//! shows there: the two differ in height, and making up for it would cut off the first
+//! line. Coming back to the source from a view not scrolled since it was
 //! shown leaves the cursor where it was, so a look at the view costs no place.
 //!
 //! Placing is given up as soon as the user acts: presses a key or a mouse button in the
@@ -15,6 +17,7 @@
 //! are named by the text a reader sees (`ne_core::anchor`, `page_spot`).
 
 use std::cell::Cell;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -36,6 +39,8 @@ use crate::page_spot::{self, PageSpot};
 pub(super) struct Spot {
     offset: usize,
     frac: f32,
+    /// The window it was in was at the top of its text.
+    at_top: bool,
 }
 
 /// Where the rendered view was left after showing a place, to tell whether the reader
@@ -213,6 +218,7 @@ impl DocumentView {
             if bounds.size.height <= px(0.) {
                 return None;
             }
+            let at_top = editor.scroll_offset().y.abs() < px(1.);
             let frac_at = |top: Pixels| ((top - bounds.top()) / bounds.size.height).clamp(0., 1.);
             let cursor = editor.cursor();
             let at = editor.text().offset_to_offset_utf16(cursor);
@@ -223,6 +229,7 @@ impl DocumentView {
                 return Some(Spot {
                     offset: cursor,
                     frac: frac_at(caret.top()),
+                    at_top,
                 });
             }
             // A point past a short line's end may hit nothing: try further left too.
@@ -236,6 +243,7 @@ impl DocumentView {
                     return Some(Spot {
                         offset: editor.text().offset_utf16_to_offset(index),
                         frac: 0.,
+                        at_top,
                     });
                 }
             }
@@ -250,23 +258,33 @@ impl DocumentView {
         if viewport.size.height <= px(0.) {
             return None;
         }
-        let hit =
-            view.source_offset_for_point(point(viewport.center().x, viewport.top() + px(8.)))?;
-        let top_of = |offset: usize| {
-            view.bounds_for_source_offset(offset, CaretAffinity::Downstream)
+        // At the left edge: the start of a row, where the cursor is looked for.
+        let corner = point(viewport.left() + px(1.), viewport.top() + px(8.));
+        let hit = view.source_offset_for_point(corner)?;
+        let top_of = |(offset, affinity): (usize, CaretAffinity)| {
+            view.bounds_for_source_offset(offset, affinity)
                 .map(|caret| caret.top())
         };
         // The hit may be the end of a block cut off above the window: take the first
         // line with text that starts inside it.
         let text = self.current_text(cx)?;
-        let offset = std::iter::once(hit.offset())
-            .chain(line_starts_after(&text, hit.offset()).take(200))
-            .find(|&offset| top_of(offset).is_some_and(|top| top >= viewport.top()))
-            .unwrap_or(hit.offset());
-        let frac = top_of(offset).map_or(0., |top| {
+        let hit = (hit.offset(), hit.affinity());
+        let place = std::iter::once(hit)
+            .chain(
+                line_starts_after(&text, hit.0)
+                    .take(200)
+                    .map(|start| (start, CaretAffinity::Downstream)),
+            )
+            .find(|&place| top_of(place).is_some_and(|top| top >= viewport.top()))
+            .unwrap_or(hit);
+        let frac = top_of(place).map_or(0., |top| {
             ((top - viewport.top()) / viewport.size.height).clamp(0., 1.)
         });
-        Some(Spot { offset, frac })
+        Some(Spot {
+            offset: place.0,
+            frac,
+            at_top: is_start(view.list_state().logical_scroll_top()),
+        })
     }
 
     /// The source place of the page's: by its text, else as far down the source as the
@@ -283,6 +301,7 @@ impl DocumentView {
         Some(Spot {
             offset,
             frac: page.frac,
+            at_top: false,
         })
     }
 
@@ -297,7 +316,8 @@ impl DocumentView {
             return;
         };
         let offset = floor_char_boundary(&text, spot.offset);
-        let revealed = std::cell::Cell::new(false);
+        // The rendered character the place is shown by, and the side of it.
+        let revealed: Cell<Option<(usize, CaretAffinity)>> = Cell::new(None);
         let step: Step = Rc::new(move |this, _, cx| {
             let Some(view) = this.text_view.clone() else {
                 return true;
@@ -305,28 +325,37 @@ impl DocumentView {
             // Bring the place into the view first, so it gets painted and can be
             // measured; the new view may still be parsing the text, so try until it
             // has rendered it.
-            if !revealed.get() {
+            let Some((place, affinity)) = revealed.get() else {
                 view.update(cx, |view, cx| {
                     let rendered = view.rendered_text();
-                    let shown = next_chars(&text, offset)
-                        .find_map(|(start, end)| rendered.range_for_source(start..end));
-                    if let Some(range) = shown {
-                        revealed.set(view.reveal_range(range.start..range.start, cx).is_ok());
+                    let shown = chars_near(&text, offset).find_map(|(char, affinity)| {
+                        let range = rendered.range_for_source(char.clone())?;
+                        Some(match affinity {
+                            CaretAffinity::Downstream => (range.start, char.start, affinity),
+                            CaretAffinity::Upstream => (range.end, char.end, affinity),
+                        })
+                    });
+                    if let Some((at, place, affinity)) = shown
+                        && view.reveal_range(at..at, cx).is_ok()
+                    {
+                        revealed.set(Some((place, affinity)));
                     }
                 });
                 return false;
-            }
+            };
             let view = view.read(cx);
             let viewport = view.list_state().viewport_bounds();
             if viewport.size.height <= px(0.) {
                 return false;
             }
-            let Some(caret) = view.bounds_for_source_offset(offset, CaretAffinity::Downstream)
-            else {
+            let Some(caret) = view.bounds_for_source_offset(place, affinity) else {
                 return false;
             };
+            // Revealing scrolls only to what is out of sight: still at the top, the view
+            // shows the place there.
+            let stays = spot.at_top && is_start(view.list_state().logical_scroll_top());
             let delta = caret.top() - (viewport.top() + viewport.size.height * spot.frac);
-            if delta.abs() > px(1.) {
+            if !stays && delta.abs() > px(1.) {
                 view.list_state().scroll_by(delta);
             }
             this.spots.shown = Some(Shown::Markdown(view.list_state().logical_scroll_top()));
@@ -401,7 +430,8 @@ impl DocumentView {
         let anchor = if self.dirty || self.is_composing(cx) {
             None
         } else {
-            VisibleText::new(&text).anchor_at(spot.offset)
+            let offset = floor_char_boundary(&text, spot.offset);
+            VisibleText::new(&text).anchor_at(offset, line_at(&text, offset))
         };
         let ratio = if text.is_empty() {
             0.
@@ -420,6 +450,7 @@ impl DocumentView {
                         anchor.as_ref(),
                         ratio,
                         spot.frac,
+                        spot.at_top,
                         asked,
                     );
                 }
@@ -469,17 +500,47 @@ async fn wait_for_load(loads: &Arc<AtomicUsize>, before: usize, cx: &mut AsyncAp
     }
 }
 
-/// Each character's range from `offset` on, then backwards from it: the first that
-/// renders anything is the place shown (blank lines and markup render nothing).
-fn next_chars(text: &str, offset: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
-    let forward = text[offset..]
-        .char_indices()
-        .map(move |(at, c)| (offset + at, offset + at + c.len_utf8()));
-    let backward = text[..offset]
-        .char_indices()
-        .rev()
-        .map(|(at, c)| (at, at + c.len_utf8()));
-    forward.take(4096).chain(backward.take(4096))
+/// The characters a place may be shown by, the best first, and which side of each is the
+/// place: the first that renders anything is taken (blank lines and markup render
+/// nothing). Those on the line of `offset` come before all others: a cursor at a line's
+/// end is on that line, not on the text after it.
+fn chars_near(
+    text: &str,
+    offset: usize,
+) -> impl Iterator<Item = (Range<usize>, CaretAffinity)> + '_ {
+    let line = line_at(text, offset);
+    let forward = |from: Range<usize>| {
+        let start = from.start;
+        text[from].char_indices().map(move |(at, c)| {
+            let at = start + at;
+            (at..at + c.len_utf8(), CaretAffinity::Downstream)
+        })
+    };
+    let backward = |from: Range<usize>| {
+        let start = from.start;
+        text[from].char_indices().rev().map(move |(at, c)| {
+            let at = start + at;
+            (at..at + c.len_utf8(), CaretAffinity::Upstream)
+        })
+    };
+    forward(offset..line.end)
+        .take(4096)
+        .chain(backward(line.start..offset).take(4096))
+        .chain(forward(line.end..text.len()).take(4096))
+        .chain(backward(0..line.start).take(4096))
+}
+
+/// The line `offset` is on, without its line break.
+fn line_at(text: &str, offset: usize) -> Range<usize> {
+    let start = text[..offset].rfind('\n').map_or(0, |at| at + 1);
+    let end = text[offset..]
+        .find('\n')
+        .map_or(text.len(), |at| offset + at);
+    start..end
+}
+
+fn is_start(scroll: ListOffset) -> bool {
+    scroll == ListOffset::default()
 }
 
 /// The start of each line after the one `offset` is on that holds more than whitespace.
@@ -502,4 +563,49 @@ fn floor_char_boundary(text: &str, offset: usize) -> usize {
         offset -= 1;
     }
     offset
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: GPUI's own `test` attribute would come with it.
+    use super::{chars_near, line_at};
+    use gpui_kit::component::text::CaretAffinity::{Downstream, Upstream};
+
+    const TEXT: &str = "# 題\n\n本文";
+
+    #[test]
+    fn a_line_is_found_from_anywhere_on_it() {
+        let end = TEXT.find('\n').unwrap();
+        for offset in [0, 2, end] {
+            assert_eq!(line_at(TEXT, offset), 0..end);
+        }
+        assert_eq!(line_at(TEXT, end + 1), end + 1..end + 1);
+        assert_eq!(line_at(TEXT, TEXT.len()), end + 2..TEXT.len());
+    }
+
+    #[test]
+    fn a_lines_end_is_shown_by_that_line() {
+        let end = TEXT.find('\n').unwrap();
+        assert_eq!(chars_near(TEXT, end).next(), Some((2..end, Upstream)));
+        assert_eq!(chars_near(TEXT, 2).next(), Some((2..end, Downstream)));
+    }
+
+    #[test]
+    fn an_empty_line_is_shown_by_what_follows() {
+        let empty = TEXT.find('\n').unwrap() + 1;
+        let first = chars_near(TEXT, empty).find(|(char, _)| !TEXT[char.clone()].trim().is_empty());
+        assert_eq!(first, Some((empty + 1..empty + 4, Downstream)));
+    }
+
+    #[test]
+    fn every_character_is_tried_once() {
+        for (offset, _) in TEXT.char_indices() {
+            let mut starts: Vec<_> = chars_near(TEXT, offset)
+                .map(|(char, _)| char.start)
+                .collect();
+            starts.sort_unstable();
+            let all: Vec<_> = TEXT.char_indices().map(|(at, _)| at).collect();
+            assert_eq!(starts, all);
+        }
+    }
 }

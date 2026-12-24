@@ -158,13 +158,15 @@ pub fn spot(webview: &WebView) -> oneshot::Receiver<Option<PageSpot>> {
 }
 
 /// Scroll the page so `anchor`'s place shows `frac` of the way down the window; if
-/// the page does not hold it, to `ratio` of the way down the page. Not if the user has
+/// the page does not hold it, to `ratio` of the way down the page. With `at_top`, to the
+/// page's top instead if the place shows there. Not if the user has
 /// used the page since `asked` ([`now`]): their place is theirs.
 pub fn scroll_to(
     webview: &WebView,
     anchor: Option<&TextAnchor>,
     ratio: f64,
     frac: f32,
+    at_top: bool,
     asked: f64,
 ) {
     let (snippet, nth) = anchor.map_or((String::new(), 0), |anchor| {
@@ -185,13 +187,13 @@ pub fn scroll_to(
     let script = format!(
         r#"(() => {{
 {PAGE_TEXT}
-  const snippet = {snippet}, nth = {nth}, ratio = {ratio}, frac = {frac}, asked = {asked};
+  const snippet = {snippet}, nth = {nth}, ratio = {ratio}, frac = {frac}, atTop = {at_top}, asked = {asked};
   const used = () => (window[INPUT] || 0) > asked;
   if (used()) return;
   // After a reload the browser puts the old scroll position back; go after it.
   requestAnimationFrame(() => requestAnimationFrame(() => {{
     if (used()) return;
-    let y = null;
+    let y = null, height = 0;
     if (snippet) {{
       const page = pageText();
       let found = -1;
@@ -202,11 +204,11 @@ pub fn scroll_to(
       }}
       if (found >= 0) {{
         const rect = charRect(...page.at[found]);
-        if (rect.height) y = rect.top + scrollY;
+        if (rect.height) [y, height] = [rect.top + scrollY, rect.height];
       }}
     }}
     if (y === null) y = ratio * scrollable() + frac * innerHeight;
-    scrollTo(scrollX, Math.max(0, y - frac * innerHeight));
+    scrollTo(scrollX, atTop && y + height <= innerHeight ? 0 : Math.max(0, y - frac * innerHeight));
     window[SHOWN] = scrollY;
   }}));
 }})()"#
