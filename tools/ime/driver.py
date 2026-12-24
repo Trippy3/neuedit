@@ -56,10 +56,12 @@ CASE = CASES[NAME]
 # Seconds between events: a person typing, faster than that, all at once.
 PACE = {"s": 0.13, "m": 0.04, "b": 0}[SPEED]
 FCITX = os.environ.get("NE_FCITX_ROOT")
+# Where the tabs begin: after the button at their left.
+TABS = 41
 # Above y=60: Mozc's candidate window opens just below the first line.
 SPOTS = {
     "end": (380, 54), "far": (300, 54), "mid": (108, 54), "inside": (68, 54), "start": (53, 54),
-    "line2": (380, 78), "tab1": (46, 16), "tab2": (168, 16), "close1": (116, 16),
+    "line2": (380, 78), "tab1": (TABS + 46, 16), "tab2": (TABS + 168, 16), "close1": (TABS + 116, 16),
 }
 T0 = time.monotonic()
 marks = open("marks.log", "w", buffering=1)

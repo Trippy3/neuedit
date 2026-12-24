@@ -1,5 +1,7 @@
 //! A window and its tabs.
 
+mod blank;
+mod choose;
 mod close;
 mod controls;
 mod detach;
@@ -15,7 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use ne_core::tabs::Tabs;
 
-pub use open::open_paths;
+pub use open::{open_blank, open_paths};
 
 use crate::actions::{NextTab, PreviousTab};
 use crate::document_view::{
@@ -48,6 +50,13 @@ struct TabEntry {
 pub struct Workspace {
     tabs: Tabs<TabEntry>,
     close_state: CloseState,
+    /// The window was opened without a file, and has none yet. Not so one that waits for a
+    /// tab (`arriving`), which has no tab either: that one takes no files.
+    blank: bool,
+    /// The keyboard's place while there is no document.
+    focus_handle: FocusHandle,
+    /// The system's dialog to choose files is open for this window.
+    choosing: bool,
     /// Prompts open in this window. While any is, the selected WebView stays hidden.
     prompts: usize,
     /// The document whose tab is being dragged (`detach`). Cleared by any release inside
@@ -70,6 +79,9 @@ impl Workspace {
         Self {
             tabs: Tabs::default(),
             close_state: CloseState::Idle,
+            blank: false,
+            focus_handle: cx.focus_handle(),
+            choosing: false,
             prompts: 0,
             dragging: None,
             arriving: None,
@@ -92,6 +104,7 @@ impl Workspace {
     ) {
         let subscription = cx.subscribe_in(&document, window, Self::on_document_event);
         let observation = cx.observe(&document, |_, _, cx| cx.notify());
+        self.blank = false;
         self.show_active(false, window, cx);
         self.tabs.push(TabEntry {
             document: document.clone(),
@@ -282,6 +295,7 @@ impl Workspace {
             .selected_index(self.tabs.active().unwrap_or_default())
             .track_scroll(&self.tab_scroll)
             .children(tabs)
+            .prefix(self.leading_controls(cx))
             .suffix(self.controls(cx))
             .on_click(move |index, window, cx| {
                 let _ = this.update(cx, |this, cx| this.select(*index, window, cx));
@@ -301,8 +315,10 @@ impl Render for Workspace {
             Some(card) if over_page => (Some(card.flex_none().py_2()), None),
             card => (None, card.map(|card| card.absolute().top_3().left_0())),
         };
+        let blank = self.blank.then(|| self.blank_view(cx));
         v_flex()
             .id("workspace")
+            .on_action(cx.listener(Self::choose_files))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))
@@ -320,6 +336,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .children(active)
+                    .children(blank)
                     .children(floating),
             )
             .child(self.status_bar(cx))

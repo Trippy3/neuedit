@@ -54,14 +54,15 @@ alias ne=neuedit
 ## Use
 
 ```text
-neuedit [--light | --dark] [--] FILE...
+neuedit [--light | --dark] [--] [FILE...]
 ```
 
 Files open as tabs in one window. Starting `neuedit` again adds tabs to the window that is
-already open.
+already open. Without a file it opens an empty window, to choose files from.
 
 | Key | Action |
 |---|---|
+| `Ctrl+O` | Choose files to open |
 | `Ctrl+E` | Switch between the rendered view and the source |
 | `Ctrl+S` | Save |
 | `Ctrl+W` | Close the tab |

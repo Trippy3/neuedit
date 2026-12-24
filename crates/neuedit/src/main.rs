@@ -1,4 +1,4 @@
-//! Neu Edit. Usage: `neuedit [--light | --dark] [--] FILE...`
+//! Neu Edit. Usage: `neuedit [--light | --dark] [--] [FILE...]`
 //!
 //! Linux always runs on X11/XWayland: the embedded WebView needs it.
 
@@ -42,11 +42,6 @@ fn main() {
             std::process::exit(2);
         }
     };
-    // Opening without a file needs the folder tree and fuzzy finder, which come later.
-    if args.files.is_empty() {
-        eprintln!("{}", cli::USAGE);
-        std::process::exit(2);
-    }
     // Paths are made absolute here, against the folder `neuedit` was started in, before
     // they may go to another process.
     let files: Vec<PathBuf> = args
@@ -109,6 +104,7 @@ fn main() {
                 // If the queue is gone, `done` is dropped and the sender is told to retry.
                 let _ = jobs.unbounded_send(opener::Job::Open {
                     request,
+                    into: None,
                     done: Some(done),
                 });
                 reply
@@ -121,8 +117,10 @@ fn main() {
         .detach();
         let _ = jobs.unbounded_send(opener::Job::Open {
             request,
+            into: None,
             done: None,
         });
+        opener::init(jobs, cx);
         opener::run(queue, config.window, stopper, cx);
         cx.activate(true);
     });

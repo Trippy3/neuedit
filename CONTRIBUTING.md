@@ -45,7 +45,7 @@ These are not run in CI. Build with `cargo build --release` first, and choose by
 
 | Command | What it checks |
 |---|---|
-| `tools/smoke-parallel.sh WORKDIR [GROUP...]` | Opening, saving, tabs, prompts, HTML, in about a minute. Works in new folders inside `WORKDIR`, on hidden displays. Needs `xvfb` and `fluxbox` (or another window manager, named in `NE_TEST_WM`) |
+| `tools/smoke-parallel.sh WORKDIR [GROUP...]` | Opening, saving, tabs, prompts, HTML, in about a minute. Works in new folders inside `WORKDIR`, on hidden displays. Needs `xvfb`, `python3-gi` and `fluxbox` (or another window manager, named in `NE_TEST_WM`) |
 | `python3 -I tools/smoke.py WORKDIR [GROUP...]` | The same, one after another on your own display. Takes the keyboard for about 5 minutes |
 | `tools/ime/run.sh` | Japanese input, in a private X server ([tools/ime/README.md](tools/ime/README.md)) |
 | `tools/prompts/run.sh` | Prompts opened again and again under OpenGL |
