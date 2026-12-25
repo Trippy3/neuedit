@@ -711,7 +711,8 @@ def handing_over(d, work):
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
-        links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files)}
+        links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
+        copying_code)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -1598,6 +1599,43 @@ def choosing_files(d, work):
         results.append(check("Ctrl+W closes a window without a file, and the app ends", app.wait(5) == 0))
     finally:
         dialog.stop()
+    return results
+
+
+def copying_code(d, work):
+    """The button on a code block of rendered Markdown: what it copies is pasted into a file."""
+    results = []
+    long = "echo " + " ".join(["とても長い行"] * 30)
+    cases = {
+        "a block in a language, with its indents, empty lines and long line":
+            ("```python\n", f"def f(x):\n    if x:\n\treturn 1\n\n\n    # {long}\n    return '日本語'\n\n", "```"),
+        "a block without a language": ("```\n", "cargo run --  --light\n", "```"),
+        "a block that ends in empty lines, without those":
+            ("```sh\n", "\n  echo abc  \n\n\n", "```"),
+        "a block that holds a fence": ("````md\n", "```sh\nls\n```\n", "````"),
+    }
+    out = work / "pasted.txt"
+    for name, (start, code, end) in cases.items():
+        document = work / "code.md"
+        document.write_text(f"{start}{code}{end}\n")
+        out.write_text("")
+        app = App(d, out, document, title="code.md — Neu Edit")
+        # The block is as wide as the text's column, in the middle of the window.
+        width, _ = app.size()
+        spot = (width // 2 + 380 - 19, 77)
+        before = app.row(spot[1], spot[0] - 8, 16)
+        app.click(*spot)
+        copied = app.row(spot[1], spot[0] - 8, 16)
+        app.keys("Control_L", "Tab")
+        app.keys("Control_L", "v")
+        app.keys("Control_L", "s")
+        wait_for(lambda: out.read_text() != "")
+        # Without the line breaks at the end, but with the spaces.
+        want = code.rstrip("\n")
+        results.append(check(f"the button copies {name}", out.read_text() == want and copied != before,
+                             f"{out.read_text()!r}, button changed: {copied != before}"))
+        app.stop()
+        wait_for(lambda: not window_titles())
     return results
 
 

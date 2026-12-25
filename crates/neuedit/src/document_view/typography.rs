@@ -23,6 +23,8 @@ const PARAGRAPH_GAP: Rems = rems(1.);
 const HEADING_SIZES: [Pixels; 6] = [px(28.), px(22.), px(18.), px(16.), px(15.), px(14.)];
 /// The same as code within the text.
 const CODE_SIZE: Pixels = px(14.);
+/// Room above the code of a block for its language and copy button (`code_actions`).
+const CODE_TOP: Pixels = px(34.);
 /// Cells are short, and have room of their own around them.
 const TABLE_LINE_HEIGHT: f32 = 1.55;
 /// Above and below code within the text. Without it GPUI Kit takes the height of the box
@@ -46,7 +48,7 @@ pub(super) fn styled(view: TextView) -> TextView {
     let style = TextViewStyle::default()
         .paragraph_gap(PARAGRAPH_GAP)
         .heading_font_size(|level, _| heading_size(level))
-        .code_block(StyleRefinement::default().text_size(CODE_SIZE))
+        .code_block(StyleRefinement::default().text_size(CODE_SIZE).pt(CODE_TOP))
         .table_head(StyleRefinement::default().font_weight(FontWeight::SEMIBOLD))
         .table(table_line);
     view.style(style)

@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
-use super::{DiskStatus, DocumentView, typography};
+use super::{DiskStatus, DocumentView, code_actions, typography};
 use crate::{mermaid::MermaidPlugin, theme, timing};
 
 /// The size of a tab's dot.
@@ -40,6 +40,7 @@ impl DocumentView {
                 let side = typography::side_padding(window.viewport_size().width);
                 typography::styled(TextView::new(state))
                     .plugin(MermaidPlugin)
+                    .code_block_actions(|block, _, cx| code_actions::code_actions(block, cx))
                     .image_source(move |uri| resolve_image(&base, uri))
                     .on_link_click(|url, _, _, cx| cx.open_url(url))
                     .selectable(true)
