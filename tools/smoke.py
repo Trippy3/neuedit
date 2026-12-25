@@ -710,7 +710,7 @@ def handing_over(d, work):
 
 def main():
     groups = {group.__name__: group for group in (
-        editing, tabs, handing_over, outside_changes, outside_changes_more,
+        editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
@@ -914,6 +914,50 @@ def replace_link(link, target):
     temporary.unlink(missing_ok=True)
     temporary.symlink_to(target)
     os.replace(temporary, link)
+
+
+def pipes(d, work):
+    """Named pipes where files are expected: reading one the ordinary way never ends."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    text, pipe, page = work / "text.txt", work / "pipe.txt", work / "pipes.html"
+    text.write_text("text\n")
+    os.mkfifo(pipe)
+    app = App(d, text)
+    app.keys("x")
+    code, _ = run_ne(pipe)
+    told = wait_for(lambda: app.title_has(title(pipe.name)))
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "s")
+    results.append(check("a pipe is not opened, and the document beside it can still be saved",
+                         told and wait_for(lambda: text.read_text() == "xtext\n"),
+                         f"{code} {window_titles()} {text.read_text()!r}"))
+
+    app.keys("y")
+    text.unlink()
+    os.mkfifo(text)
+    time.sleep(1.0)
+    app.keys("Control_L", "s")
+    app.keys("Escape")
+    kept = text.is_fifo()
+    text.unlink()
+    text.write_text("xtext\n")
+    time.sleep(1.0)
+    app.keys("Control_L", "s")
+    results.append(check("a file replaced by a pipe is not saved to; once it is back, the edits are saved",
+                         kept and wait_for(lambda: text.read_text() == "xytext\n"),
+                         f"{kept} {window_titles()} {text.read_text()!r}"))
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    os.mkfifo(work / "pipe.png")
+    page.write_text(COLOR_PAGE + '<img src="pipe.png">')
+    app = App(d, page)
+    shown = wait_for(lambda: app.pixel(550, 400) == RED)
+    app.keys("Control_L", "w")
+    results.append(check("a page that names a pipe as a picture is shown, and the app still answers",
+                         shown and app.wait(5) == 0, f"{shown}"))
+    return results
 
 
 def outside_changes_more(d, work):

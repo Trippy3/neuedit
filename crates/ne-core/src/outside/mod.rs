@@ -266,6 +266,22 @@ mod tests {
         assert_eq!(check(&path, held, true), Reaction::InSync);
     }
 
+    /// Reading it the ordinary way would never return.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_replaced_by_a_pipe_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.md");
+        fs::write(&path, "text").unwrap();
+        let held = stamp_of(&path);
+        fs::remove_file(&path).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        for dirty in [false, true] {
+            assert!(matches!(check(&path, held, dirty), Reaction::Unreadable(_)));
+        }
+    }
+
     #[test]
     fn invalid_utf8_is_not_reloaded() {
         let dir = tempfile::tempdir().unwrap();

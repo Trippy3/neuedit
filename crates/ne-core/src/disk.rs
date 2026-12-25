@@ -1,5 +1,6 @@
 //! Reading and saving files.
 //!
+//! - Only regular files are read ([`open`]): waiting for a pipe would stop the app.
 //! - Files over [`LARGE_FILE_BYTES`] open only after confirmation, read-only.
 //! - A [`Stamp`] taken when the file was read lets [`save`] refuse to overwrite
 //!   changes another program made in the meantime, including while saving.
@@ -11,7 +12,7 @@
 use std::fmt;
 use std::fs;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 /// Larger files open read-only after the user confirms.
@@ -56,8 +57,46 @@ pub struct Loaded {
     pub stamp: Stamp,
 }
 
+/// Open a file to read it. An error for anything but a regular file: opening or reading a
+/// pipe or a device may never end.
+pub fn open(path: &Path) -> io::Result<fs::File> {
+    open_with(path, || {})
+}
+
+/// [`open`], running `between` after the first look (to replace the file, in tests).
+fn open_with(path: &Path, between: impl FnOnce()) -> io::Result<fs::File> {
+    // Before opening it, which the other end of a pipe, or a device, would notice.
+    ensure_regular(&fs::metadata(path)?)?;
+    between();
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    // It may be another file by now, so opening does not wait, and what was opened is
+    // looked at again. Reading a regular file is not changed by this.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path)?;
+    ensure_regular(&file.metadata()?)?;
+    Ok(file)
+}
+
+fn ensure_regular(metadata: &fs::Metadata) -> io::Result<()> {
+    if metadata.is_file() {
+        return Ok(());
+    }
+    let reason = "フォルダーやパイプなど、通常のファイルではないものは読めません";
+    Err(io::Error::new(io::ErrorKind::InvalidInput, reason))
+}
+
+/// All that the file `path` holds ([`open`]).
+pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    let mut file = open(path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 pub fn read(path: &Path) -> io::Result<Loaded> {
-    let bytes = fs::read(path)?;
+    let bytes = read_bytes(path)?;
     let stamp = Stamp::of(&bytes);
     Ok(Loaded { bytes, stamp })
 }
@@ -220,7 +259,7 @@ fn save_with_hook(
 }
 
 fn check(target: &Path, expected: Expected) -> Result<(), SaveError> {
-    let now = match fs::read(target) {
+    let now = match read_bytes(target) {
         Ok(current) => Some(Stamp::of(&current)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.into()),
@@ -307,6 +346,44 @@ mod tests {
         assert_eq!(classify(0), OpenSize::Normal);
         assert_eq!(classify(LARGE_FILE_BYTES), OpenSize::Normal);
         assert_eq!(classify(LARGE_FILE_BYTES + 1), OpenSize::Large);
+    }
+
+    #[cfg(unix)]
+    fn make_pipe(path: &Path) {
+        let made = std::process::Command::new("mkfifo").arg(path).status();
+        assert!(made.unwrap().success());
+    }
+
+    /// Opening a pipe the ordinary way waits for its other end: these would never return.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_refused_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pipe.md");
+        make_pipe(&path);
+        let refused = |error: &io::Error| error.kind() == io::ErrorKind::InvalidInput;
+        assert!(refused(&read(&path).unwrap_err()));
+        assert!(refused(&read(dir.path()).unwrap_err()));
+        assert!(refused(&read(Path::new("/dev/zero")).unwrap_err()));
+        for expected in [Expected::Unchanged(Stamp::of(b"")), Expected::Missing] {
+            assert!(
+                matches!(save(&path, b"x", expected), Err(SaveError::Io(error)) if refused(&error))
+            );
+        }
+        assert_eq!(names_in(dir.path()), vec!["pipe.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_replaced_by_a_pipe_while_it_is_opened_is_refused_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.md");
+        fs::write(&path, "text").unwrap();
+        let opened = open_with(&path, || {
+            fs::remove_file(&path).unwrap();
+            make_pipe(&path);
+        });
+        assert_eq!(opened.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]
