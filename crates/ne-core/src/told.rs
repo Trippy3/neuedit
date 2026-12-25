@@ -16,7 +16,7 @@ pub fn line(text: &str) -> String {
 fn plain(char: char) -> char {
     let acts = char.is_control()
         // Line and paragraph separators, and the marks that turn text around.
-        || matches!(char, '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+        || matches!(char, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     if acts { '\u{FFFD}' } else { char }
 }
 
@@ -29,6 +29,9 @@ mod tests {
         assert_eq!(line("週報 (1).md"), "週報 (1).md");
         assert_eq!(line("a\nb\r\u{1b}[31mc\u{9b}d"), "a�b��[31mc�d");
         assert_eq!(line("a\u{202E}lmth.exe\u{2028}"), "a�lmth.exe�");
+        assert_eq!(line("a\u{061C}b\u{200E}c\u{200F}"), "a�b�c�");
+        // Emoji are joined by this one.
+        assert_eq!(line("👩\u{200D}💻"), "👩\u{200D}💻");
     }
 
     #[test]
