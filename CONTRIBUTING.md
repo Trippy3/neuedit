@@ -20,11 +20,14 @@ them lightly; language servers, completion and the like are out of scope.
    cargo test --workspace --locked
    cargo build -p neuedit --no-default-features --locked
    python3 tools/check_vendor.py
+   python3 -I tools/test_release.py
+   python3 -I tools/licenses.py target/licenses
    tools/ime/unit.sh
    cargo deny check    # cargo install cargo-deny
    ```
 
-4. Open a pull request. Say what you changed, why, and how you tried it.
+4. If users will notice the change, add a line to [CHANGELOG.md](CHANGELOG.md) under **Unreleased**. Leave the version as it is ([RELEASING.md](RELEASING.md)).
+5. Open a pull request. Say what you changed, why, and how you tried it.
 
 Code, comments and commit messages are in English; the user interface and the documents in
 `docs/` are in Japanese. Commit subjects start with a type: `feat:`, `fix:`, `refactor:`,
@@ -42,7 +45,7 @@ These are not run in CI. Build with `cargo build --release` first, and choose by
 | Saving, changes by other programs | The groups of `smoke-parallel.sh` for it |
 | Japanese input, `vendor/` | All of `tools/ime/run.sh` |
 | Any change to the app, once before its pull request is merged | All of `smoke-parallel.sh` |
-| The Linux package, dependencies | `tools/package-deb.sh`, then `tools/try-deb.sh` in a container, or the Package workflow for both ([packaging/README.md](packaging/README.md)) |
+| The Linux package, dependencies | `tools/package-deb.sh`, then `tools/try-deb.sh` in a container, or the Release workflow, started by hand, for both ([packaging/README.md](packaging/README.md)) |
 
 | Command | What it checks |
 |---|---|

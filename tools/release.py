@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""The rules for versions and tags, in one place for the scripts and the Release workflow.
+
+    python3 -I tools/release.py deb-version 0.1.0-rc.1    0.1.0~rc.1, as Debian orders it
+    python3 -I tools/release.py check v0.1.0              fails unless the tag fits this commit
+    python3 -I tools/release.py notes v0.1.0              what the release says
+    python3 -I tools/release.py older v0.1.0 FOLDER       fetches the package it has to update, if any
+
+A version is X.Y.Z, or X.Y.Z-rc.N for a candidate. Nothing else is released.
+"""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+NUMBER = r"(0|[1-9][0-9]*)"
+VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-rc\.([1-9][0-9]*))?", re.ASCII)
+
+
+def parse(version):
+    """What versions are ordered by. A candidate comes before its version."""
+    match = VERSION.fullmatch(version)
+    if not match:
+        raise SystemExit(f"not a version to release: {version!r} (X.Y.Z or X.Y.Z-rc.N)")
+    major, minor, patch, candidate = match.groups()
+    return int(major), int(minor), int(patch), float("inf") if candidate is None else int(candidate)
+
+
+def is_candidate(version):
+    return parse(version)[3] != float("inf")
+
+
+def from_tag(tag):
+    if not tag.startswith("v"):
+        raise SystemExit(f"not a tag of a version: {tag!r} (vX.Y.Z or vX.Y.Z-rc.N)")
+    parse(tag[1:])
+    return tag[1:]
+
+
+def deb_version(version):
+    """Debian sorts 0.1.0-rc.1 after 0.1.0, and 0.1.0~rc.1 before it."""
+    parse(version)
+    return version.replace("-", "~")
+
+
+def deb_file(version):
+    """The name package-deb.sh gives its first revision, the only one that is released."""
+    return f"neuedit_{deb_version(version).replace('~', '.')}-1_amd64.deb"
+
+
+def changes(changelog, version):
+    """The part of the changelog for `version`. A candidate has what is not released yet,
+    which is left there for the version itself."""
+    heading = r"Unreleased" if is_candidate(version) else rf"{re.escape(version)} - [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}"
+    match = re.search(rf"^## {heading}\n(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)
+    if not match or not match[1].strip():
+        wanted = "Unreleased" if is_candidate(version) else f"{version} - YYYY-MM-DD"
+        raise SystemExit(f"CHANGELOG.md says nothing under '## {wanted}'")
+    return match[1].strip()
+
+
+def notes(changelog, version):
+    text = changes(changelog, version)
+    candidate = "This is a candidate to try, not the release itself.\n\n" if is_candidate(version) else ""
+    return f"""{candidate}{text}
+
+## Install
+
+Tested on Ubuntu 22.04 and 24.04, amd64. Download `{deb_file(version)}` and `SHA256SUMS`.
+
+In their folder, run this. It installs that file, and only if its checksum is right:
+
+```bash
+deb={deb_file(version)}
+awk -v deb="$deb" '$2 == deb' SHA256SUMS | sha256sum --check --strict - &&
+  sudo apt install "./$deb"
+```
+
+`neuedit_*_sources.tar` has the sources of the parts under the MPL and the EPL.
+"""
+
+
+def updates_from(tags, published, version):
+    """The tag of the one version whose package has to update to `version`, or None.
+
+    For a version, its newest candidate: the one that was tried. Without candidates, and for
+    a candidate, the newest version before it that was published, as that is what people have.
+    """
+    versions = [tag[1:] for tag in tags if tag.startswith("v") and VERSION.fullmatch(tag[1:])]
+    older = sorted((other for other in versions if parse(other) < parse(version)), key=parse)
+    own = [other for other in older if is_candidate(other) and parse(other)[:3] == parse(version)[:3]]
+    if own and not is_candidate(version):
+        return f"v{own[-1]}"
+    released = [f"v{other}" for other in older if not is_candidate(other) and f"v{other}" in published]
+    return released[-1] if released else None
+
+
+def output(*command):
+    return subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, check=True, text=True).stdout
+
+
+def fetch_older(version, folder):
+    """Puts the package that has to update to `version` in `folder`. Whatever keeps it from
+    being the right one ends this: only where there is none to update may that be left out."""
+    repository = f"repos/{os.environ['GITHUB_REPOSITORY']}"
+    # Without the drafts: they cannot be read with the rights this has.
+    published = output("gh", "api", "--paginate", f"{repository}/releases",
+                       "--jq", ".[] | select(.draft | not) | .tag_name").split()
+    tag = updates_from(output("git", "tag", "--list").split(), published, version)
+    if tag is None:
+        return None
+    if tag in published:
+        output("gh", "release", "download", tag, "--pattern", "*.deb", "--pattern", "SHA256SUMS", "--dir", str(folder))
+    else:
+        commit = output("git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}").strip()
+        run = output("gh", "api", "--method", "GET", f"{repository}/actions/workflows/release.yml/runs",
+                     "-f", "event=push", "-f", f"branch={tag}", "-f", f"head_sha={commit}", "-f", "status=success",
+                     "--jq", ".workflow_runs[0].id // empty").strip()
+        if not run:
+            raise SystemExit(f"{tag} has to update to {version}, but no run made its package")
+        output("gh", "run", "download", run, "--name", "deb", "--dir", str(folder))
+    check_package(folder, tag[1:])
+    return tag
+
+
+def check_package(folder, version):
+    """Fails unless the one package in `folder` is that of `version`, as its SHA256SUMS has it."""
+    name = deb_file(version)
+    found = sorted(path.name for path in folder.glob("*.deb"))
+    if found != [name]:
+        raise SystemExit(f"wanted {name} alone, got {found}")
+    lines = [line.split() for line in (folder / "SHA256SUMS").read_text(encoding="utf-8").splitlines()]
+    if [hashlib.sha256((folder / name).read_bytes()).hexdigest(), name] not in lines:
+        raise SystemExit(f"{name} is not what its SHA256SUMS says")
+    wanted = ["neuedit", f"{deb_version(version)}-1"]
+    own = [output("dpkg-deb", "-f", str(folder / name), field).strip() for field in ("Package", "Version")]
+    if own != wanted:
+        raise SystemExit(f"{name} holds {own}, not {wanted}")
+
+
+def crate_versions():
+    metadata = json.loads(output("cargo", "metadata", "--format-version", "1", "--locked", "--no-deps"))
+    return {package["name"]: package["version"] for package in metadata["packages"]}
+
+
+def check(version):
+    for name, own in crate_versions().items():
+        if own != version:
+            raise SystemExit(f"the tag says {version}, and Cargo.toml {own} for {name}")
+    changes((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), version)
+
+
+def main(arguments):
+    match arguments:
+        case ["deb-version", version]:
+            print(deb_version(version))
+        case ["check", tag]:
+            check(from_tag(tag))
+        case ["notes", tag]:
+            print(notes((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), from_tag(tag)), end="")
+        case ["older", tag, folder]:
+            older = fetch_older(from_tag(tag), Path(folder).absolute())
+            print(f"to update: {older}" if older else "::notice::no version was published before: no update to try")
+        case _:
+            raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

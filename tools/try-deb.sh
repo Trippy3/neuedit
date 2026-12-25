@@ -1,17 +1,28 @@
 #!/bin/bash
-# Install a package on a clean Ubuntu, start it, install it again as an update, remove it:
+# Install a package on a clean Ubuntu, start it, install it again, remove it:
 #
-#     docker run --rm -v DEBS:/debs:ro -v "$PWD/tools:/tools:ro" ubuntu:24.04 /tools/try-deb.sh /debs/*.deb
+#     docker run --rm -v DEBS:/debs:ro -v "$PWD/tools:/tools:ro" ubuntu:24.04 /tools/try-deb.sh DEB [OLDER_DEB]
 #
+# With the package of an older version, that one is installed first and updated.
 # Changes the system: only in a container, as root. Needs nothing installed.
 set -euo pipefail
 [ -e /.dockerenv ] || [ -n "${NE_CONTAINER:-}" ] || { echo "only in a container" >&2; exit 2; }
-deb=$1
+deb=$1 older=${2:-}
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 # The container images drop most of /usr/share/doc; an ordinary Ubuntu does not.
 rm -f /etc/dpkg/dpkg.cfg.d/excludes
 apt-get update -qq
-apt-get install -y -qq "$deb" > /tmp/install.log 2>&1 || { tail -30 /tmp/install.log; exit 1; }
+installed() { dpkg-query -W -f '${Version}' neuedit; }
+install() { # DEB: as a user would. An older version than the one there is refused.
+    apt-get install -y -qq "$1" > /tmp/install.log 2>&1 || { tail -30 /tmp/install.log; exit 1; }
+}
+if [ -n "$older" ]; then
+    install "$older"
+    before=$(installed)
+    [ "$before" = "$(dpkg-deb -f "$older" Version)" ] || { echo "the older version is not installed" >&2; exit 1; }
+fi
+install "$deb"
+version=$(dpkg-deb -f "$deb" Version)
 # Only to try it: a display, and no part of Neu Edit's own needs.
 apt-get install -y -qq --no-install-recommends xvfb xauth dbus-daemon desktop-file-utils x11-utils > /tmp/tools.log 2>&1 ||
     { tail -30 /tmp/tools.log; exit 1; }
@@ -33,7 +44,10 @@ printf '# 見出し\n\n本文\n' > "/tmp/日本語 の場所/メモ.md"
 echo '<!doctype html><h1>報告</h1>' > "/tmp/日本語 の場所/報告.html"
 
 check "the command is the package's" [ "$(command -v neuedit)" = /usr/bin/neuedit ]
-check "it tells its version" bash -c 'neuedit --version | grep -q "^neuedit [0-9]"'
+check "the version installed is the package's, $version" [ "$(installed)" = "$version" ]
+[ -z "$older" ] || check "it has replaced $before, an older one" dpkg --compare-versions "$before" lt "$version"
+app=${version%-*}
+check "the command tells the same version" [ "$(neuedit --version)" = "neuedit ${app/\~/-}" ]
 check "the desktop entry is valid" desktop-file-validate /usr/share/applications/io.github.Trippy3.neuedit.desktop
 icon=$(sed -n 's/^Icon=//p' /usr/share/applications/io.github.Trippy3.neuedit.desktop)
 check "the entry's icon is there, drawn and in nine sizes" \
