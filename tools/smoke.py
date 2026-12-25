@@ -1610,6 +1610,8 @@ def copying_code(d, work):
         "a block in a language, with its indents, empty lines and long line":
             ("```python\n", f"def f(x):\n    if x:\n\treturn 1\n\n\n    # {long}\n    return '日本語'\n\n", "```"),
         "a block without a language": ("```\n", "cargo run --  --light\n", "```"),
+        "a block that ends in empty lines, without those":
+            ("```sh\n", "\n  echo abc  \n\n\n", "```"),
         "a block that holds a fence": ("````md\n", "```sh\nls\n```\n", "````"),
     }
     out = work / "pasted.txt"
@@ -1628,8 +1630,8 @@ def copying_code(d, work):
         app.keys("Control_L", "v")
         app.keys("Control_L", "s")
         wait_for(lambda: out.read_text() != "")
-        # The line break before the closing fence is the fence's.
-        want = code.removesuffix("\n")
+        # Without the line breaks at the end, but with the spaces.
+        want = code.rstrip("\n")
         results.append(check(f"the button copies {name}", out.read_text() == want and copied != before,
                              f"{out.read_text()!r}, button changed: {copied != before}"))
         app.stop()
