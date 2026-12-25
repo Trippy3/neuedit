@@ -6,6 +6,7 @@ pub mod cli;
 pub mod config;
 pub mod disk;
 pub mod document;
+pub mod file_checks;
 pub mod folder_tree;
 #[cfg(unix)]
 pub mod instance;

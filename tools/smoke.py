@@ -1707,6 +1707,24 @@ def folder_pane(d, work):
     results.append(check("a file another program makes appears", wait_for(lambda: app.title_has(title("0.txt"))),
                          f"{window_titles()}"))
 
+    # docs is closed. What changes in a closed folder is not watched: seen as it opens.
+    changing = root / "docs" / "changing.txt"
+    changing.write_text("text\n")
+    app.click(*row(1))
+    for name, change, opens in [
+            ("turned into a pipe", lambda: (changing.unlink(), os.mkfifo(changing)), False),
+            ("turned into text again", lambda: (changing.unlink(), changing.write_text("# text\n")), True)]:
+        app.click(*row(1))
+        change()
+        app.click(*row(1))
+        app.click(*row(3))
+        results.append(check(f"a file {name} while its folder is closed is taken as what it is now",
+                             wait_for(lambda: app.title_has(title(changing.name))) if opens
+                             else run_ne(root / "0.txt")[0] == 0 and app.title_has(title("0.txt")), f"{window_titles()}"))
+    app.click(*row(1))
+    app.click(*row(3))
+    wait_for(lambda: app.title_has(title("0.txt")))
+
     app.click(*row(1))
     app.keys("End")
     app.click(120, 60)

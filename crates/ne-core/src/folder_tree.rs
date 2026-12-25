@@ -8,13 +8,8 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::{self, Read as _};
+use std::io;
 use std::path::{Path, PathBuf};
-
-use crate::disk::{OpenSize, classify};
-
-/// How much of a file is read to see whether it is text.
-const HEAD: usize = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EntryKind {
@@ -91,29 +86,6 @@ fn leading_digits(text: &str) -> &str {
     &text[..end]
 }
 
-/// Whether Neu Edit can open `path`: a file that is not too large and, by its first part,
-/// UTF-8. It may still turn out not to be, further on.
-pub fn can_open(path: &Path) -> bool {
-    // Asked before opening: opening a pipe would wait for its other end.
-    let is_fit = path
-        .metadata()
-        .is_ok_and(|file| file.is_file() && classify(file.len()) != OpenSize::Large);
-    if !is_fit {
-        return false;
-    }
-    let mut head = Vec::with_capacity(HEAD);
-    let read =
-        std::fs::File::open(path).and_then(|file| file.take(HEAD as u64).read_to_end(&mut head));
-    if read.is_err() {
-        return false;
-    }
-    match std::str::from_utf8(&head) {
-        Ok(_) => true,
-        // Cut off within a character: only where the part ends, not the file.
-        Err(error) => error.error_len().is_none() && head.len() == HEAD,
-    }
-}
-
 /// A folder to read. Handed back with what it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wanted {
@@ -166,6 +138,8 @@ pub struct FolderTree {
     root: PathBuf,
     open: HashSet<PathBuf>,
     folders: HashMap<PathBuf, Folder>,
+    /// Those shown when it was last asked what to read. Only these are watched.
+    watched: HashSet<PathBuf>,
     turn: u64,
 }
 
@@ -175,6 +149,15 @@ impl FolderTree {
             root,
             ..Self::default()
         }
+    }
+
+    /// Show another folder, with none open in it. What is still being read for the old one is
+    /// dropped when it comes, also if the folder is shown again by then.
+    pub fn set_root(&mut self, root: PathBuf) {
+        *self = Self {
+            turn: self.turn,
+            ..Self::new(root)
+        };
     }
 
     pub fn root(&self) -> &Path {
@@ -214,12 +197,7 @@ impl FolderTree {
     }
 
     pub fn open(&mut self, folder: &Path) {
-        if self.open.insert(folder.to_path_buf())
-            && let Some(folder) = self.folders.get_mut(folder)
-        {
-            // Closed folders are not watched.
-            folder.stale = true;
-        }
+        self.open.insert(folder.to_path_buf());
     }
 
     pub fn close(&mut self, folder: &Path) {
@@ -264,13 +242,15 @@ impl FolderTree {
         }
     }
 
-    /// The folders shown that are to be read now. Each is given once.
+    /// The folders shown that are to be read now. Each is given once. One that was not shown
+    /// the last time is read again: it was not watched meanwhile.
     pub fn take_wanted(&mut self) -> Vec<Wanted> {
         let mut wanted = Vec::new();
-        for path in self.shown_folders() {
+        let shown = self.shown_folders();
+        let watched = std::mem::replace(&mut self.watched, shown.iter().cloned().collect());
+        for path in shown {
             let folder = self.folders.entry(path.clone()).or_default();
-            let unread = folder.read.is_none() && folder.asked.is_none();
-            if !unread && !folder.stale {
+            if watched.contains(&path) && !folder.stale {
                 continue;
             }
             self.turn += 1;
@@ -352,7 +332,6 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::disk::LARGE_FILE_BYTES;
 
     fn entry(name: &str, kind: EntryKind) -> Entry {
         Entry {
@@ -467,6 +446,7 @@ mod tests {
         tree.open(&docs);
         read_all(&mut tree);
         tree.close(&docs);
+        assert!(tree.take_wanted().is_empty());
         fs::write(docs.join("new.md"), "").unwrap();
         tree.toggle(&docs);
         assert!(shown(&tree).contains(&"  design.md".into()));
@@ -527,6 +507,47 @@ mod tests {
         assert_eq!(shown(&tree), ["(unreadable)"]);
     }
 
+    #[test]
+    fn folders_that_were_out_of_sight_are_read_again() {
+        let folder = project();
+        let (docs, sub) = (folder.path().join("docs"), folder.path().join("docs/sub"));
+        fs::create_dir(&sub).unwrap();
+        let mut tree = FolderTree::new(folder.path().to_path_buf());
+        tree.open(&docs);
+        tree.open(&sub);
+        read_all(&mut tree);
+        assert_eq!(read_all(&mut tree), Vec::<PathBuf>::new());
+
+        // Open in a closed folder.
+        tree.toggle(&docs);
+        read_all(&mut tree);
+        fs::write(sub.join("new.md"), "").unwrap();
+        tree.toggle(&docs);
+        assert_eq!(read_all(&mut tree), [docs.clone(), sub.clone()]);
+        assert!(shown(&tree).contains(&"    new.md".into()));
+
+        // Above the root.
+        let elsewhere = tempfile::tempdir().unwrap();
+        tree.reveal(&elsewhere.path().join("file"));
+        read_all(&mut tree);
+        tree.reveal(&folder.path().join("file"));
+        assert_eq!(read_all(&mut tree).len(), 3);
+    }
+
+    #[test]
+    fn what_was_read_before_another_root_was_shown_is_dropped() {
+        let (a, b) = (PathBuf::from("/a"), PathBuf::from("/b"));
+        let mut tree = FolderTree::new(a.clone());
+        let old = tree.take_wanted().remove(0);
+        tree.set_root(b);
+        tree.take_wanted();
+        tree.set_root(a);
+        let new = tree.take_wanted().remove(0);
+        assert!(!tree.take_read(&old, Ok(vec![entry("old", EntryKind::File)])));
+        assert!(tree.take_read(&new, Ok(vec![entry("new", EntryKind::File)])));
+        assert_eq!(shown(&tree), ["new"]);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_back_up_is_followed_only_as_far_as_it_is_opened() {
@@ -537,30 +558,5 @@ mod tests {
         tree.open(&up);
         assert_eq!(read_all(&mut tree).len(), 2);
         assert!(shown(&tree).contains(&"  docs/".into()));
-    }
-
-    #[test]
-    fn what_can_be_opened() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = |name: &str, bytes: &[u8]| {
-            let path = folder.path().join(name);
-            fs::write(&path, bytes).unwrap();
-            path
-        };
-        assert!(can_open(&file("empty", b"")));
-        assert!(can_open(&file("text.md", "日本語".as_bytes())));
-        assert!(!can_open(&file("picture.png", b"\x89PNG\r\n")));
-        assert!(!can_open(&file("cut.txt", &"日".as_bytes()[..2])));
-        // A character across the end of the part that is read.
-        let long = format!("{}日本語", "a".repeat(HEAD - 1));
-        assert!(can_open(&file("long.txt", long.as_bytes())));
-        let large = folder.path().join("large.txt");
-        fs::File::create(&large)
-            .unwrap()
-            .set_len(LARGE_FILE_BYTES + 1)
-            .unwrap();
-        assert!(!can_open(&large));
-        assert!(!can_open(folder.path()));
-        assert!(!can_open(&folder.path().join("nothing")));
     }
 }

@@ -2,12 +2,11 @@
 //!
 //! Nothing is read or watched while the pane is hidden. Shown, it reads the folders that
 //! are open in it, in the background, and watches those. Everything in them is listed; a
-//! file that cannot be opened is grey. That takes reading the start of each file, so it is
-//! looked into for the rows on the screen only.
+//! file that cannot be opened is grey (`ne_core::file_checks`). That takes reading the start
+//! of each file, so it is looked into for the rows on the screen only.
 //!
 //! The root stays as files under it are opened, so the files around them stay in sight.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use futures::StreamExt as _;
@@ -19,7 +18,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ne_core::folder_tree::{FolderTree, Item, Row, Wanted, can_open, read_folder};
+use ne_core::file_checks::{FileChecks, can_open};
+use ne_core::folder_tree::{FolderTree, Item, Row, Wanted, read_folder};
 
 use crate::disk_watch::{self, WatchId};
 use crate::theme;
@@ -39,15 +39,6 @@ pub(super) enum PaneEvent {
     Leave,
 }
 
-/// Whether a file can be opened, as last looked into.
-#[derive(Clone, Copy, Default)]
-struct Check {
-    /// `None` until known: shown as if it can.
-    can_open: Option<bool>,
-    /// The turn it was last asked in.
-    turn: u64,
-}
-
 pub(super) struct FolderPane {
     /// `None` until there is a file, whose folder is shown, or one was chosen.
     tree: Option<FolderTree>,
@@ -60,9 +51,7 @@ pub(super) struct FolderPane {
     cursor: Option<PathBuf>,
     /// Scroll to this one once it is listed.
     to_reveal: Option<PathBuf>,
-    checks: HashMap<PathBuf, Check>,
-    /// Counts what makes the checks old.
-    turn: u64,
+    checks: FileChecks,
     scroll: UniformListScrollHandle,
     focus_handle: FocusHandle,
     ping: disk_watch::Ping,
@@ -97,8 +86,7 @@ impl FolderPane {
             current: None,
             cursor: None,
             to_reveal: None,
-            checks: HashMap::new(),
-            turn: 1,
+            checks: FileChecks::default(),
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
             ping,
@@ -139,7 +127,11 @@ impl FolderPane {
     }
 
     pub(super) fn set_root(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        self.tree = Some(FolderTree::new(folder));
+        match &mut self.tree {
+            Some(tree) => tree.set_root(folder),
+            None => self.tree = Some(FolderTree::new(folder)),
+        }
+        self.checks.clear();
         self.cursor = None;
         self.list(cx);
     }
@@ -150,6 +142,8 @@ impl FolderPane {
         };
         let old = tree.root().to_path_buf();
         if tree.go_up() {
+            // Nothing was watched above.
+            self.checks.outdate();
             self.to_reveal = Some(old);
             self.list(cx);
         }
@@ -161,6 +155,8 @@ impl FolderPane {
             return;
         };
         tree.reveal(path);
+        // It may have opened folders, as `activate` does.
+        self.checks.outdate();
         self.cursor = Some(path.clone());
         self.to_reveal = Some(path.clone());
         self.list(cx);
@@ -168,7 +164,7 @@ impl FolderPane {
 
     /// Something changed in the folders shown, or may have while they were hidden.
     fn changed(&mut self, cx: &mut Context<Self>) {
-        self.turn += 1;
+        self.checks.outdate();
         if let Some(tree) = &mut self.tree {
             tree.refresh();
         }
@@ -231,41 +227,25 @@ impl FolderPane {
 
     /// Look into the files of `rows` that were not since the last change.
     fn check(&mut self, rows: std::ops::Range<usize>, cx: &mut Context<Self>) {
-        let mut asked = Vec::new();
-        for row in &self.rows[rows] {
-            let Item::File { path } = &row.item else {
-                continue;
-            };
-            let check = self.checks.entry(path.clone()).or_default();
-            if check.turn < self.turn {
-                check.turn = self.turn;
-                asked.push(path.clone());
-            }
-        }
-        if asked.is_empty() {
+        let files = self.rows[rows].iter().filter_map(|row| match &row.item {
+            Item::File { path } => Some(path.as_path()),
+            _ => None,
+        });
+        let Some(asked) = self.checks.ask(files) else {
             return;
-        }
+        };
         let checking = cx.background_spawn(async move {
-            let check = |path: PathBuf| {
-                let can_open = can_open(&path);
-                (path, can_open)
-            };
-            asked.into_iter().map(check).collect::<Vec<_>>()
+            let checked = asked.files.iter().map(|file| can_open(file)).collect();
+            (asked, checked)
         });
         cx.spawn(async move |this, cx| {
-            let checked = checking.await;
+            let (asked, checked) = checking.await;
             let _ = this.update(cx, |this, cx| {
-                for (path, can_open) in checked {
-                    this.checks.entry(path).or_default().can_open = Some(can_open);
-                }
+                this.checks.answer(asked, checked);
                 cx.notify();
             });
         })
         .detach();
-    }
-
-    fn cannot_open(&self, path: &Path) -> bool {
-        (self.checks.get(path)).is_some_and(|check| check.can_open == Some(false))
     }
 
     fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -278,10 +258,17 @@ impl FolderPane {
                 if let Some(tree) = &mut self.tree {
                     tree.toggle(&path);
                 }
+                // While it was closed, it was not watched.
+                self.checks.outdate();
                 self.list(cx);
             }
-            Item::File { path } if !self.cannot_open(&path) => cx.emit(PaneEvent::Open(path)),
-            Item::File { .. } | Item::Empty | Item::Unreadable => {}
+            // Not by what is shown, which may be old. Opening reads the file here, too.
+            Item::File { path } => {
+                if self.checks.look_now(&path) {
+                    cx.emit(PaneEvent::Open(path));
+                }
+            }
+            Item::Empty | Item::Unreadable => {}
         }
         cx.notify();
     }
@@ -409,7 +396,7 @@ impl FolderPane {
             .unwrap_or_default();
         let is_current = (self.current.as_ref())
             .is_some_and(|current| current.iter().any(|current| current == path));
-        let cannot_open = self.cannot_open(path);
+        let cannot_open = self.checks.cannot_open(path);
         let (chevron, icon) = match item {
             Item::Folder { open: true, .. } => (Some(IconName::ChevronDown), IconName::FolderOpen),
             Item::Folder { open: false, .. } => (Some(IconName::ChevronRight), IconName::Folder),
