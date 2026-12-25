@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crate::config::ThemeChoice;
+use crate::told;
 
 /// The option of [`Start::Launched`]. Not for users.
 pub const LAUNCHED: &str = "--launched";
@@ -55,7 +56,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             Some("--foreground") => parsed.start = Start::Foreground,
             Some(LAUNCHED) => parsed.start = Start::Launched,
             Some(flag) if flag.starts_with('-') && flag != "-" => {
-                return Err(format!("unknown option {flag}\n{USAGE}"));
+                return Err(format!("unknown option {}\n{USAGE}", told::line(flag)));
             }
             _ => parsed.files.push(arg.into()),
         }
@@ -97,6 +98,15 @@ mod tests {
             assert_eq!((parsed.start, parsed.files), (start, vec!["a.md".into()]));
         }
         assert!(!USAGE.contains(LAUNCHED));
+    }
+
+    #[test]
+    fn an_unknown_option_is_told_in_one_line() {
+        let said = parse_strs(&["--bad\nusage: fake\u{1b}[31m"]).unwrap_err();
+        assert_eq!(
+            said,
+            format!("unknown option --bad�usage: fake�[31m\n{USAGE}")
+        );
     }
 
     #[test]
