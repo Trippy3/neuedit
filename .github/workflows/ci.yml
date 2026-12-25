@@ -19,6 +19,8 @@ env:
 
 jobs:
   check:
+    # `main` asks for this check by its name: no other job may have it.
+    name: ci-check
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
