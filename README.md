@@ -106,6 +106,7 @@ window = "windows"   # "tabs" (default) or "windows": one window per file
 - Files over 10 MB do not open yet.
 - Images from the web are not loaded in Markdown.
 - With fcitx5, a tab moved to a new window starts with Japanese input turned off.
+- If the input method answers very late, clicking while composing can enter the text twice.
 
 Planned: opening files by fuzzy search, an outline, and search in the text.
 
