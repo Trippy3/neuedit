@@ -72,12 +72,18 @@ alias ne=neuedit
 ## Use
 
 ```text
-neuedit [--light | --dark] [--] [FILE...]
+neuedit [--light | --dark] [--foreground] [--] [FILE...]
 ```
 
 Files open as tabs in one window. Starting `neuedit` again adds tabs to the window that is
 already open. Without a file it opens an empty window, to choose files from. The files in the
 same folder can be shown beside the document; those Neu Edit cannot open are grey.
+
+`neuedit` ends as soon as the files are open, so the terminal, or the agent working in it,
+can go on. Closing the terminal leaves Neu Edit and unsaved edits as they are. The exit code
+is 0 if all the files are open, 1 if Neu Edit could not start or could not read one of them,
+and 2 if the command line is wrong. To look into a problem, `--foreground` keeps Neu Edit in
+the terminal, with its messages, if none is running yet.
 
 | Key | Action |
 |---|---|

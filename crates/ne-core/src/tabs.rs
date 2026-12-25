@@ -70,6 +70,11 @@ impl<T> Tabs<T> {
         });
     }
 
+    /// Put `item` in the place of the tab at `index`, which there has to be.
+    pub fn replace(&mut self, index: usize, item: T) {
+        self.items[index] = item;
+    }
+
     /// Remove the tab at `index`. Closing the selected tab selects its right
     /// neighbour, or its left one at the end; otherwise the selection stays on
     /// the same tab.

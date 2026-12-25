@@ -272,7 +272,7 @@ if CASE.layout == "windows":
     start_window_manager()
 if CASE.layout == "detach":
     start_window_manager()
-app = subprocess.Popen([BINARY, *map(str, files)], stdout=open("app.log", "w"), stderr=subprocess.STDOUT)
+app = subprocess.Popen([BINARY, "--foreground", *map(str, files)], stdout=open("app.log", "w"), stderr=subprocess.STDOUT)
 handed, notes, WINDOWS = [], {}, {}
 try:
     if CASE.layout in ("tabs", "detach"):

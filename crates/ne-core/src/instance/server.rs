@@ -70,7 +70,7 @@ impl Primary {
                             }
                         }
                     };
-                    let _ = stream.write_all(reply.bytes());
+                    let _ = stream.write_all(&reply.bytes());
                 }
             })
             .expect("the instance thread starts");

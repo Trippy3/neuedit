@@ -107,16 +107,42 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let subscription = cx.subscribe_in(&document, window, Self::on_document_event);
-        let observation = cx.observe(&document, |_, _, cx| cx.notify());
+        let entry = Self::entry(document, window, cx);
         self.blank = false;
         self.show_active(false, window, cx);
-        self.tabs.push(TabEntry {
-            document: document.clone(),
-            _subscription: subscription,
-            _observation: observation,
-        });
+        self.tabs.push(entry);
         self.show_active(true, window, cx);
+        self.update_title(window, cx);
+        cx.notify();
+    }
+
+    fn entry(
+        document: Entity<DocumentView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> TabEntry {
+        TabEntry {
+            _subscription: cx.subscribe_in(&document, window, Self::on_document_event),
+            _observation: cx.observe(&document, |_, _, cx| cx.notify()),
+            document,
+        }
+    }
+
+    /// Read the file of the tab at `index` again, if it could not be opened before.
+    fn try_again(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let failed = self.tabs.get(index).and_then(|tab| {
+            let document = tab.document.read(cx);
+            document.failure().map(|_| document.path().to_path_buf())
+        });
+        let Some(path) = failed else {
+            return;
+        };
+        let document = cx.new(|cx| DocumentView::new(path, window, cx));
+        let entry = Self::entry(document, window, cx);
+        self.tabs.replace(index, entry);
+        if self.tabs.active() == Some(index) {
+            self.show_active(true, window, cx);
+        }
         self.update_title(window, cx);
         cx.notify();
     }

@@ -12,6 +12,7 @@ The first version.
 - HTML as rendered, with its own styles and scripts, and without access to the network
 - `Ctrl+E` switches between the rendered view and the source, and stays at what you were reading
 - Tabs and windows. A tab can be moved to a window of its own, and `neuedit` run again adds tabs to the open window
+- `neuedit` ends once the files are open, and tells by its exit code whether all of them are. `--foreground` keeps it in the terminal
 - A window without a file, and `Ctrl+O` to choose files
 - `Ctrl+B` shows the files of the folder beside the document
 - Files changed by other programs reload. Unsaved edits are kept, and nothing is overwritten without asking

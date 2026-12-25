@@ -1,17 +1,33 @@
-//! Command line: `neuedit [--light | --dark] [--] [FILE...]`.
+//! Command line: `neuedit [--light | --dark] [--foreground] [--] [FILE...]`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crate::config::ThemeChoice;
 
-pub const USAGE: &str = "usage: neuedit [--light | --dark] [--] [FILE...]";
+/// The option of [`Start::Launched`]. Not for users.
+pub const LAUNCHED: &str = "--launched";
+
+pub const USAGE: &str = "usage: neuedit [--light | --dark] [--foreground] [--] [FILE...]";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Args {
     pub files: Vec<PathBuf>,
     /// Overrides the configured theme for this run.
     pub theme: Option<ThemeChoice>,
+    pub start: Start,
+}
+
+/// Which process is to be Neu Edit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Start {
+    /// A new one, so that the terminal is free again ([`crate::launch`]).
+    #[default]
+    Apart,
+    /// This one, until its windows are closed: `--foreground`.
+    Foreground,
+    /// This one: it is the new one of [`Start::Apart`].
+    Launched,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +52,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             Some("-V" | "--version") => return Ok(Command::Version),
             Some("--light") => parsed.theme = Some(ThemeChoice::Light),
             Some("--dark") => parsed.theme = Some(ThemeChoice::Dark),
+            Some("--foreground") => parsed.start = Start::Foreground,
+            Some(LAUNCHED) => parsed.start = Start::Launched,
             Some(flag) if flag.starts_with('-') && flag != "-" => {
                 return Err(format!("unknown option {flag}\n{USAGE}"));
             }
@@ -60,9 +78,25 @@ mod tests {
             Ok(Command::Open(Args {
                 files: vec!["a.md".into(), ".env".into()],
                 theme: Some(ThemeChoice::Dark),
+                ..Default::default()
             }))
         );
         assert_eq!(parse_strs(&[]), Ok(Command::Open(Args::default())));
+    }
+
+    #[test]
+    fn which_process_is_to_be_neu_edit() {
+        for (args, start) in [
+            (&["a.md"][..], Start::Apart),
+            (&["--foreground", "a.md"], Start::Foreground),
+            (&[LAUNCHED, "a.md"], Start::Launched),
+        ] {
+            let Ok(Command::Open(parsed)) = parse_strs(args) else {
+                panic!("{args:?} should open a file");
+            };
+            assert_eq!((parsed.start, parsed.files), (start, vec!["a.md".into()]));
+        }
+        assert!(!USAGE.contains(LAUNCHED));
     }
 
     #[test]
@@ -71,7 +105,7 @@ mod tests {
             parse_strs(&["--", "--dark"]),
             Ok(Command::Open(Args {
                 files: vec!["--dark".into()],
-                theme: None
+                ..Default::default()
             }))
         );
     }
@@ -87,7 +121,7 @@ mod tests {
             parse_strs(&["-"]),
             Ok(Command::Open(Args {
                 files: vec!["-".into()],
-                theme: None
+                ..Default::default()
             }))
         );
     }
@@ -101,7 +135,7 @@ mod tests {
             parse([name.clone()]),
             Ok(Command::Open(Args {
                 files: vec![PathBuf::from(name)],
-                theme: None
+                ..Default::default()
             }))
         );
     }

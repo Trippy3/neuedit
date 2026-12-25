@@ -273,6 +273,11 @@ impl DocumentView {
         &self.path
     }
 
+    /// Why the file could not be opened, if it could not. Such a tab does not follow the file.
+    pub fn failure(&self) -> Option<&str> {
+        self.opened.as_ref().err().map(String::as_str)
+    }
+
     /// Whether this document was opened by the path `name` was given as. This counts on
     /// its own for a link that moved on before the watch told this document.
     pub fn opened_as(&self, name: &FileName) -> bool {

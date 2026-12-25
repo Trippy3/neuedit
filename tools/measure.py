@@ -24,7 +24,7 @@ def run_once(file: str) -> dict[str, float]:
     # A private instance folder: `neuedit` would otherwise hand the file to a running Neu Edit.
     instance = tempfile.mkdtemp(prefix="ne-measure-")
     env = dict(os.environ, NE_EXIT_WHEN_READY="1", NE_INSTANCE_DIR=instance, NE_T0_NS=str(time.time_ns()))
-    args = [str(BINARY), file]
+    args = [str(BINARY), "--foreground", file]
     try:
         proc = subprocess.run(args, env=env, capture_output=True, text=True, timeout=60)
     finally:

@@ -1,4 +1,4 @@
-//! Neu Edit. Usage: `neuedit [--light | --dark] [--] [FILE...]`
+//! Neu Edit. Usage: `neuedit [--light | --dark] [--foreground] [--] [FILE...]`
 //!
 //! Linux always runs on X11/XWayland: the embedded WebView needs it.
 
@@ -22,9 +22,12 @@ mod theme;
 mod timing;
 mod workspace;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use gpui_kit::*;
+use ne_core::config::ThemeChoice;
+use ne_core::launch::{self, Caller};
 use ne_core::{cli, config, instance};
 
 fn main() {
@@ -51,29 +54,31 @@ fn main() {
         .into_iter()
         .map(|file| std::path::absolute(&file).unwrap_or(file))
         .collect();
+    let mut caller = match args.start {
+        cli::Start::Apart => start_apart(args.theme, files),
+        cli::Start::Foreground => Caller::Terminal,
+        cli::Start::Launched => Caller::launcher().unwrap_or(Caller::Terminal),
+    };
     let request = instance::Request {
         theme: args.theme,
         paths: files,
     };
     let primary = match instance::claim(&instance::default_dir(), &request) {
-        Ok(instance::Claim::Forwarded) => return,
+        Ok(instance::Claim::Forwarded) => caller.end(0, ""),
         Ok(instance::Claim::Primary(primary)) => Some(primary),
         Err(instance::ClaimError::Setup(error)) => {
-            eprintln!("ほかの Neu Edit と連携できないため、単独で起動します。{error}");
+            caller.say(&format!(
+                "ほかの Neu Edit と連携できないため、単独で起動します。{error}"
+            ));
             None
         }
         // Starting anyway could open the same files twice.
         Err(instance::ClaimError::Unanswered(error)) => {
-            eprintln!("起動中の Neu Edit が応答しません。{error}");
-            std::process::exit(1);
+            caller.end(1, &format!("起動中の Neu Edit が応答しません。{error}"))
         }
-        Err(instance::ClaimError::Failed) => {
-            eprintln!("起動中の Neu Edit がファイルを開けませんでした。");
-            std::process::exit(1);
-        }
+        Err(instance::ClaimError::Failed(said)) => caller.end(1, &said),
         Err(instance::ClaimError::TooLarge) => {
-            eprintln!("一度に渡せるファイルの数を超えています。");
-            std::process::exit(2);
+            caller.end(2, "一度に渡せるファイルの数を超えています。")
         }
     };
     // Still single-threaded (the instance thread starts later), as `fonts::init` requires.
@@ -83,7 +88,9 @@ fn main() {
         .map(|path| config::load(&path))
         .unwrap_or_default();
     if let Some(warning) = warning {
-        eprintln!("設定ファイルを読めないため、既定の設定で起動します。{warning}");
+        caller.say(&format!(
+            "設定ファイルを読めないため、既定の設定で起動します。{warning}"
+        ));
     }
     let theme_choice = args.theme.unwrap_or(config.theme);
 
@@ -107,7 +114,9 @@ fn main() {
                 let _ = jobs.unbounded_send(opener::Job::Open {
                     request,
                     into: None,
-                    done: Some(done),
+                    done: Some(Box::new(move |reply| {
+                        let _ = done.send(reply);
+                    })),
                 });
                 reply
             })
@@ -120,10 +129,38 @@ fn main() {
         let _ = jobs.unbounded_send(opener::Job::Open {
             request,
             into: None,
-            done: None,
+            done: Some(Box::new(move |reply| match reply {
+                instance::Reply::Failed(said) => {
+                    // The terminal has it from the opener.
+                    if matches!(caller, Caller::Launcher { .. }) {
+                        caller.say(&said);
+                    }
+                    caller.answer(1);
+                }
+                _ => caller.answer(0),
+            })),
         });
         opener::init(jobs, cx);
         opener::run(queue, config.window, stopper, cx);
         cx.activate(true);
     });
+}
+
+/// Start Neu Edit as a process of its own, tell how that went, and end.
+fn start_apart(theme: Option<ThemeChoice>, files: Vec<PathBuf>) -> ! {
+    let theme = theme.map(|theme| match theme {
+        ThemeChoice::Light => "--light",
+        ThemeChoice::Dark => "--dark",
+    });
+    let args = theme
+        .into_iter()
+        .chain(["--"])
+        .map(OsString::from)
+        .chain(files.into_iter().map(OsString::from));
+    let program = std::env::current_exe().unwrap_or_else(|_| "neuedit".into());
+    let outcome = launch::launch(&program, args, launch::PATIENCE);
+    if !outcome.said.is_empty() {
+        eprintln!("{}", outcome.said);
+    }
+    std::process::exit(outcome.code.into())
 }

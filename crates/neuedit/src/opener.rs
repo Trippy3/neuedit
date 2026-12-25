@@ -4,8 +4,8 @@
 //!
 //! - Each request is done (tabs selected or added, new windows created) before the
 //!   next starts, so two `neuedit` started together share a window instead of each making one.
-//! - The sender hears back only once its files are open (and stay open, see
-//!   [`workspace::open_paths`]), or that they could not be opened.
+//! - Whoever asked hears back only once the files are open (and stay open, see
+//!   [`workspace::open_paths`]), or which of them could not be opened.
 //! - When the last window closes, the app stops serving first; requests still waiting
 //!   are answered "retry", and their senders serve in its place once it has gone.
 
@@ -19,14 +19,17 @@ use ne_core::instance::{Reply, Request, Stopper};
 
 use crate::{theme, workspace};
 
+/// Takes the answer to a request.
+pub type Done = Box<dyn FnOnce(Reply) + Send>;
+
 pub enum Job {
     /// Without a path, a window without a file is asked for.
     Open {
         request: Request,
         /// The window the files were chosen in, which is to take them.
         into: Option<AnyWindowHandle>,
-        /// Where the sending `neuedit` waits for its answer (none for the files given at start).
-        done: Option<std::sync::mpsc::Sender<Reply>>,
+        /// None if nobody waits for the answer.
+        done: Option<Done>,
     },
     WindowClosed,
 }
@@ -80,15 +83,15 @@ pub fn run(
                 } else {
                     workspace::open_paths(request.paths, into, mode, cx).await
                 };
-                if let Err(error) = &opened {
-                    eprintln!("ファイルを開けませんでした。{error:#}");
-                }
+                let reply = match opened {
+                    Ok(()) => Reply::Opened,
+                    Err(error) => {
+                        eprintln!("{error:#}");
+                        Reply::Failed(format!("{error:#}"))
+                    }
+                };
                 if let Some(done) = done {
-                    let _ = done.send(if opened.is_ok() {
-                        Reply::Opened
-                    } else {
-                        Reply::Failed
-                    });
+                    done(reply);
                 }
             }
             // After the last window closed, or a start that opened none.
@@ -113,7 +116,7 @@ fn quit(jobs: &mut UnboundedReceiver<Job>, stopper: Option<&Stopper>, cx: &mut A
             done: Some(done), ..
         } = job
         {
-            let _ = done.send(Reply::Retry);
+            done(Reply::Retry);
         }
     }
     cx.update(|cx| cx.quit());
