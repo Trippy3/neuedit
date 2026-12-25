@@ -73,28 +73,14 @@ jobs:
           [ "$passed" -ge 1 ] ||
               { echo "::error::CI has not passed on main for $commit; run this again once it has"; exit 1; }
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-      - name: Fetch the package of the version before
+      - name: Fetch the package this one has to update
         if: github.event_name == 'push'
         id: older
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git tag --list | python3 -I tools/release.py previous "$TAG" > tags
-          while read -r tag; do
-              # Published, or else kept by the run that made it: a draft cannot be read here.
-              if gh release view "$tag" > /dev/null 2>&1; then
-                  gh release download "$tag" --pattern '*.deb' --dir older
-              else
-                  run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs" \
-                      -f event=push -f branch="$tag" -f status=success --jq '.workflow_runs[0].id // empty')
-                  [ -n "$run" ] || { echo "$tag did not become a package"; continue; }
-                  gh run download "$run" --name deb --dir older
-              fi
-              ls older/*.deb
-              echo "older=true" >> "$GITHUB_OUTPUT"
-              exit 0
-          done < tags
-          echo "::notice::no older package: the update is not tried"
+          python3 -I tools/release.py older "$TAG" older
+          [ ! -e older ] || echo "older=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: steps.older.outputs.older == 'true'
         with:
@@ -158,15 +144,19 @@ jobs:
         with:
           name: older
           path: older
-      - name: Install or update, start and remove it
+      - name: Install, start and remove it; then the same as an update
         env:
           SUMS: ${{ needs.deb.outputs.sums }}
+          OLDER: ${{ needs.check.outputs.older }}
         run: |
           mkdir -p older
           (cd debs && echo "$SUMS  SHA256SUMS" | sha256sum --check && sha256sum --check --strict SHA256SUMS)
-          docker run --rm -v "$PWD/debs:/debs:ro" -v "$PWD/older:/older:ro" -v "$PWD/tools:/tools:ro" \
-            "ubuntu:${{ matrix.ubuntu }}" \
-            bash -c 'shopt -s nullglob; /tools/try-deb.sh /debs/*.deb /older/*.deb'
+          try() { # COMMAND: in a clean system of its own
+              docker run --rm -v "$PWD/debs:/debs:ro" -v "$PWD/older:/older:ro" -v "$PWD/tools:/tools:ro" \
+                "ubuntu:${{ matrix.ubuntu }}" bash -c "$1"
+          }
+          try '/tools/try-deb.sh /debs/*.deb'
+          [ "$OLDER" != true ] || try '/tools/try-deb.sh /debs/*.deb /older/*.deb'
 
   # The only job that may write. It runs nothing of this repository's.
   draft:
@@ -201,6 +191,7 @@ jobs:
           shopt -s nullglob
           packages=(*_amd64.deb) sources=(*_sources.tar) all=(*)
           [ "${#packages[@]} ${#sources[@]} ${#all[@]}" = "1 1 3" ]
+          grep -qxF "deb=${packages[0]}" ../notes/notes.md || { echo "::error::the notes install another file"; exit 1; }
       - name: The tag has not moved, and has no release
         run: |
           [ "$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)" = "$COMMIT" ] ||

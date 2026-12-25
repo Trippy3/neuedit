@@ -44,10 +44,11 @@ Publish a candidate only for others to try.
 
 ### 2. The version itself
 
-1. Open a pull request that sets the version to `0.2.0` and turns **Unreleased** into `## 0.2.0 - 2027-01-31`, with a new, empty **Unreleased** above it. It changes nothing else: other changes need another candidate.
-2. Merge it, wait for CI and tag the commit, as before. It is another commit than the candidate's, since the version is in it. The workflow also updates the package before this one to it.
-3. Install the package from the draft over the candidate, start it, open and save a file.
-4. Add a few lines in Japanese at the top of the draft's text, and publish it.
+1. Look at everything that changed since the candidate that was tried, not only at this pull request: `git fetch origin && git diff v0.2.0-rc.1 origin/main`. If other pull requests were merged in between, make another candidate.
+2. Open a pull request that sets the version to `0.2.0` and turns **Unreleased** into `## 0.2.0 - 2027-01-31`, with a new, empty **Unreleased** above it. It changes nothing else.
+3. Merge it and wait for CI. Look once more, `git diff --stat v0.2.0-rc.1 HASH`: only `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` may be there. Tag the commit, as before. It is another commit than the candidate's, since the version is in it.
+4. Install the package from the draft over the candidate, start it, open and save a file.
+5. Add a few lines in Japanese at the top of the draft's text, and publish it.
 
 Once published, neither files nor tags are replaced. What is wrong is fixed in the next
 version.
@@ -57,7 +58,8 @@ version.
 - The tag is `vX.Y.Z` or `vX.Y.Z-rc.N`, fits the version in `Cargo.toml`, and the changelog has something for it.
 - The tagged commit is on `main`, and CI passed for that very commit.
 - The package is built once. The files that were tried on Ubuntu 22.04 and 24.04 are the ones in the draft, by their checksums.
-- It updates the package of the version before, where there is one.
+- The package installs on a clean system, and in another one it updates an older package: the newest candidate of the same version. A candidate, and a version that had none, updates the last version published.
+- If that older package cannot be had, or is not the right one by its name, version and checksum, the workflow stops. The update is left out only while no version has been published yet, for a candidate or a version without one.
 - Only a tag makes a draft, and only if it has no release yet. Pull requests and runs started by hand cannot.
 
 The workflow of a tag is the one in the tagged commit, so these checks do not stop someone
@@ -68,5 +70,5 @@ delete `v*` tags, and published releases are immutable.
 
 Before there is a draft, run its failed jobs again, or fix the cause and take the next
 candidate. If the draft is incomplete, delete the draft, not the tag, and run the failed job
-again. The package of a candidate is kept with its run for 90 days; the next version needs
-it to try the update.
+again. The package of a candidate is kept with its run for 90 days, and its version cannot
+be made without it: after that, make another candidate.
