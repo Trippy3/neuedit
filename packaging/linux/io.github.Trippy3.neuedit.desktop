@@ -5,6 +5,7 @@ GenericName=Text Editor
 GenericName[ja]=テキストエディター
 Comment=Read and lightly edit Markdown, HTML and text files
 Comment[ja]=Markdown、HTML、テキストのファイルを読み、少し直す
+Icon=io.github.Trippy3.neuedit
 Exec=/usr/bin/neuedit %F
 Terminal=false
 StartupWMClass=io.github.Trippy3.neuedit

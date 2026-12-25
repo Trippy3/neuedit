@@ -1,4 +1,9 @@
-# Neu Edit
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
+    <img src="brand/logo-light.svg" width="188" height="44" alt="Neu Edit">
+  </picture>
+</h1>
 
 [日本語](README.ja.md)
 
@@ -89,7 +94,7 @@ window = "windows"   # "tabs" (default) or "windows": one window per file
 - Images from the web are not loaded in Markdown.
 - With fcitx5, a tab moved to a new window starts with Japanese input turned off.
 
-Planned: a folder tree, opening files by fuzzy search, an outline, and search in the text.
+Planned: opening files by fuzzy search, an outline, and search in the text.
 
 ## Contributing
 

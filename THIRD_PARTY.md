@@ -10,6 +10,13 @@ downloads are not listed here; `deny.toml` says which licenses they may have.
 - **License:** Apache-2.0, Copyright 2022 - 2025 Zed Industries, Inc., Copyright 2026 Longbridge. The text is in `vendor/gpui-fast-linux/LICENSE`
 - **Changes:** listed in `vendor/README.md`; each changed file says so at its top
 
+## The name in the logo
+
+- **Where:** `brand/logo-*.svg`, `brand/wordmark-*.svg`
+- **From:** outlines of the letters of Sora, <https://github.com/sora-xor/sora-font>. The font itself is not included
+- **License:** SIL Open Font License 1.1, Copyright 2019 The Sora Project Authors. The text is in `brand/Sora-OFL.txt`
+- **Changes:** weight 590, with the space between the letters adjusted
+
 ## Solarized theme file
 
 - **Where:** `crates/neuedit/assets/solarized.json`

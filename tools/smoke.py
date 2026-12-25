@@ -1502,9 +1502,14 @@ def choosing_files(d, work):
         results.append(check("neuedit without a file opens one window, and shows it again the next time",
                              code == 0 and open_titles() == [BLANK], f"{code} {open_titles()}"))
         light = app.pixel(550, 700)
+        # The colors of its letter and its particle, for a light and a dark background.
+        logo = lambda colors: wait_for(lambda: colors <= {c for y in range(200, 600, 2) for c in app.row(y)})
+        light_logo = logo({0x41325D, 0xAE3D36})
         app.keys("Control_L", "Shift_L", "t")
         results.append(check("the theme can be switched without a file",
                              LIGHT(light) and wait_for(lambda: DARK(app.pixel(550, 700)))))
+        results.append(check("the logo is shown, in the colors for the theme",
+                             light_logo and logo({0xF9F6E9, 0xFFA38D})))
         app.keys("Control_L", "Shift_L", "t")
 
         app.keys("Control_L", "o")

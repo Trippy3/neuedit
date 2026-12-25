@@ -49,6 +49,9 @@ check "the version installed is the package's, $version" [ "$(installed)" = "$ve
 app=${version%-*}
 check "the command tells the same version" [ "$(neuedit --version)" = "neuedit ${app/\~/-}" ]
 check "the desktop entry is valid" desktop-file-validate /usr/share/applications/io.github.Trippy3.neuedit.desktop
+icon=$(sed -n 's/^Icon=//p' /usr/share/applications/io.github.Trippy3.neuedit.desktop)
+check "the entry's icon is there, drawn and in nine sizes" \
+    [ "$(dpkg -L neuedit | grep -c "^/usr/share/icons/hicolor/[^/]*/apps/$icon\.\(svg\|png\)$")" = 10 ]
 check "Markdown opens" starts first_frame "/tmp/日本語 の場所/メモ.md"
 check "its window belongs to the desktop entry" grep -q '("io.github.Trippy3.neuedit"' /tmp/start.log
 check "HTML opens" starts html_loaded "/tmp/日本語 の場所/報告.html"

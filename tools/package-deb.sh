@@ -34,6 +34,11 @@ umask 022
 mkdir -p "$root/DEBIAN" "$doc"
 install -D -m 755 target/release/neuedit "$root/usr/bin/neuedit"
 install -D -m 644 packaging/linux/$id.desktop "$root/usr/share/applications/$id.desktop"
+icons=$root/usr/share/icons/hicolor
+install -D -m 644 brand/icon.svg "$icons/scalable/apps/$id.svg"
+for size in 16 24 32 48 64 96 128 256 512; do
+    install -D -m 644 "packaging/linux/icons/neuedit-$size.png" "$icons/${size}x$size/apps/$id.png"
+done
 gzip -9n < CHANGELOG.md > "$doc/changelog.gz"
 python3 -I tools/licenses.py "$out/licenses" --sources "$out/sources"
 # All in this one file: small installations of Ubuntu drop every other one in the folder.
@@ -43,7 +48,7 @@ python3 -I tools/licenses.py "$out/licenses" --sources "$out/sources"
     echo
     echo "Licensed under the Apache License, Version 2.0, which follows. After it: the notices,"
     echo "the material from others in Neu Edit's own source, and what it is built with."
-    for part in LICENSE NOTICE THIRD_PARTY.md "$out/licenses"; do
+    for part in LICENSE NOTICE THIRD_PARTY.md brand/Sora-OFL.txt "$out/licenses"; do
         printf '\n%s\n\n' "$(printf '=%.0s' {1..80})"
         cat "$part"
     done
