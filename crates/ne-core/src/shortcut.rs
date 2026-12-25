@@ -6,6 +6,8 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     OpenFiles,
+    /// Show or hide the folder pane.
+    ToggleFolders,
     ToggleMode,
     Save,
     ToggleTheme,
@@ -43,6 +45,7 @@ const fn bind(shortcut: Shortcut, key: Key, shift: bool) -> Binding {
 
 pub const BINDINGS: &[Binding] = &[
     bind(Shortcut::OpenFiles, Key::Char('o'), false),
+    bind(Shortcut::ToggleFolders, Key::Char('b'), false),
     bind(Shortcut::ToggleMode, Key::Char('e'), false),
     bind(Shortcut::Save, Key::Char('s'), false),
     bind(Shortcut::ToggleTheme, Key::Char('t'), true),

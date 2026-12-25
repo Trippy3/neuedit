@@ -5,8 +5,10 @@ mod choose;
 mod close;
 mod controls;
 mod detach;
+mod folder_pane;
 mod notice;
 mod open;
+mod pane;
 mod status;
 
 use std::path::{Path, PathBuf};
@@ -19,10 +21,11 @@ use ne_core::tabs::Tabs;
 
 pub use open::{open_blank, open_paths};
 
-use crate::actions::{NextTab, PreviousTab};
+use crate::actions::{NextTab, PreviousTab, Save, ToggleMode, ToggleTheme};
 use crate::document_view::{
     DiskStatus, DocumentEvent, DocumentView, TAB_DOT, file_name, name_label, tab_dot,
 };
+use crate::theme;
 use close::CloseState;
 use detach::DraggedTab;
 
@@ -66,6 +69,7 @@ pub struct Workspace {
     arriving: Option<detach::Arriving>,
     /// How far the tab bar is scrolled, when the tabs are wider than the window.
     tab_scroll: ScrollHandle,
+    pane: pane::Pane,
     /// What is told for a moment under the tabs.
     notice: Option<notice::Notice>,
 }
@@ -87,6 +91,7 @@ impl Workspace {
             arriving: None,
             tab_scroll: ScrollHandle::new(),
             notice: None,
+            pane: pane::Pane::default(),
         }
     }
 
@@ -187,7 +192,8 @@ impl Workspace {
         cx.notify();
     }
 
-    fn update_title(&self, window: &mut Window, cx: &App) {
+    fn update_title(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tell_pane(cx);
         let title = match self.tabs.active_item() {
             Some(tab) => {
                 let document = tab.document.read(cx);
@@ -208,6 +214,16 @@ impl Workspace {
 
     fn previous_tab(&mut self, _: &PreviousTab, window: &mut Window, cx: &mut Context<Self>) {
         self.cycle(false, window, cx);
+    }
+
+    fn with_document(
+        &self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut DocumentView, &mut Context<DocumentView>),
+    ) {
+        if let Some(tab) = self.tabs.active_item() {
+            tab.document.update(cx, act);
+        }
     }
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -304,7 +320,7 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.tabs.active_item().map(|tab| tab.document.clone());
         // An HTML page is a window of its own, above all that is drawn here: the notice
         // takes room from it. Elsewhere it floats, so that the text does not move.
@@ -315,10 +331,20 @@ impl Render for Workspace {
             Some(card) if over_page => (Some(card.flex_none().py_2()), None),
             card => (None, card.map(|card| card.absolute().top_3().left_0())),
         };
+        let pane = self.pane(window, cx);
         let blank = self.blank.then(|| self.blank_view(cx));
         v_flex()
             .id("workspace")
             .on_action(cx.listener(Self::choose_files))
+            .on_action(cx.listener(Self::toggle_folders))
+            // From the folder pane, or without a file; the document has its own.
+            .on_action(cx.listener(|this, action: &ToggleMode, window, cx| {
+                this.with_document(cx, |document, cx| document.toggle_mode(action, window, cx))
+            }))
+            .on_action(cx.listener(|this, action: &Save, window, cx| {
+                this.with_document(cx, |document, cx| document.save(action, window, cx))
+            }))
+            .on_action(|_: &ToggleTheme, window, cx| theme::toggle(window, cx))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))
@@ -329,15 +355,25 @@ impl Render for Workspace {
             .size_full()
             .bg(cx.theme().background)
             .child(self.tab_bar(cx))
-            .children(above)
             .child(
-                div()
-                    .relative()
+                h_flex()
+                    .w_full()
                     .flex_1()
                     .min_h_0()
-                    .children(active)
-                    .children(blank)
-                    .children(floating),
+                    .items_stretch()
+                    .children(pane)
+                    .child(
+                        v_flex().flex_1().min_w_0().h_full().children(above).child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .flex_1()
+                                .min_h_0()
+                                .children(active)
+                                .children(blank)
+                                .children(floating),
+                        ),
+                    ),
             )
             .child(self.status_bar(cx))
     }

@@ -36,10 +36,10 @@ fn heading_size(level: u8) -> Pixels {
     HEADING_SIZES[index.min(HEADING_SIZES.len() - 1)]
 }
 
-/// The room at each side of the text. The view itself is as wide as the window, so that
+/// The room at each side of the text in a view `width` wide. It reaches the sides, so that
 /// its scrollbar is at the window's edge.
-pub(super) fn side_padding(window_width: Pixels) -> Pixels {
-    ((window_width - COLUMN) / 2.).max(MIN_SIDE)
+pub(super) fn side_padding(width: Pixels) -> Pixels {
+    ((width - COLUMN) / 2.).max(MIN_SIDE)
 }
 
 /// `view` with the sizes and gaps of a document.

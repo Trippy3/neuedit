@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use gpui_kit::{AssetSource, Result, SharedString};
 
 // Only these are embedded, not the whole catalog.
-gpui_kit::assets::icon_assets!(ExtraIcons, [CodeXml]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [CodeXml, LocateFixed, PanelLeft]);
 
 pub struct AppAssets;
 

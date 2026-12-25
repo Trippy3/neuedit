@@ -53,6 +53,8 @@ raw-window-handle = { version = "0.6", optional = true }
 # Same major as wry's own dependency.
 webkit2gtk = "2.0"
 gtk = "0.18"
+# Same as webkit2gtk's.
+javascriptcore-rs = "1.1"
 # Same as gpui-webview's.
 gdkx11 = "0.18"
 x11 = "2.21"

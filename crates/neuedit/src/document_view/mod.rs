@@ -143,6 +143,8 @@ pub struct DocumentView {
     selection_status: std::cell::RefCell<Option<status::SelectionStatus>>,
     /// Counts changes to the editor's text: typed, undone, or read again from the disk.
     edits: u64,
+    /// The width of the window's part that shows the document.
+    width: Pixels,
     webview: Option<Entity<WebView>>,
     page_window: page_window::PageWindow,
     /// The window's X11 id, to give the keyboard back to when the page is hidden.
@@ -254,6 +256,7 @@ impl DocumentView {
             selection_status: Default::default(),
             edits: 0,
             webview: None,
+            width: px(0.),
             page_window: Default::default(),
             host: None,
             html_url: None,
@@ -297,10 +300,15 @@ impl DocumentView {
         }
         self.refresh_webview(cx);
         if active {
-            match (self.mode, &self.editor) {
-                (Mode::Source, Some(_)) => self.focus_editor(window, cx),
-                _ => self.focus_handle.focus(window, cx),
-            }
+            self.focus(window, cx);
+        }
+    }
+
+    /// Give the document the keyboard.
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match (self.mode, &self.editor) {
+            (Mode::Source, Some(_)) => self.focus_editor(window, cx),
+            _ => self.focus_handle.focus(window, cx),
         }
     }
 
@@ -314,6 +322,12 @@ impl DocumentView {
             }
             self.refresh_webview(cx);
         }
+    }
+
+    /// How wide the document is about to be drawn: told by the window, which knows it before
+    /// the document is laid out, so that the text is in its column from the first frame.
+    pub fn set_width(&mut self, width: Pixels) {
+        self.width = width;
     }
 
     /// Whether the HTML page is on the screen, over whatever the window draws there.
@@ -455,7 +469,12 @@ impl DocumentView {
         }
     }
 
-    fn toggle_mode(&mut self, _: &ToggleMode, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_mode(
+        &mut self,
+        _: &ToggleMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let next = if self.mode == Mode::View {
             Mode::Source
         } else {

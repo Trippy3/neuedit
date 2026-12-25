@@ -17,7 +17,7 @@ use crate::{mermaid::MermaidPlugin, theme, timing};
 pub const TAB_DOT: Pixels = px(6.);
 
 impl DocumentView {
-    fn content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Err(error) = &self.opened {
             return div()
                 .p_4()
@@ -35,9 +35,9 @@ impl DocumentView {
                     .parent()
                     .map(Path::to_path_buf)
                     .unwrap_or_default();
-                // The view scrolls across the whole window, so its scrollbar sits at the
+                // The view scrolls across the whole width, so its scrollbar sits at the
                 // window's edge; side padding keeps the text in a readable column.
-                let side = typography::side_padding(window.viewport_size().width);
+                let side = typography::side_padding(self.width);
                 typography::styled(TextView::new(state))
                     .plugin(MermaidPlugin)
                     .code_block_actions(|block, _, cx| code_actions::code_actions(block, cx))
@@ -183,7 +183,7 @@ impl Render for DocumentView {
                             .size_full(),
                         )
                     })
-                    .child(self.content(window, cx)),
+                    .child(self.content(cx)),
             )
     }
 }

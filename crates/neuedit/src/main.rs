@@ -14,6 +14,8 @@ mod input_order;
 mod linux;
 mod mermaid;
 mod opener;
+#[cfg(target_os = "linux")]
+mod page_canvas;
 mod page_spot;
 mod prompt;
 mod theme;

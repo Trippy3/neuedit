@@ -54,8 +54,10 @@ COLOR_PAGE = """<!doctype html><meta charset="utf-8"><style>
 html, body { margin: 0; height: 100%; background: #ff0000; }
 @media (prefers-color-scheme: dark) { html, body { background: #0000ff; } }
 </style><p>color</p>"""
-# On the first tab's name: the button at the left of the tabs is 41 px wide.
-FIRST_TAB = 41 + 40
+# On the first tab's name: the buttons at the left of the tabs are 69 px wide.
+FIRST_TAB = 69 + 40
+# The buttons there: the folder pane, choosing files.
+FOLDERS_BUTTON, OPEN_BUTTON = (20, 17), (48, 17)
 RED, BLUE = 0xFF0000, 0x0000FF
 GREEN_PAGE = """<!doctype html><meta charset="utf-8"><style>
 html, body { margin: 0; height: 100%; background: #00ff00; }
@@ -712,7 +714,7 @@ def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
-        copying_code)}
+        copying_code, folder_pane)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -1522,7 +1524,7 @@ def choosing_files(d, work):
         results.append(check("the files chosen become tabs of the window that had none",
                              opened and wait_for(lambda: open_titles() == [title(first.name)]), f"{open_titles()}"))
 
-        app.click(28, 17)
+        app.click(*OPEN_BUTTON)
         by_button = dialog.asked_again(2)
         dialog.answer(page)
         shown = wait_for(lambda: app.pixel(550, 400) == RED)
@@ -1636,6 +1638,133 @@ def copying_code(d, work):
                              f"{out.read_text()!r}, button changed: {copied != before}"))
         app.stop()
         wait_for(lambda: not window_titles())
+    return results
+
+
+def folder_pane(d, work):
+    """The files beside the document (Ctrl+B)."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    row = lambda index: (120, 78 + 26 * index)
+    root = work / "project"
+    (root / "docs").mkdir(parents=True)
+    (root / ".git").mkdir()
+    for name, text in {"docs/guide.md": "# guide\n", ".env": "A=1\n", "b.txt": "b\n", "page.html": COLOR_PAGE}.items():
+        (root / name).write_text(text)
+    (root / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")
+    (root / "docs" / "up").symlink_to(root)
+    # The rows: .git, docs, .env, a.png, b.txt, page.html
+    app = App(d, root / "b.txt")
+    beside = lambda: app.pixel(200, 600)
+    document = beside()
+    app.keys("Control_L", "b")
+    shown = wait_for(lambda: beside() != document)
+    app.click(*FOLDERS_BUTTON)
+    hidden = wait_for(lambda: beside() == document)
+    app.keys("Control_L", "b")
+    results.append(check("Ctrl+B and the button show and hide the pane", shown and hidden
+                         and wait_for(lambda: beside() != document)))
+
+    app.keys("End")
+    app.keys("x")
+    app.keys("Control_L", "s")
+    results.append(check("the document keeps the keyboard when the pane is shown",
+                         wait_for(lambda: (root / "b.txt").read_text() == "bx\n"), (root / "b.txt").read_text()))
+
+    app.click(*row(1))
+    app.click(*row(3))  # guide.md: `up`, a folder, is before it
+    guide = wait_for(lambda: app.title_has(title("guide.md")))
+    app.click(*row(4))
+    results.append(check("files open from the pane, and it keeps its folder and what is open in it",
+                         guide and wait_for(lambda: app.title_has(title(".env"))), f"{window_titles()}"))
+
+    app.click(*row(5))
+    time.sleep(0.5)
+    app.keys("y")
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("a file that is not text does not open; what is typed then goes nowhere",
+                         app.title_has(title(".env")) and (root / ".env").read_text() == "A=1\n",
+                         f"{window_titles()} {(root / '.env').read_text()!r}"))
+
+    app.click(*row(2))  # a link back up to the project
+    app.click(*row(3))
+    app.click(*row(2))
+    app.click(*row(1))  # closes docs
+    app.keys("z")  # not into the document: the pane has the keyboard
+    app.keys("Down")
+    app.keys("Down")
+    app.keys("Down")
+    app.keys("Return")
+    opened = wait_for(lambda: app.title_has(title("b.txt")))
+    results.append(check("a link that leads back up can be opened; arrow keys and Enter open a file",
+                         opened and (root / ".env").read_text() == "A=1\n" and app.proc.poll() is None,
+                         f"{window_titles()}"))
+
+    (root / "0.txt").write_text("0\n")
+    time.sleep(1.0)
+    app.click(*row(3))  # .git, docs, .env, 0.txt
+    results.append(check("a file another program makes appears", wait_for(lambda: app.title_has(title("0.txt"))),
+                         f"{window_titles()}"))
+
+    # docs is closed. What changes in a closed folder is not watched: seen as it opens.
+    changing = root / "docs" / "changing.txt"
+    changing.write_text("text\n")
+    app.click(*row(1))
+    for name, change, opens in [
+            ("turned into a pipe", lambda: (changing.unlink(), os.mkfifo(changing)), False),
+            ("turned into text again", lambda: (changing.unlink(), changing.write_text("# text\n")), True)]:
+        app.click(*row(1))
+        change()
+        app.click(*row(1))
+        app.click(*row(3))
+        results.append(check(f"a file {name} while its folder is closed is taken as what it is now",
+                             wait_for(lambda: app.title_has(title(changing.name))) if opens
+                             else run_ne(root / "0.txt")[0] == 0 and app.title_has(title("0.txt")), f"{window_titles()}"))
+    app.click(*row(1))
+    app.click(*row(3))
+    wait_for(lambda: app.title_has(title("0.txt")))
+
+    app.click(*row(1))
+    app.keys("End")
+    app.click(120, 60)
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "w")
+    results.append(check("shortcuts work while the pane has the keyboard",
+                         wait_for(lambda: not app.title_has(title("0.txt"))), f"{window_titles()}"))
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    app = App(d, root / "page.html")
+    wait_for(lambda: app.pixel(200, 400) == RED)
+    app.keys("Control_L", "b")
+    page = wait_for(lambda: app.pixel(200, 400) != RED and app.pixel(260, 400) == RED)
+    x, y = app.origin()
+    app.drag(247, 400, x + 400, y + 400)
+    wider = wait_for(lambda: app.pixel(390, 400) != RED and app.pixel(410, 400) == RED)
+    app.keys("Control_L", "b")
+    results.append(check("an HTML page gives the pane its room, also as its edge is dragged",
+                         page and wider and wait_for(lambda: app.pixel(200, 400) == RED), f"{page} {wider}"))
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    dialog = FileDialog(work / "folders-dialog")
+    try:
+        app = blank_window(d, dialog.env)
+        app.keys("Control_L", "b")
+        app.click(125, 400)
+        asked = dialog.asked_again(0)
+        dialog.answer(root)
+        app.click(*row(4))
+        results.append(check("without a file, a folder can be chosen, and a file from it",
+                             asked and wait_for(lambda: find_window(title("a.png")) is None
+                                                and app.title_has("Neu Edit")), f"{window_titles()}"))
+        app.click(*row(2))
+        results.append(check("its file opens in the window that had none",
+                             wait_for(lambda: find_window(title(".env")) == app.win), f"{window_titles()}"))
+    finally:
+        dialog.stop()
+    app.stop()
     return results
 
 
