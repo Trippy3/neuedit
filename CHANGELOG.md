@@ -1,10 +1,20 @@
 # Changelog
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
-follow [Semantic Versioning](https://semver.org/). Before 1.0, any version may change
-behavior.
+follow [Semantic Versioning](https://semver.org/). [RELEASING.md](RELEASING.md) says what
+that means before 1.0.
 
 ## Unreleased
 
-The first version, not released yet: tabs and windows, rendered and source views of
-Markdown and HTML, saving with a check for outside changes, and Japanese input on X11.
+The first version.
+
+- Markdown as rendered, set for Japanese text: tables, code with highlighting and a copy button, Mermaid diagrams and local images
+- HTML as rendered, with its own styles and scripts, and without access to the network
+- `Ctrl+E` switches between the rendered view and the source, and stays at what you were reading
+- Tabs and windows. A tab can be moved to a window of its own, and `neuedit` run again adds tabs to the open window
+- A window without a file, and `Ctrl+O` to choose files
+- `Ctrl+B` shows the files of the folder beside the document
+- Files changed by other programs reload. Unsaved edits are kept, and nothing is overwritten without asking
+- Japanese input on X11 and XWayland, with IBus and fcitx5
+- Solarized Light and Dark
+- A Debian package for Ubuntu 22.04 and 24.04, amd64

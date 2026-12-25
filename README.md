@@ -23,13 +23,26 @@ neuedit report.html notes.md .env
 - **Restricted HTML.** A page's JavaScript runs, but requests to the network are blocked, and it can load only files used for display, such as images and styles, from its own folder and below. External links you click open in your default browser.
 - **Follows the agent.** A file changed on disk reloads by itself. If you have unsaved edits, they stay, and you are asked before anything is overwritten.
 
-> **Status:** early development. There is no release yet, and anything may change before 1.0.
+> **Status:** early development. Anything may change before 1.0.
 > The user interface is in Japanese only.
 
 ## Platforms
 
 Linux on X11, or on Wayland through XWayland. Developed on Ubuntu 22.04 with GNOME. The
 code is meant to work on macOS too, but this has not been tried.
+
+## Install
+
+For Ubuntu 22.04 and 24.04 on amd64 there is a `.deb` under
+[Releases](https://github.com/Trippy3/neuedit/releases). Each release has the commands to
+check and install it. To update, install the newer one the same way. To remove it:
+
+```bash
+sudo apt remove neuedit
+```
+
+If you have built Neu Edit yourself before, `~/.cargo/bin/neuedit` is usually found first.
+`cargo uninstall neuedit` removes that one.
 
 ## Build
 
@@ -93,6 +106,7 @@ window = "windows"   # "tabs" (default) or "windows": one window per file
 - Files over 10 MB do not open yet.
 - Images from the web are not loaded in Markdown.
 - With fcitx5, a tab moved to a new window starts with Japanese input turned off.
+- If the input method answers very late, clicking while composing can enter the text twice.
 
 Planned: opening files by fuzzy search, an outline, and search in the text.
 
