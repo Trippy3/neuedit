@@ -5227,7 +5227,7 @@ dependencies = [
 
 [[package]]
 name = "ne-core"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "libc",
  "serde",
@@ -5238,7 +5238,7 @@ dependencies = [
 
 [[package]]
 name = "neuedit"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "futures",
