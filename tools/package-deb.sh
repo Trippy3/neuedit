@@ -25,6 +25,7 @@ CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; echo "${flags[*]}") \
     CFLAGS="${CFLAGS:-}$c_flags" CXXFLAGS="${CXXFLAGS:-}$c_flags" \
     cargo build --release --locked -p neuedit
 version=$(target/release/neuedit --version | cut -d' ' -f2)
+version=$(python3 -I tools/release.py deb-version "$version")-$revision
 arch=$(dpkg --print-architecture)
 rm -rf target/deb
 out=target/deb
@@ -58,7 +59,7 @@ depends=$(cd "$out/shlibs" && dpkg-shlibdeps -O "$binary" | sed -n 's/^shlibs:De
 # Recommended: loaded while running, not linked. apt installs them too.
 cat > "$root/DEBIAN/control" <<END
 Package: neuedit
-Version: $version-$revision
+Version: $version
 Architecture: $arch
 Maintainer: The Neu Edit Authors <4991409+Trippy3@users.noreply.github.com>
 Section: editors
@@ -82,9 +83,12 @@ if grep -raoE '/(home|Users)/[[:alnum:]._-]+/[[:graph:]]{0,80}' "$root" > "$out/
 fi
 rm "$out/paths"
 
-deb=neuedit_$version-${revision}_$arch.deb
+# No ~ in the files' names: GitHub changes special characters in them, and SHA256SUMS
+# would name other files.
+name=neuedit_${version//\~/.}
+deb=${name}_$arch.deb
 dpkg-deb --root-owner-group -Zxz -z6 --build "$root" "$out/$deb" > /dev/null
-tar -C "$out/sources" --sort=name --owner=0 --group=0 -cf "$out/neuedit_$version-${revision}_sources.tar" .
+tar -C "$out/sources" --sort=name --owner=0 --group=0 -cf "$out/${name}_sources.tar" .
 (cd "$out" && sha256sum neuedit_* > SHA256SUMS)
 rm -rf target/deb/root target/deb/shlibs target/deb/sources target/deb/licenses
 ls -l "$out"

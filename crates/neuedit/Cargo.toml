@@ -1,6 +1,6 @@
 [package]
 name = "neuedit"
-version = "0.1.0"
+version.workspace = true
 description = "Neu Edit: open, read and lightly edit the files an AI agent leaves behind."
 edition.workspace = true
 publish.workspace = true
