@@ -26,6 +26,7 @@ use futures::channel::mpsc;
 use futures::future::{self, Either};
 use gpui_kit::*;
 use ne_core::outside::{Folders, Quiet};
+use ne_core::told;
 use notify::event::{EventKind, ModifyKind};
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
 
@@ -297,7 +298,7 @@ async fn run(mut messages: mpsc::UnboundedReceiver<Message>, cx: &mut AsyncApp) 
         match message {
             Some(Message::Event(event)) => {
                 if let Err(error) = &event {
-                    eprintln!("file watcher: {error}");
+                    eprintln!("file watcher: {}", told::line(&error.to_string()));
                 }
                 concerned = cx.update(|cx| cx.global_mut::<DiskWatch>().take(&event));
                 // A folder lost just now may already be back (deleted and made again).

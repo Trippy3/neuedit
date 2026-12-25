@@ -38,7 +38,8 @@ code is meant to work on macOS too, but this has not been tried.
 
 For Ubuntu 22.04 and 24.04 on amd64 there is a `.deb` under
 [Releases](https://github.com/Trippy3/neuedit/releases). Each release has the commands to
-check and install it. To update, install the newer one the same way. To remove it:
+check and install it. If there is none yet, [build it](#build). To update, install the newer
+one the same way. To remove it:
 
 ```bash
 sudo apt remove neuedit
@@ -75,12 +76,22 @@ alias ne=neuedit
 ## Use
 
 ```text
-neuedit [--light | --dark] [--] [FILE...]
+neuedit [--light | --dark] [--foreground] [--] [FILE...]
 ```
 
 Files open as tabs in one window. Starting `neuedit` again adds tabs to the window that is
 already open. Without a file it opens an empty window, to choose files from. The files in the
 same folder can be shown beside the document; those Neu Edit cannot open are grey.
+
+`neuedit` ends as soon as the files are open, so the terminal, or the agent working in it,
+can go on. Closing the terminal leaves Neu Edit and unsaved edits as they are. The exit code
+is 0 if all the files are open, 1 if Neu Edit could not start or could not read one of them,
+and 2 if the command line is wrong. To look into a problem, `--foreground` keeps Neu Edit in
+the terminal, with its messages, if none is running yet; the exit code then comes when its
+windows are closed.
+
+An agent whose sandbox ends everything a command has started ends Neu Edit too, once the
+command is done.
 
 | Key | Action |
 |---|---|

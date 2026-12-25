@@ -88,7 +88,7 @@ pub(super) fn may_hold(kind: FileKind, file: &Path) -> bool {
 
 fn open(path: &Path) -> Result<Opened, String> {
     let len = std::fs::metadata(path)
-        .map_err(|error| error.to_string())?
+        .map_err(|error| disk::why(&error))?
         .len();
     if disk::classify(len) == OpenSize::Large {
         // Opening large files read-only after confirmation comes later.
@@ -97,7 +97,7 @@ fn open(path: &Path) -> Result<Opened, String> {
             disk::LARGE_FILE_BYTES / 1024 / 1024
         ));
     }
-    let loaded = disk::read(path).map_err(|error| error.to_string())?;
+    let loaded = disk::read(path).map_err(|error| disk::why(&error))?;
     let decoded = document::decode(&loaded.bytes).map_err(|error| error.to_string())?;
     Ok(Opened {
         text: decoded.text,
@@ -271,6 +271,11 @@ impl DocumentView {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Why the file could not be opened, if it could not. Such a tab does not follow the file.
+    pub fn failure(&self) -> Option<&str> {
+        self.opened.as_ref().err().map(String::as_str)
     }
 
     /// Whether this document was opened by the path `name` was given as. This counts on

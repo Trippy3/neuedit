@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use ne_core::config::WindowMode;
+use ne_core::told;
 
 use super::{Workspace, window_title};
 use crate::document_view::{DiskStatus, FileName};
@@ -38,7 +39,8 @@ pub(super) fn register(window: &Window, cx: &mut Context<Workspace>) {
 /// request finds them), and each existing window used has gone through its next frame,
 /// waiting at most a second, so input that arrived meanwhile has been handled (a close
 /// button pressed just as these files came). Then the files are checked to still be open;
-/// one whose window closed is opened again, in a new window. (This follows GPUI handling
+/// one whose window closed is opened again, in a new window. It is an error if one of them
+/// cannot be read; its tab says why, and the others are open. (This follows GPUI handling
 /// pending window events before a frame; it is not a guarantee about X11 event order.)
 ///
 /// The files take their place among the user's input: keys typed before they came, which
@@ -51,6 +53,7 @@ pub async fn open_paths(
     mode: WindowMode,
     cx: &mut AsyncApp,
 ) -> anyhow::Result<()> {
+    let named: Vec<_> = paths.iter().map(|path| FileName::of(path)).collect();
     let mut pending = paths;
     for _attempt in 0..2 {
         let placement = {
@@ -69,6 +72,8 @@ pub async fn open_paths(
                 .collect()
         });
         if pending.is_empty() {
+            let failures = cx.update(|cx| failures(&named, cx));
+            anyhow::ensure!(failures.is_empty(), failures.join("\n"));
             return Ok(());
         }
     }
@@ -76,6 +81,29 @@ pub async fn open_paths(
         "{} 個のファイルを開いたウィンドウが、開いた直後に閉じられました",
         pending.len()
     )
+}
+
+/// What to tell about each of the files `named` whose tab could not read it.
+fn failures(named: &[FileName], cx: &mut App) -> Vec<String> {
+    let mut said = Vec::new();
+    for name in named {
+        let Some((_, workspace, index)) = tabs_named(name, cx).into_iter().next() else {
+            continue;
+        };
+        let workspace = workspace.read(cx);
+        let Some(document) = workspace.tabs.get(index).map(|tab| tab.document.read(cx)) else {
+            continue;
+        };
+        if let Some(error) = document.failure() {
+            // The error may have a name in it too: that of the file a link leads to.
+            let path = document.path().display();
+            let line = told::line(&format!("開けませんでした：{path}（{error}）"));
+            if !said.contains(&line) {
+                said.push(line);
+            }
+        }
+    }
+    said
 }
 
 /// Where `place` put the files.
@@ -267,12 +295,16 @@ fn reveal(name: &FileName, cx: &mut AsyncApp) -> Option<AnyWindowHandle> {
         let select = workspace.read_with(cx, |workspace, _| {
             workspace.accepts_files() && workspace.tabs.active() != Some(index)
         });
+        let accepts = workspace.read_with(cx, |workspace, _| workspace.accepts_files());
         if select {
             input_order::leave_composition(handle, cx);
         }
         let revealed = handle.update(cx, |_, window, cx| {
             if select {
                 workspace.update(cx, |workspace, cx| workspace.select(index, window, cx));
+            }
+            if accepts {
+                workspace.update(cx, |workspace, cx| workspace.try_again(index, window, cx));
             }
             window.activate_window();
         });

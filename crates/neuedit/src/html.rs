@@ -21,7 +21,7 @@ use futures::channel::oneshot;
 use gpui_kit::{App, Window};
 use gpui_webview::WebView;
 use ne_core::shortcut::Shortcut;
-use ne_core::{bridge, disk, serve};
+use ne_core::{bridge, disk, serve, told};
 use wry::http::{Request, Response, StatusCode, header};
 
 use crate::{linux, timing};
@@ -252,7 +252,8 @@ fn respond_to(
     let (status, mime, body) = match served {
         Ok((mime, bytes)) => (StatusCode::OK, mime, bytes),
         Err((status, reason)) => {
-            eprintln!("refused {}: {reason}", request.uri());
+            let refused = format!("refused {}: {reason}", request.uri());
+            eprintln!("{}", told::line(&refused));
             (status, "text/plain", Vec::new())
         }
     };
@@ -272,7 +273,8 @@ fn open_externally(url: &str) {
         "xdg-open"
     };
     if let Err(error) = std::process::Command::new(opener).arg(url).spawn() {
-        eprintln!("failed to open {url}: {error}");
+        let failed = format!("failed to open {url}: {error}");
+        eprintln!("{}", told::line(&failed));
     }
 }
 

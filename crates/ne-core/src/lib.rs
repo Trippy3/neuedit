@@ -11,9 +11,12 @@ pub mod folder_tree;
 #[cfg(unix)]
 pub mod instance;
 pub mod kind;
+#[cfg(unix)]
+pub mod launch;
 pub mod outside;
 pub mod serve;
 pub mod shortcut;
 pub mod status;
 pub mod tabs;
+pub mod told;
 pub mod unsaved;
