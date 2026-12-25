@@ -13,7 +13,17 @@ revision=${1:-1}
 id=io.github.Trippy3.neuedit
 
 python3 -I tools/check_vendor.py
-cargo build --release --locked -p neuedit
+# The compilers write the paths of the sources into the binary: without the ones of whoever
+# builds it. Of several that match, the last counts.
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+flags=() c_flags=
+for map in "$HOME=/home" "$cargo_home=/cargo" "$(rustc --print sysroot)=/rust" "$PWD=/neuedit"; do
+    [[ $map != *[[:space:]]* ]] || { echo "a path with a space: $map" >&2; exit 2; }
+    flags+=("--remap-path-prefix=$map") c_flags+=" -ffile-prefix-map=$map"
+done
+CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; echo "${flags[*]}") \
+    CFLAGS="${CFLAGS:-}$c_flags" CXXFLAGS="${CXXFLAGS:-}$c_flags" \
+    cargo build --release --locked -p neuedit
 version=$(target/release/neuedit --version | cut -d' ' -f2)
 arch=$(dpkg --print-architecture)
 rm -rf target/deb
@@ -62,6 +72,15 @@ Description: read and lightly edit the files an AI agent leaves behind
  their source, and saves small changes. Its user interface is in Japanese.
 END
 (cd "$root" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+
+# Whatever still names a home folder stops here, as does what names this folder.
+if grep -raoE '/(home|Users)/[[:alnum:]._-]+/[[:graph:]]{0,80}' "$root" > "$out/paths" ||
+    grep -raoF -e "$HOME/" -e "$PWD/" -e "$cargo_home/" "$root" >> "$out/paths"; then
+    echo "the package names folders of whoever builds it:" >&2
+    sort "$out/paths" | uniq -c | sort -rn | head -20 >&2
+    exit 1
+fi
+rm "$out/paths"
 
 deb=neuedit_$version-${revision}_$arch.deb
 dpkg-deb --root-owner-group -Zxz -z6 --build "$root" "$out/$deb" > /dev/null

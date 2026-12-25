@@ -18,12 +18,15 @@ apt-get install -y -qq --no-install-recommends xvfb xauth dbus-daemon desktop-fi
 
 check() { if "${@:2}"; then echo "PASS  $1"; else echo "FAIL  $1"; failed=1; fi; }
 failed=0
-starts() { # MARK FILE: whether Neu Edit gets as far as MARK with FILE
+starts() { # MARK FILE: whether Neu Edit gets as far as MARK with FILE, and runs until told to end
     local home; home=$(mktemp -d)
     HOME=$home XDG_RUNTIME_DIR=$home NE_TIMING=1 timeout 40 \
         xvfb-run -a -s '-screen 0 1280x900x24 -nolisten tcp' dbus-run-session -- \
-        bash -c 'neuedit "$1" & ne=$!; sleep 8; xwininfo -root -tree; kill $ne' _ "$2" > /tmp/start.log 2>&1 || true
-    grep -q "NE_MARK $1 " /tmp/start.log || { tail -15 /tmp/start.log; return 1; }
+        bash -c 'neuedit "$1" & ne=$!; sleep 8; xwininfo -root -tree; kill $ne; wait $ne; echo "ended: $?"' _ "$2" \
+        > /tmp/start.log 2>&1 || true
+    # 143: by the signal sent here, not by one of its own before.
+    grep -q "NE_MARK $1 " /tmp/start.log && grep -qx "ended: 143" /tmp/start.log ||
+        { tail -15 /tmp/start.log; return 1; }
 }
 mkdir -p "/tmp/日本語 の場所"
 printf '# 見出し\n\n本文\n' > "/tmp/日本語 の場所/メモ.md"
@@ -41,6 +44,15 @@ check "all of it is root's" [ "$owners" = root:root ]
 check "it installs over itself" bash -c 'apt-get install -y -qq --reinstall "$0" > /tmp/again.log 2>&1' "$deb"
 # It succeeds, but tells, when files are missing.
 check "all its files are there and unchanged" [ -z "$(dpkg --verify neuedit 2>&1)" ]
-apt-get remove -y -qq neuedit > /dev/null 2>&1
-check "removing it leaves nothing" bash -c '! ls -d /usr/bin/neuedit /usr/share/doc/neuedit /usr/share/applications/*neuedit* 2>/dev/null'
+mapfile -t files < <(dpkg -L neuedit | grep neuedit)
+apt-get remove -y -qq neuedit > /tmp/remove.log 2>&1 || { tail -30 /tmp/remove.log; exit 1; }
+check "it has files to remove" [ ${#files[@]} -ge 4 ]
+gone() { # Whether each of `files` is; the ones left are told
+    local file code=0
+    for file in "${files[@]}"; do
+        [ ! -e "$file" ] || { echo "left: $file"; code=1; }
+    done
+    return $code
+}
+check "removing it leaves nothing" gone
 exit $failed
