@@ -22,6 +22,8 @@ neuedit report.html notes.md .env
 - **Restricted HTML.** A page's JavaScript runs, but requests to the network are blocked, and it can load only files used for display, such as images and styles, from its own folder and below. External links you click open in your default browser.
 - **Follows the agent.** A file changed on disk reloads by itself. If you have unsaved edits, they stay, and you are asked before anything is overwritten.
 
+<img src="docs/images/agent-en.gif" width="1080" alt="In Claude Code, a report is opened in Neu Edit with an exclamation mark and the command. Claude Code is asked to change a number, and the open window shows the new one.">
+
 <img src="docs/images/markdown-en.png" width="1080" alt="A Markdown document in the light theme, with a Mermaid diagram, a table and code. The files of its folder are listed at the left.">
 
 <img src="docs/images/html-en.png" width="1080" alt="A report in HTML with figures and a bar chart, in the dark theme.">

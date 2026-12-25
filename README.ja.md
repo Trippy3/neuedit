@@ -21,6 +21,8 @@ neuedit report.html notes.md .env
 - **HTML の通信を制限：** ページの JavaScript を動かしながら、外部への通信を止めます。読み込める手元のファイルは、同じフォルダー以下にある画像やスタイルなど、表示に使う種類だけです。クリックした外部リンクは、既定のブラウザーで開きます
 - **エージェントの書き換えに追従：** ファイルが変わると自動で読み直します。未保存の編集があれば残し、上書きする前に確認します
 
+<img src="docs/images/agent-ja.gif" width="1080" alt="Claude Code の中から「!」付きのコマンドで Neu Edit を開き、数字の修正を頼む。開いたままの Neu Edit に、新しい数字が表示される。">
+
 <img src="docs/images/markdown-ja.png" width="1080" alt="Light テーマで表示した Markdown の文書。Mermaid の図、表、コードがあり、左に同じフォルダーのファイルが並ぶ。">
 
 <img src="docs/images/html-ja.png" width="1080" alt="Dark テーマで表示した HTML のレポート。数値と棒グラフがある。">
