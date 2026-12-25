@@ -48,7 +48,7 @@ pub fn check(path: &Path, held: Stamp, dirty: bool) -> Reaction {
     let len = match fs::metadata(path) {
         Ok(metadata) => metadata.len(),
         Err(error) if gone(&error) => return Reaction::Deleted,
-        Err(error) => return Reaction::Unreadable(error.to_string()),
+        Err(error) => return Reaction::Unreadable(disk::why(&error)),
     };
     if disk::classify(len) == OpenSize::Large {
         return Reaction::Unreadable(format!(
@@ -59,7 +59,7 @@ pub fn check(path: &Path, held: Stamp, dirty: bool) -> Reaction {
     let loaded = match disk::read(path) {
         Ok(loaded) => loaded,
         Err(error) if gone(&error) => return Reaction::Deleted,
-        Err(error) => return Reaction::Unreadable(error.to_string()),
+        Err(error) => return Reaction::Unreadable(disk::why(&error)),
     };
     if loaded.stamp == held {
         return Reaction::InSync;

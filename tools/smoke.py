@@ -792,7 +792,7 @@ def giving_the_terminal_back(d, work):
     for name in ("the first", "a later"):
         code, _, output = command(missing, text)
         results.append(check(f"{name} neuedit tells which file it could not open",
-                             code == 1 and str(missing) in output and str(text) not in output
+                             code == 1 and f"{missing}（ファイルまたはフォルダーが見つかりません）" in output and str(text) not in output
                              and len(output.splitlines()) == 1 and len(serving()) == 1, f"exit {code}, {output!r}"))
     results.append(check("…and the others are open", len(window_titles()) == 1))
     missing.write_text("now it is\n")
