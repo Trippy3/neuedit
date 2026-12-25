@@ -32,7 +32,8 @@ code is meant to work on macOS too, but this has not been tried.
 
 For Ubuntu 22.04 and 24.04 on amd64 there is a `.deb` under
 [Releases](https://github.com/Trippy3/neuedit/releases). Each release has the commands to
-check and install it. To update, install the newer one the same way. To remove it:
+check and install it. If there is none yet, [build it](#build). To update, install the newer
+one the same way. To remove it:
 
 ```bash
 sudo apt remove neuedit

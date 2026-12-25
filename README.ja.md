@@ -27,7 +27,7 @@ Linux の X11 と、Wayland 上の XWayland で動きます。開発には Ubunt
 
 ## インストール
 
-Ubuntu 22.04 と 24.04 の amd64 向けに、[Releases](https://github.com/Trippy3/neuedit/releases) で `.deb` を配布しています。ファイルを確かめて入れるコマンドは、各リリースのページにあります。更新するときも、新しい `.deb` を同じ手順で入れてください。削除するコマンドは次のとおりです。
+Ubuntu 22.04 と 24.04 の amd64 向けの `.deb` は、[Releases](https://github.com/Trippy3/neuedit/releases) から入手できます。ファイルを確かめて入れるコマンドは、各リリースのページにあります。まだリリースがないときは、[ビルド](#ビルド)して使ってください。更新するときも、新しい `.deb` を同じ手順で入れてください。削除するコマンドは次のとおりです。
 
 ```bash
 sudo apt remove neuedit
