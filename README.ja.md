@@ -1,8 +1,5 @@
 <h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
-    <img src="brand/logo-light.svg" width="188" height="44" alt="Neu Edit">
-  </picture>
+  <img src="docs/images/logo-readme.svg" width="228" height="68" alt="Neu Edit">
 </h1>
 
 [English](README.md)
