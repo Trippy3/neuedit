@@ -87,6 +87,22 @@ fn ensure_regular(metadata: &fs::Metadata) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::InvalidInput, reason))
 }
 
+/// Why reading or saving failed, for the user. The system's own words are in the language
+/// its locale happens to be set to, so the usual reasons are put in Neu Edit's.
+pub fn why(error: &io::Error) -> String {
+    if error.raw_os_error().is_none() {
+        return error.to_string(); // in Neu Edit's words already
+    }
+    let why = match error.kind() {
+        io::ErrorKind::NotFound => "ファイルまたはフォルダーが見つかりません",
+        io::ErrorKind::PermissionDenied => "権限がありません",
+        io::ErrorKind::StorageFull => "ディスクに空きがありません",
+        io::ErrorKind::ReadOnlyFilesystem => "読み取り専用の場所です",
+        _ => return error.to_string(),
+    };
+    why.into()
+}
+
 /// All that the file `path` holds ([`open`]).
 pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
     let mut file = open(path)?;
@@ -195,7 +211,7 @@ impl fmt::Display for SaveError {
                 f.write_str("ほかのプログラムがファイルを削除しました")
             }
             SaveError::NotAllowed(file) => write!(f, "{} には保存できません", file.display()),
-            SaveError::Io(error) => write!(f, "保存できません: {error}"),
+            SaveError::Io(error) => write!(f, "保存できません: {}", why(error)),
         }
     }
 }
@@ -346,6 +362,27 @@ mod tests {
         assert_eq!(classify(0), OpenSize::Normal);
         assert_eq!(classify(LARGE_FILE_BYTES), OpenSize::Normal);
         assert_eq!(classify(LARGE_FILE_BYTES + 1), OpenSize::Large);
+    }
+
+    #[test]
+    fn the_usual_errors_are_told_in_one_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = read(&dir.path().join("no.md")).unwrap_err();
+        assert_eq!(why(&missing), "ファイルまたはフォルダーが見つかりません");
+        assert_eq!(
+            SaveError::Io(missing).to_string(),
+            "保存できません: ファイルまたはフォルダーが見つかりません"
+        );
+        // One of Neu Edit's own stays as it is, and one that is not usual keeps the system's.
+        let folder = read(dir.path()).unwrap_err();
+        assert_eq!(why(&folder), folder.to_string());
+        #[cfg(unix)]
+        {
+            let denied = io::Error::from_raw_os_error(libc::EACCES);
+            assert_eq!(why(&denied), "権限がありません");
+            let other = io::Error::from_raw_os_error(libc::EIO);
+            assert_eq!(why(&other), other.to_string());
+        }
     }
 
     #[cfg(unix)]

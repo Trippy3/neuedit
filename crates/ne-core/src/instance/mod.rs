@@ -107,8 +107,9 @@ pub enum ClaimError {
     /// The running Neu Edit did not answer. It may still open the files, so running on
     /// its own could open them twice.
     Unanswered(io::Error),
-    /// The running Neu Edit took the files and could not open them.
-    Failed,
+    /// The running Neu Edit took the files and could not open all of them. With what went
+    /// wrong, for the user.
+    Failed(String),
     /// Too many paths, or paths too long, to send.
     TooLarge,
 }
@@ -117,7 +118,7 @@ impl std::fmt::Display for ClaimError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ClaimError::Setup(error) | ClaimError::Unanswered(error) => error.fmt(f),
-            ClaimError::Failed => f.write_str("the running Neu Edit could not open the files"),
+            ClaimError::Failed(said) => f.write_str(said),
             ClaimError::TooLarge => f.write_str("too many files to hand over at once"),
         }
     }
@@ -164,7 +165,7 @@ pub fn claim_with(dir: &Path, request: &Request, patience: Patience) -> Result<C
         }
         match send(&socket, request, patience.reply) {
             Ok(Reply::Opened) => return Ok(Claim::Forwarded),
-            Ok(Reply::Failed) => return Err(ClaimError::Failed),
+            Ok(Reply::Failed(said)) => return Err(ClaimError::Failed(said)),
             // Quitting, starting, or just gone: try for the lock again.
             Ok(Reply::Retry) | Err(Sent::No) => {}
             Err(Sent::Unanswered(error)) => return Err(ClaimError::Unanswered(error)),
@@ -210,9 +211,11 @@ fn send(socket: &Path, request: &Request, patience: Duration) -> Result<Reply, S
         return Err(Sent::No);
     }
     let mut reply = Vec::new();
-    let read = stream
-        .set_read_timeout(Some(patience))
-        .and_then(|()| (&mut stream).take(16).read_to_end(&mut reply));
+    let read = stream.set_read_timeout(Some(patience)).and_then(|()| {
+        (&mut stream)
+            .take(protocol::MAX_REPLY as u64)
+            .read_to_end(&mut reply)
+    });
     match read {
         Ok(_) => match Reply::parse(&reply) {
             Some(reply) => Ok(reply),
@@ -419,12 +422,12 @@ mod tests {
         };
         let _stopper = primary.serve(|_| {
             let (reply, replied) = mpsc::channel();
-            reply.send(Reply::Failed).unwrap();
+            reply.send(Reply::Failed("no such file".into())).unwrap();
             replied
         });
         assert!(matches!(
             claim_with(&dir, &request(&["/x/a.md"]), quick()),
-            Err(ClaimError::Failed)
+            Err(ClaimError::Failed(said)) if said == "no such file"
         ));
     }
 

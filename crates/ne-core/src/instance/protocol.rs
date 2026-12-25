@@ -3,8 +3,8 @@
 //! Request: `NEUEDIT2\n`, a theme byte (0: as is, 1: light, 2: dark), then per path a
 //! little-endian `u32` length and the path's bytes. Paths are absolute.
 //! Reply: `ok\n` once the files are open (tabs selected or added, windows created),
-//! `retry\n` if the running Neu Edit is quitting and cannot take them, or `failed\n` if
-//! it took them and could not open them.
+//! `retry\n` if the running Neu Edit is quitting and cannot take them, or `failed\n` and what
+//! went wrong, for the user, if it took them and could not open all of them.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
@@ -13,8 +13,11 @@ use std::path::PathBuf;
 use crate::config::ThemeChoice;
 
 const MAGIC: &[u8] = b"NEUEDIT2\n";
+const FAILED: &[u8] = b"failed\n";
 /// Requests larger than this are refused.
 pub(super) const MAX_REQUEST: usize = 1024 * 1024;
+/// More of a reply than this is not read. It may name every path of a request.
+pub(super) const MAX_REPLY: usize = 4 * MAX_REQUEST;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Request {
@@ -23,13 +26,14 @@ pub struct Request {
     pub paths: Vec<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
     Opened,
     /// The running Neu Edit is quitting; start over (it will soon release the lock).
     Retry,
-    /// The running Neu Edit took the request and could not open the files.
-    Failed,
+    /// The running Neu Edit took the request and could not open all of the files. With what
+    /// went wrong, for the user.
+    Failed(String),
 }
 
 pub fn encode(request: &Request) -> Vec<u8> {
@@ -75,11 +79,11 @@ pub fn decode(bytes: &[u8]) -> Result<Request, String> {
 }
 
 impl Reply {
-    pub(super) fn bytes(self) -> &'static [u8] {
+    pub(super) fn bytes(&self) -> Vec<u8> {
         match self {
-            Reply::Opened => b"ok\n",
-            Reply::Retry => b"retry\n",
-            Reply::Failed => b"failed\n",
+            Reply::Opened => b"ok\n".to_vec(),
+            Reply::Retry => b"retry\n".to_vec(),
+            Reply::Failed(said) => [FAILED, said.as_bytes()].concat(),
         }
     }
 
@@ -87,8 +91,10 @@ impl Reply {
         match bytes {
             b"ok\n" => Some(Reply::Opened),
             b"retry\n" => Some(Reply::Retry),
-            b"failed\n" => Some(Reply::Failed),
-            _ => None,
+            _ => {
+                let said = bytes.strip_prefix(FAILED)?;
+                Some(Reply::Failed(String::from_utf8_lossy(said).into_owned()))
+            }
         }
     }
 }
@@ -140,8 +146,13 @@ mod tests {
 
     #[test]
     fn replies_round_trip() {
-        for reply in [Reply::Opened, Reply::Retry, Reply::Failed] {
-            assert_eq!(Reply::parse(reply.bytes()), Some(reply));
+        for reply in [
+            Reply::Opened,
+            Reply::Retry,
+            Reply::Failed(String::new()),
+            Reply::Failed("/x/週報.md\n/y.md".into()),
+        ] {
+            assert_eq!(Reply::parse(&reply.bytes()), Some(reply));
         }
         assert_eq!(Reply::parse(b""), None);
         assert_eq!(Reply::parse(b"ok"), None);

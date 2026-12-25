@@ -11,7 +11,7 @@ with XTest only while Neu Edit's window is the active one, so a focus mix-up sto
 the run instead of typing into another application. The app runs without an input
 method (XMODIFIERS=@im=none) so keys arrive as typed.
 """
-import ctypes, os, re, select, shutil, signal, subprocess, sys, tempfile, threading, time
+import ctypes, fcntl, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -136,7 +136,8 @@ class App:
         # Keys bypass the input method, whose state (e.g. Mozc in hiragana) would turn
         # them into uncommitted text. Japanese input is checked separately.
         env = dict(NE_ENV, **(env or {}))
-        self.proc = subprocess.Popen([BINARY, *paths], stdout=subprocess.DEVNULL,
+        # In the foreground: the process started is the one that shows the windows.
+        self.proc = subprocess.Popen([BINARY, "--foreground", *paths], stdout=subprocess.DEVNULL,
                                      stderr=subprocess.PIPE, text=True, env=env)
         RUNNING.append(self)
         self.win = None
@@ -267,6 +268,8 @@ class App:
             return None
 
     def stop(self):
+        if self.proc is None:  # not started by the checks themselves
+            return ""
         if self.proc.poll() is None:
             try:
                 os.kill(self.proc.pid, signal.SIGCONT)  # in case a test stopped it
@@ -279,7 +282,7 @@ class App:
 
 def spawn_ne(*args, cwd=None):
     """Start `neuedit` without waiting; it is stopped at the end of the run."""
-    proc = subprocess.Popen([BINARY, *map(str, args)], cwd=cwd, env=NE_ENV,
+    proc = subprocess.Popen([BINARY, "--foreground", *map(str, args)], cwd=cwd, env=NE_ENV,
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     App.attach(None, proc, None)
     return proc
@@ -300,7 +303,7 @@ def wait_for(condition, seconds=5.0):
 
 
 def run_ne(*args, cwd=None):
-    """Run a short-lived `neuedit` that should hand its files over; return (exit code, seconds)."""
+    """Run `neuedit` as a user does, to its end; return (exit code, seconds)."""
     started = time.monotonic()
     try:
         proc = subprocess.run([BINARY, *map(str, args)], cwd=cwd, env=NE_ENV, capture_output=True, timeout=10)
@@ -710,11 +713,170 @@ def handing_over(d, work):
     return results
 
 
+def serving():
+    """The processes that are Neu Edit for this run's instance folder."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        try:
+            if (entry.name.isdigit() and os.path.samefile(entry / "exe", BINARY)
+                    and f"NE_INSTANCE_DIR={INSTANCE_DIR}\0".encode() in (entry / "environ").read_bytes()):
+                found.append(int(entry.name))
+        except OSError:
+            pass  # it has ended, or is someone else's
+    return found
+
+
+def end_serving():
+    for pid in serving():
+        os.kill(pid, signal.SIGTERM)
+    return wait_for(lambda: not serving())
+
+
+def command(*args, env=None, more=""):
+    """Run `neuedit` as a tool does that reads its output to the end; return (exit code,
+    seconds, output), with None for the code if it is still there after a while. `more` are
+    redirections of a shell's."""
+    started = time.monotonic()
+    shell = ["bash", "-c", f'exec "$0" "$@" {more}'] if more else []
+    proc = subprocess.Popen([*shell, BINARY, *map(str, args)], env=dict(NE_ENV, **(env or {})), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        output, code = proc.communicate(timeout=15)[0], proc.returncode
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        end_serving()
+        output, code = proc.communicate()[0], None
+    return code, time.monotonic() - started, output
+
+
+def giving_the_terminal_back(d, work):
+    """`neuedit` ends once the files are open, and Neu Edit stays."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    text, page, missing = work / "back.txt", work / "back.html", work / "not-there.txt"
+    text.write_text("A\n")
+    page.write_text(COLOR_PAGE)
+
+    # 1. The first start, without a file, with one, and with a page: the processes of its
+    # WebView must not keep the output open either.
+    for name, args, shown in [("without a file", [], BLANK), ("with a file", [text], title("back.txt")),
+                              ("with a page", [page], title("back.html"))]:
+        code, seconds, output = command(*args)
+        stays = wait_for(lambda: len(windows_titled(shown)) == 1) and len(serving()) == 1
+        results.append(check(f"the first neuedit {name} ends, and its window stays", code == 0 and stays and not output,
+                             f"exit {code} after {seconds:.1f}s, {len(serving())} left, {output!r}"))
+        # It holds nothing of the caller's, and is no part of its session.
+        pids = serving()
+        held = [os.readlink(f"/proc/{pid}/fd/{fd}") for pid in pids for fd in range(3)]
+        results.append(check("…it holds none of the caller's input and output", held == ["/dev/null"] * 3, f"{held}"))
+        results.append(check("…and is in a session of its own", pids and os.getsid(pids[0]) == pids[0]))
+        if args == [page]:
+            app = App.attach(d, None, find_window(shown))
+            results.append(check("…and the page is drawn", wait_for(lambda: 0xFF0000 in app.row(300))))
+        # 2. A later one hands its file over.
+        code, seconds, output = command(text)
+        results.append(check("a later one hands its file over", code == 0 and serving() == pids and not output
+                             and wait_for(lambda: len(windows_titled(title("back.txt"))) == 1), f"exit {code}, {output!r}"))
+        results.append(check("…and it ends when told to", end_serving()))
+
+    # The output open under other numbers too, as wrappers of commands leave it.
+    code, seconds, output = command(page, more="3>&1 9>&2")
+    results.append(check("a caller with its output open twice does not wait either", code == 0 and not output
+                         and wait_for(lambda: len(windows_titled(title("back.html"))) == 1) and len(serving()) == 1,
+                         f"exit {code} after {seconds:.1f}s, {output!r}"))
+    end_serving()
+
+    # 3. Several at once: one Neu Edit with all the files, and all of them end.
+    many = [work / f"at-once-{index}.txt" for index in range(4)]
+    for path in many:
+        path.write_text("x\n")
+    procs = [subprocess.Popen([BINARY, str(path)], env=NE_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+             for path in many]
+    codes = [proc.wait(20) for proc in procs]
+    results.append(check("four started at once all end, and leave one Neu Edit", codes == [0] * 4 and len(serving()) == 1
+                         and len(window_titles()) == 1, f"{codes}, {len(serving())} left, {window_titles()}"))
+    app = App.attach(d, None, find_window(next(iter(window_titles()))))
+    seen = set(window_titles())
+    for _ in many:
+        activate(d, app.win)
+        app.keys("Control_L", "Tab")
+        time.sleep(0.3)
+        seen |= window_titles()
+    results.append(check("…with a tab for each file", seen == {title(path.name) for path in many}, f"{seen}"))
+    end_serving()
+
+    # 4. A file that cannot be read is told, first or later; the others open.
+    for name in ("the first", "a later"):
+        code, _, output = command(missing, text)
+        results.append(check(f"{name} neuedit tells which file it could not open",
+                             code == 1 and f"{missing}（ファイルまたはフォルダーが見つかりません）" in output and str(text) not in output
+                             and len(output.splitlines()) == 1 and len(serving()) == 1, f"exit {code}, {output!r}"))
+    results.append(check("…and the others are open", len(window_titles()) == 1))
+    missing.write_text("now it is\n")
+    code, _, output = command(missing)
+    results.append(check("naming it again once it is there opens it", code == 0 and not output
+                         and wait_for(lambda: windows_titled(title("not-there.txt"))), f"exit {code}, {output!r}"))
+    end_serving()
+    code, _, output = command("--waitt")
+    results.append(check("an option that is not there is an error of its own", code == 2 and "--waitt" in output
+                         and not serving(), f"exit {code}, {output!r}"))
+
+    # A name does not act on the terminal, whether it is the file's or that of one it leads to.
+    odd, nowhere, link = work / "odd\n\x1b[31m.json", work / "nowhere\n\x1b[31m.txt", work / "leads-away.html"
+    odd.write_text("{}\n")
+    link.symlink_to(odd)
+    for start in ("the first", "a later"):
+        code, _, output = command(nowhere, link)
+        results.append(check(f"{start} neuedit tells odd names in plain characters", code == 1
+                             and len(output.splitlines()) == 2 and "\x1b" not in output
+                             and "nowhere\ufffd\ufffd[31m.txt" in output and "odd\ufffd\ufffd[31m.json" in output,
+                             f"exit {code}, {output!r}"))
+    end_serving()
+
+    # 5. Without a display it fails, and says so.
+    code, seconds, output = command(text, env={"DISPLAY": ":987"})
+    results.append(check("without a display it fails in time, and leaves nothing", code == 1 and output.strip()
+                         and seconds < 10 and not serving(), f"exit {code} after {seconds:.1f}s, {output!r}"))
+
+    # 6. The terminal closes: unsaved edits stay.
+    master, slave = os.openpty()
+    shell = subprocess.Popen(["bash", "-c", '"$0" "$1"; echo back; sleep 60', BINARY, str(text)], env=NE_ENV,
+                             stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                             preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    os.close(slave)
+    wait_for(lambda: windows_titled(title("back.txt")), 10.0)
+    time.sleep(1.0)
+    app = App.attach(d, None, find_window(title("back.txt")))
+    activate(d, app.win)
+    app.keys("x")
+    dirty = f"• {title('back.txt')}"
+    results.append(check("it can be edited while the terminal is there", wait_for(lambda: windows_titled(dirty))))
+    os.close(master)  # the kernel ends what the terminal's session has in the foreground
+    shell.wait(5)
+    os.killpg(shell.pid, signal.SIGKILL) if shell.poll() is None else None
+    time.sleep(1.0)
+    results.append(check("unsaved edits stay when the terminal is closed", bool(windows_titled(dirty)) and len(serving()) == 1))
+    end_serving()
+
+    # 7. In the foreground it stays with the caller, and tells the same.
+    app = App(d, text)
+    results.append(check("--foreground stays until the window is closed", app.proc.poll() is None))
+    app.request_close()
+    results.append(check("…and then ends", app.wait(5) == 0))
+    app.stop()
+    gone = work / "gone.txt"
+    app = App(d, gone, text, title=title("back.txt"))
+    app.request_close()
+    results.append(check("…with 1 if a file it was started with could not be read", app.wait(5) == 1))
+    results.append(check("…which it has told", str(gone) in app.stop()))
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
-        copying_code, folder_pane)}
+        copying_code, folder_pane, giving_the_terminal_back)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -732,6 +894,7 @@ def main():
         for name in names:
             results += groups[name](d, work)
     finally:
+        end_serving()
         for app in RUNNING:
             app.stop()
         xlib.XCloseDisplay(d)
@@ -1469,7 +1632,7 @@ class FileDialog:
 
 def blank_window(d, env):
     """`neuedit` started without a file."""
-    proc = subprocess.Popen([BINARY], env=dict(NE_ENV, **env), stdout=subprocess.DEVNULL,
+    proc = subprocess.Popen([BINARY, "--foreground"], env=dict(NE_ENV, **env), stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
     app = App.attach(d, proc, None)
     if not wait_for(lambda: find_window(BLANK) is not None, 10.0):

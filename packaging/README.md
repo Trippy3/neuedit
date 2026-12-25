@@ -11,4 +11,5 @@
 
 The entry names `text/plain` and `text/html`, not `text/markdown`. Ubuntu names no default
 application for Markdown, so an entry that did would become it. Neu Edit is still offered
-for Markdown files, as they count as plain text.
+for Markdown files, as they count as plain text. It starts Neu Edit with `--foreground`: there
+is no terminal to give back, and the desktop keeps the messages in its journal.

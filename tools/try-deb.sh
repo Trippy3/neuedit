@@ -33,7 +33,7 @@ starts() { # MARK FILE: whether Neu Edit gets as far as MARK with FILE, and runs
     local home; home=$(mktemp -d)
     HOME=$home XDG_RUNTIME_DIR=$home NE_TIMING=1 timeout 40 \
         xvfb-run -a -s '-screen 0 1280x900x24 -nolisten tcp' dbus-run-session -- \
-        bash -c 'neuedit "$1" & ne=$!; sleep 8; xwininfo -root -tree; kill $ne; wait $ne; echo "ended: $?"' _ "$2" \
+        bash -c 'neuedit --foreground "$1" & ne=$!; sleep 8; xwininfo -root -tree; kill $ne; wait $ne; echo "ended: $?"' _ "$2" \
         > /tmp/start.log 2>&1 || true
     # 143: by the signal sent here, not by one of its own before.
     grep -q "NE_MARK $1 " /tmp/start.log && grep -qx "ended: 143" /tmp/start.log ||
@@ -55,6 +55,16 @@ check "the entry's icon is there, drawn and in nine sizes" \
 check "Markdown opens" starts first_frame "/tmp/日本語 の場所/メモ.md"
 check "its window belongs to the desktop entry" grep -q '("io.github.Trippy3.neuedit"' /tmp/start.log
 check "HTML opens" starts html_loaded "/tmp/日本語 の場所/報告.html"
+returns() { # FILE: whether `neuedit FILE` ends by itself, and leaves a window
+    local home; home=$(mktemp -d)
+    HOME=$home XDG_RUNTIME_DIR=$home timeout 60 \
+        xvfb-run -a -s '-screen 0 1280x900x24 -nolisten tcp' dbus-run-session -- \
+        bash -c 'said=$(timeout 40 neuedit "$1" 2>&1); echo "ended: $? $said"; sleep 2; xwininfo -root -tree; pkill -x neuedit' _ "$1" \
+        > /tmp/start.log 2>&1 || true
+    grep -qx "ended: 0 " /tmp/start.log && grep -q '("io.github.Trippy3.neuedit"' /tmp/start.log ||
+        { tail -15 /tmp/start.log; return 1; }
+}
+check "it gives the terminal back, and stays" returns "/tmp/日本語 の場所/報告.html"
 check "the licenses are there" grep -q "Eclipse Public License" /usr/share/doc/neuedit/copyright
 owners=$(dpkg -L neuedit | grep neuedit | xargs -d '\n' stat -c %U:%G | sort -u)
 check "all of it is root's" [ "$owners" = root:root ]
