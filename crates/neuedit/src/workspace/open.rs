@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use ne_core::config::WindowMode;
+use ne_core::told;
 
 use super::{Workspace, window_title};
 use crate::document_view::{DiskStatus, FileName};
@@ -94,14 +95,9 @@ fn failures(named: &[FileName], cx: &mut App) -> Vec<String> {
             continue;
         };
         if let Some(error) = document.failure() {
-            // A name is not to act on the terminal it is shown in.
-            let path: String = document
-                .path()
-                .to_string_lossy()
-                .chars()
-                .map(|char| if char.is_control() { '\u{fffd}' } else { char })
-                .collect();
-            let line = format!("開けませんでした：{path}（{error}）");
+            // The error may have a name in it too: that of the file a link leads to.
+            let path = document.path().display();
+            let line = told::line(&format!("開けませんでした：{path}（{error}）"));
             if !said.contains(&line) {
                 said.push(line);
             }

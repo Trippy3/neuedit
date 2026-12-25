@@ -732,11 +732,13 @@ def end_serving():
     return wait_for(lambda: not serving())
 
 
-def command(*args, env=None):
+def command(*args, env=None, more=""):
     """Run `neuedit` as a tool does that reads its output to the end; return (exit code,
-    seconds, output), with None for the code if it is still there after a while."""
+    seconds, output), with None for the code if it is still there after a while. `more` are
+    redirections of a shell's."""
     started = time.monotonic()
-    proc = subprocess.Popen([BINARY, *map(str, args)], env=dict(NE_ENV, **(env or {})), stdin=subprocess.DEVNULL,
+    shell = ["bash", "-c", f'exec "$0" "$@" {more}'] if more else []
+    proc = subprocess.Popen([*shell, BINARY, *map(str, args)], env=dict(NE_ENV, **(env or {})), stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         output, code = proc.communicate(timeout=15)[0], proc.returncode
@@ -777,7 +779,14 @@ def giving_the_terminal_back(d, work):
                              and wait_for(lambda: len(windows_titled(title("back.txt"))) == 1), f"exit {code}, {output!r}"))
         results.append(check("…and it ends when told to", end_serving()))
 
-    # 3. Several at once: one Neu Edit, and all of them end.
+    # The output open under other numbers too, as wrappers of commands leave it.
+    code, seconds, output = command(page, more="3>&1 9>&2")
+    results.append(check("a caller with its output open twice does not wait either", code == 0 and not output
+                         and wait_for(lambda: len(windows_titled(title("back.html"))) == 1) and len(serving()) == 1,
+                         f"exit {code} after {seconds:.1f}s, {output!r}"))
+    end_serving()
+
+    # 3. Several at once: one Neu Edit with all the files, and all of them end.
     many = [work / f"at-once-{index}.txt" for index in range(4)]
     for path in many:
         path.write_text("x\n")
@@ -786,6 +795,14 @@ def giving_the_terminal_back(d, work):
     codes = [proc.wait(20) for proc in procs]
     results.append(check("four started at once all end, and leave one Neu Edit", codes == [0] * 4 and len(serving()) == 1
                          and len(window_titles()) == 1, f"{codes}, {len(serving())} left, {window_titles()}"))
+    app = App.attach(d, None, find_window(next(iter(window_titles()))))
+    seen = set(window_titles())
+    for _ in many:
+        activate(d, app.win)
+        app.keys("Control_L", "Tab")
+        time.sleep(0.3)
+        seen |= window_titles()
+    results.append(check("…with a tab for each file", seen == {title(path.name) for path in many}, f"{seen}"))
     end_serving()
 
     # 4. A file that cannot be read is told, first or later; the others open.
@@ -803,6 +820,18 @@ def giving_the_terminal_back(d, work):
     code, _, output = command("--waitt")
     results.append(check("an option that is not there is an error of its own", code == 2 and "--waitt" in output
                          and not serving(), f"exit {code}, {output!r}"))
+
+    # A name does not act on the terminal, whether it is the file's or that of one it leads to.
+    odd, nowhere, link = work / "odd\n\x1b[31m.json", work / "nowhere\n\x1b[31m.txt", work / "leads-away.html"
+    odd.write_text("{}\n")
+    link.symlink_to(odd)
+    for start in ("the first", "a later"):
+        code, _, output = command(nowhere, link)
+        results.append(check(f"{start} neuedit tells odd names in plain characters", code == 1
+                             and len(output.splitlines()) == 2 and "\x1b" not in output
+                             and "nowhere\ufffd\ufffd[31m.txt" in output and "odd\ufffd\ufffd[31m.json" in output,
+                             f"exit {code}, {output!r}"))
+    end_serving()
 
     # 5. Without a display it fails, and says so.
     code, seconds, output = command(text, env={"DISPLAY": ":987"})
@@ -835,6 +864,11 @@ def giving_the_terminal_back(d, work):
     app.request_close()
     results.append(check("…and then ends", app.wait(5) == 0))
     app.stop()
+    gone = work / "gone.txt"
+    app = App(d, gone, text, title=title("back.txt"))
+    app.request_close()
+    results.append(check("…with 1 if a file it was started with could not be read", app.wait(5) == 1))
+    results.append(check("…which it has told", str(gone) in app.stop()))
     return results
 
 

@@ -80,7 +80,11 @@ same folder can be shown beside the document; those Neu Edit cannot open are gre
 can go on. Closing the terminal leaves Neu Edit and unsaved edits as they are. The exit code
 is 0 if all the files are open, 1 if Neu Edit could not start or could not read one of them,
 and 2 if the command line is wrong. To look into a problem, `--foreground` keeps Neu Edit in
-the terminal, with its messages, if none is running yet.
+the terminal, with its messages, if none is running yet; the exit code then comes when its
+windows are closed.
+
+An agent whose sandbox ends everything a command has started ends Neu Edit too, once the
+command is done.
 
 | Key | Action |
 |---|---|

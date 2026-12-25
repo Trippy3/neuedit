@@ -24,27 +24,30 @@ mod workspace;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::*;
 use ne_core::config::ThemeChoice;
 use ne_core::launch::{self, Caller};
-use ne_core::{cli, config, instance};
+use ne_core::{cli, config, instance, told};
 
-fn main() {
+fn main() -> ExitCode {
     timing::start();
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(cli::Command::Open(args)) => args,
         Ok(cli::Command::Help) => {
             println!("{}", cli::USAGE);
-            return;
+            return ExitCode::SUCCESS;
         }
         Ok(cli::Command::Version) => {
             println!("neuedit {}", env!("CARGO_PKG_VERSION"));
-            return;
+            return ExitCode::SUCCESS;
         }
         Err(message) => {
-            eprintln!("{message}");
-            std::process::exit(2);
+            eprintln!("{}", told::lines(&message));
+            return ExitCode::from(2);
         }
     };
     // Paths are made absolute here, against the folder `neuedit` was started in, before
@@ -99,6 +102,9 @@ fn main() {
     #[cfg(not(target_os = "linux"))]
     let app = gpui_kit::application();
 
+    // In the foreground, the caller hears at the end whether the files it named were read.
+    let unread = Arc::new(AtomicBool::new(false));
+    let unread_at_start = unread.clone();
     app.with_assets(assets::AppAssets).run(move |cx| {
         timing::mark("app_ready");
         gpui_kit::init(cx);
@@ -131,6 +137,7 @@ fn main() {
             into: None,
             done: Some(Box::new(move |reply| match reply {
                 instance::Reply::Failed(said) => {
+                    unread_at_start.store(true, Ordering::Relaxed);
                     // The terminal has it from the opener.
                     if matches!(caller, Caller::Launcher { .. }) {
                         caller.say(&said);
@@ -144,6 +151,11 @@ fn main() {
         opener::run(queue, config.window, stopper, cx);
         cx.activate(true);
     });
+    if unread.load(Ordering::Relaxed) {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 /// Start Neu Edit as a process of its own, tell how that went, and end.
@@ -160,7 +172,7 @@ fn start_apart(theme: Option<ThemeChoice>, files: Vec<PathBuf>) -> ! {
     let program = std::env::current_exe().unwrap_or_else(|_| "neuedit".into());
     let outcome = launch::launch(&program, args, launch::PATIENCE);
     if !outcome.said.is_empty() {
-        eprintln!("{}", outcome.said);
+        eprintln!("{}", told::lines(&outcome.said));
     }
     std::process::exit(outcome.code.into())
 }

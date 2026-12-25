@@ -16,6 +16,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui_kit::*;
 use ne_core::config::WindowMode;
 use ne_core::instance::{Reply, Request, Stopper};
+use ne_core::told;
 
 use crate::{theme, workspace};
 
@@ -86,7 +87,7 @@ pub fn run(
                 let reply = match opened {
                     Ok(()) => Reply::Opened,
                     Err(error) => {
-                        eprintln!("{error:#}");
+                        eprintln!("{}", told::lines(&format!("{error:#}")));
                         Reply::Failed(format!("{error:#}"))
                     }
                 };

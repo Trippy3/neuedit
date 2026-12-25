@@ -6,8 +6,9 @@
 //!   touches the lock.
 //! - They share one socket, in place of the standard input. The answer is the exit code, a
 //!   byte, and then what to tell the user. No answer means that the process has ended.
-//! - The process keeps nothing of its caller's: whoever reads a pipe until its end would
-//!   wait for as long as Neu Edit, or a helper process of a WebView, is there. Until it has
+//! - The process keeps nothing of its caller's, whatever its number (`3>&1`): whoever reads
+//!   a pipe until its end would wait for as long as Neu Edit, or a helper process of a
+//!   WebView, is there. Until it has
 //!   answered, its errors go to a file without a name, to be told if it ends early. After
 //!   that they go nowhere: `--foreground` shows them.
 
@@ -22,6 +23,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::cli::LAUNCHED;
+use crate::told;
 
 /// How long to wait for the answer: longer than all the waiting in [`crate::instance`],
 /// with room for a slow start.
@@ -53,6 +55,7 @@ pub fn launch(
     args: impl IntoIterator<Item = OsString>,
     patience: Duration,
 ) -> Outcome {
+    keep_from_children();
     let errors = nameless_file().ok();
     let started = UnixStream::pair().and_then(|(ours, theirs)| {
         let stderr = match &errors {
@@ -107,6 +110,25 @@ fn read_until(mut stream: UnixStream, deadline: Instant) -> io::Result<Vec<u8>> 
             // It ended without reading, which is no answer either.
             Err(error) if error.kind() == io::ErrorKind::ConnectionReset => return Ok(answer),
             Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Let no process started from here on have this one's open files, but for the three it is
+/// given. Rust opens its own that way; the caller's may be open under any number.
+fn keep_from_children() {
+    // On Linux and macOS, one entry for each open file.
+    let Ok(open) = std::fs::read_dir("/dev/fd") else {
+        return;
+    };
+    let open: Vec<RawFd> = open
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .collect();
+    for fd in open {
+        if fd > libc::STDERR_FILENO {
+            // SAFETY: Only sets a flag. A file closed by now, as that of the listing, is an
+            // error that changes nothing.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
         }
     }
 }
@@ -171,7 +193,7 @@ impl Caller {
     /// Tell the user something that does not end this process.
     pub fn say(&mut self, message: &str) {
         match self {
-            Caller::Terminal => eprintln!("{message}"),
+            Caller::Terminal => eprintln!("{}", told::lines(message)),
             Caller::Launcher { said, .. } => {
                 said.push_str(message);
                 said.push('\n');
@@ -256,6 +278,23 @@ mod tests {
         // As Neu Edit does: the socket is let go, not the process.
         let outcome = launch_script(r#"printf '\000' >&0; exec sleep 5 < /dev/null"#, LONG);
         assert_eq!(outcome.code, 0);
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    /// As with `3>&1`: the one who reads the pipe is not to wait for the program's end.
+    #[test]
+    fn a_program_gets_none_of_the_callers_other_files() {
+        let (mut reader, writer) = io::pipe().unwrap();
+        // SAFETY: Only sets a flag: the file is now one that programs started here get.
+        assert_eq!(
+            unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFD, 0) },
+            0
+        );
+        let started = Instant::now();
+        let outcome = launch_script(r#"printf '\000' >&0; exec sleep 5 < /dev/null"#, LONG);
+        assert_eq!(outcome.code, 0);
+        drop(writer);
+        assert_eq!(reader.read(&mut [0]).unwrap(), 0);
         assert!(started.elapsed() < Duration::from_secs(4));
     }
 

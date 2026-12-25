@@ -18,6 +18,7 @@ use gpui_kit::*;
 use ne_core::disk::Stamp;
 use ne_core::document::{self, Decoded};
 use ne_core::outside::{self, Checked, Reaction};
+use ne_core::told;
 
 use super::{DocumentEvent, DocumentView, Opened, may_hold};
 use crate::{disk_watch, html};
@@ -251,7 +252,10 @@ impl DocumentView {
                     return;
                 }
                 // Tried again the next time the document takes the file.
-                Err(error) => eprintln!("cannot show the page the link now leads to: {error:#}"),
+                Err(error) => {
+                    let error = told::line(&format!("{error:#}"));
+                    eprintln!("cannot show the page the link now leads to: {error}");
+                }
             }
         }
         if reload {
