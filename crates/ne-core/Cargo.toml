@@ -1,6 +1,6 @@
 [package]
 name = "ne-core"
-version = "0.1.0"
+version.workspace = true
 description = "Neu Edit's platform-independent core: documents, files, HTML serving rules, settings."
 edition.workspace = true
 publish.workspace = true
