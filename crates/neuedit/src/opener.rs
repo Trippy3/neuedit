@@ -1,5 +1,6 @@
 //! One queue for opening files and for quitting, so they happen in order: the files a
-//! later `neuedit` hands over, the ones given at start, and the last window closing.
+//! later `neuedit` hands over, the ones given at start, the ones the user chose in a window,
+//! and the last window closing.
 //!
 //! - Each request is done (tabs selected or added, new windows created) before the
 //!   next starts, so two `neuedit` started together share a window instead of each making one.
@@ -7,6 +8,8 @@
 //!   [`workspace::open_paths`]), or that they could not be opened.
 //! - When the last window closes, the app stops serving first; requests still waiting
 //!   are answered "retry", and their senders serve in its place once it has gone.
+
+use std::path::PathBuf;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -17,8 +20,11 @@ use ne_core::instance::{Reply, Request, Stopper};
 use crate::{theme, workspace};
 
 pub enum Job {
+    /// Without a path, a window without a file is asked for.
     Open {
         request: Request,
+        /// The window the files were chosen in, which is to take them.
+        into: Option<AnyWindowHandle>,
         /// Where the sending `neuedit` waits for its answer (none for the files given at start).
         done: Option<std::sync::mpsc::Sender<Reply>>,
     },
@@ -27,6 +33,28 @@ pub enum Job {
 
 pub fn queue() -> (UnboundedSender<Job>, UnboundedReceiver<Job>) {
     unbounded()
+}
+
+/// The queue's sending end, for the windows.
+struct Jobs(UnboundedSender<Job>);
+
+impl Global for Jobs {}
+
+pub fn init(jobs: UnboundedSender<Job>, cx: &mut App) {
+    cx.set_global(Jobs(jobs));
+}
+
+/// Open `paths`, chosen in the window `into`, there.
+pub fn open_into(into: AnyWindowHandle, paths: Vec<PathBuf>, cx: &App) {
+    if paths.is_empty() {
+        return;
+    }
+    // An error means that the app is quitting.
+    let _ = cx.global::<Jobs>().0.unbounded_send(Job::Open {
+        request: Request { theme: None, paths },
+        into: Some(into),
+        done: None,
+    });
 }
 
 /// Work through `jobs` until the app quits.
@@ -38,11 +66,20 @@ pub fn run(
 ) {
     cx.spawn(async move |cx| {
         while let Some(job) = jobs.next().await {
-            if let Job::Open { request, done } = job {
+            if let Job::Open {
+                request,
+                into,
+                done,
+            } = job
+            {
                 if let Some(choice) = request.theme {
                     cx.update(|cx| theme::set(choice, cx));
                 }
-                let opened = workspace::open_paths(request.paths, mode, cx).await;
+                let opened = if request.paths.is_empty() {
+                    workspace::open_blank(cx).await
+                } else {
+                    workspace::open_paths(request.paths, into, mode, cx).await
+                };
                 if let Err(error) = &opened {
                     eprintln!("ファイルを開けませんでした。{error:#}");
                 }

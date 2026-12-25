@@ -5,6 +5,7 @@
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
+    OpenFiles,
     ToggleMode,
     Save,
     ToggleTheme,
@@ -41,6 +42,7 @@ const fn bind(shortcut: Shortcut, key: Key, shift: bool) -> Binding {
 }
 
 pub const BINDINGS: &[Binding] = &[
+    bind(Shortcut::OpenFiles, Key::Char('o'), false),
     bind(Shortcut::ToggleMode, Key::Char('e'), false),
     bind(Shortcut::Save, Key::Char('s'), false),
     bind(Shortcut::ToggleTheme, Key::Char('t'), true),
@@ -128,6 +130,10 @@ mod tests {
         assert_eq!(
             lookup(Key::Char('e'), true, false, false),
             Some(Shortcut::ToggleMode)
+        );
+        assert_eq!(
+            lookup(Key::Char('o'), true, false, false),
+            Some(Shortcut::OpenFiles)
         );
         assert_eq!(
             lookup(Key::Char('s'), true, false, false),

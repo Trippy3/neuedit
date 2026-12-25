@@ -1,5 +1,6 @@
-//! The controls at the right end of the tab bar: the selected tab's view or source, and
-//! the theme. They share the tabs' line, as editors put a document's actions there.
+//! The controls at the ends of the tab bar, which share the tabs' line: at the left what
+//! brings files into the window, at the right the selected tab's view or source, and the
+//! theme.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -12,10 +13,11 @@ use ne_core::kind::Mode;
 use ne_core::shortcut::{self, Shortcut};
 
 use super::Workspace;
+use crate::actions::OpenFiles;
 use crate::theme;
 
 /// An icon button's tooltip: what it is, and its shortcut as the platform writes it.
-fn tip(name: &str, shortcut: Shortcut) -> String {
+pub(super) fn tip(name: &str, shortcut: Shortcut) -> String {
     match shortcut::label(shortcut, cfg!(target_os = "macos")) {
         Some(keys) => format!("{name}（{keys}）"),
         None => name.into(),
@@ -34,6 +36,19 @@ fn segment_icon(name: IconName, selected: bool) -> Icon {
 }
 
 impl Workspace {
+    pub(super) fn leading_controls(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        h_flex().h_full().px_2().items_center().child(
+            Button::new("open-files")
+                .small()
+                .ghost()
+                .icon(IconName::FolderOpen)
+                .tooltip(tip("ファイルを開く", Shortcut::OpenFiles))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.choose_files(&OpenFiles, window, cx);
+                })),
+        )
+    }
+
     pub(super) fn controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let dark = {
             use gpui_kit::component::ActiveTheme as _;

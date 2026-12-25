@@ -1,4 +1,4 @@
-//! Opening files into windows, and finding a file that is already open.
+//! Opening files into windows, finding a file that is already open, and windows without one.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -10,6 +10,8 @@ use ne_core::config::WindowMode;
 use super::{Workspace, window_title};
 use crate::document_view::{DiskStatus, FileName};
 use crate::{input_order, timing};
+
+const WINDOW_SIZE: Size<Pixels> = size(px(1100.), px(820.));
 
 /// Every open window's workspace, to find a file that is already open somewhere.
 #[derive(Default)]
@@ -25,8 +27,9 @@ pub(super) fn register(window: &Window, cx: &mut Context<Workspace>) {
 }
 
 /// Open `paths`. A file that is already open is brought to the front instead. New files
-/// become tabs of the most recently opened window that can take them, or, with
-/// `window = "windows"` or no such window, open in windows of their own.
+/// become tabs of the window they were chosen in (`into`), of one without a file, or of the
+/// most recently opened one, whichever can take them first. With `window = "windows"`, or
+/// no such window, they open in windows of their own; one without a file takes one first.
 ///
 /// Resolves once every file is in a tab: new windows have been created (so the next
 /// request finds them), and each existing window used has gone through its next frame,
@@ -41,6 +44,7 @@ pub(super) fn register(window: &Window, cx: &mut Context<Workspace>) {
 /// method does not answer, well within what the sender waits (`instance::Patience`).
 pub async fn open_paths(
     paths: Vec<PathBuf>,
+    into: Option<AnyWindowHandle>,
     mode: WindowMode,
     cx: &mut AsyncApp,
 ) -> anyhow::Result<()> {
@@ -48,7 +52,7 @@ pub async fn open_paths(
     for _attempt in 0..2 {
         let placement = {
             let (paths, mut cx) = (pending.clone(), cx.clone());
-            input_order::after_input(move || place(paths, mode, &mut cx)).await?
+            input_order::after_input(move || place(paths, into, mode, &mut cx)).await?
         };
         for paths in placement.new_windows {
             let opening = cx.update(|cx| open_window(paths, cx));
@@ -80,7 +84,12 @@ struct Placement {
 }
 
 /// Runs in the order of the input, and not in an `update`: `leave_composition` needs that.
-fn place(paths: Vec<PathBuf>, mode: WindowMode, cx: &mut AsyncApp) -> Placement {
+fn place(
+    paths: Vec<PathBuf>,
+    into: Option<AnyWindowHandle>,
+    mode: WindowMode,
+    cx: &mut AsyncApp,
+) -> Placement {
     let mut placement = Placement {
         used: HashSet::new(),
         new_windows: Vec::new(),
@@ -102,16 +111,19 @@ fn place(paths: Vec<PathBuf>, mode: WindowMode, cx: &mut AsyncApp) -> Placement 
     if fresh.is_empty() {
         return placement;
     }
-    if mode == WindowMode::Windows {
-        placement.new_windows = fresh.into_iter().map(|path| vec![path]).collect();
-        return placement;
-    }
-    for (handle, workspace) in cx.update(workspaces).into_iter().rev() {
-        if !workspace.read_with(cx, |workspace, _| workspace.accepts_files()) {
+    for (handle, workspace) in cx.update(|cx| takers(into, cx)) {
+        let (accepts, blank) = workspace.read_with(cx, |workspace, _| {
+            (workspace.accepts_files(), workspace.blank)
+        });
+        if !accepts || (mode == WindowMode::Windows && !blank) {
             continue;
         }
         input_order::leave_composition(handle, cx);
-        let paths = fresh.clone();
+        let paths = match mode {
+            WindowMode::Tabs => fresh.clone(),
+            WindowMode::Windows => vec![fresh[0].clone()],
+        };
+        let taken = paths.len();
         let added = handle.update(cx, |_, window, cx| {
             workspace.update(cx, |workspace, cx| {
                 for path in paths {
@@ -122,11 +134,53 @@ fn place(paths: Vec<PathBuf>, mode: WindowMode, cx: &mut AsyncApp) -> Placement 
         });
         if added.is_ok() {
             placement.used.insert(handle);
+            fresh.drain(..taken);
+        }
+        if fresh.is_empty() {
             return placement;
         }
     }
-    placement.new_windows.push(fresh);
+    placement.new_windows = match mode {
+        WindowMode::Tabs => vec![fresh],
+        WindowMode::Windows => fresh.into_iter().map(|path| vec![path]).collect(),
+    };
     placement
+}
+
+/// The windows, in the order they are to be asked to take files: `into`, the ones without
+/// a file, the others; the last opened first.
+fn takers(
+    into: Option<AnyWindowHandle>,
+    cx: &mut App,
+) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
+    let mut windows = workspaces(cx);
+    windows.reverse();
+    windows.sort_by_key(|(handle, workspace)| (Some(*handle) != into, !workspace.read(cx).blank));
+    windows
+}
+
+/// Open a window without a file, or bring the one there is to the front.
+pub async fn open_blank(cx: &mut AsyncApp) -> anyhow::Result<()> {
+    for (handle, workspace) in cx.update(|cx| takers(None, cx)) {
+        let blank = workspace.read_with(cx, |workspace, _| workspace.blank);
+        if blank
+            && handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    let title = window_title(None, false, &DiskStatus::InSync);
+    let opening = cx.update(|cx| {
+        let bounds = Bounds::centered(None, WINDOW_SIZE, cx);
+        open_window_with(bounds, title, cx, |workspace, window, cx| {
+            workspace.blank = true;
+            workspace.focus_handle.focus(window, cx);
+        })
+    });
+    opening.await?;
+    Ok(())
 }
 
 /// Wait until each window has gone through its next frame, or has gone, for at most a
@@ -230,7 +284,7 @@ fn open_window(
     paths: Vec<PathBuf>,
     cx: &mut App,
 ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Workspace>)>> {
-    let bounds = Bounds::centered(None, size(px(1100.), px(820.)), cx);
+    let bounds = Bounds::centered(None, WINDOW_SIZE, cx);
     let title = window_title(
         paths.first().map(PathBuf::as_path),
         false,

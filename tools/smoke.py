@@ -54,6 +54,8 @@ COLOR_PAGE = """<!doctype html><meta charset="utf-8"><style>
 html, body { margin: 0; height: 100%; background: #ff0000; }
 @media (prefers-color-scheme: dark) { html, body { background: #0000ff; } }
 </style><p>color</p>"""
+# On the first tab's name: the button at the left of the tabs is 41 px wide.
+FIRST_TAB = 41 + 40
 RED, BLUE = 0xFF0000, 0x0000FF
 GREEN_PAGE = """<!doctype html><meta charset="utf-8"><style>
 html, body { margin: 0; height: 100%; background: #00ff00; }
@@ -708,8 +710,8 @@ def handing_over(d, work):
 
 def main():
     groups = {group.__name__: group for group in (
-        editing, tabs, handing_over, outside_changes, outside_changes_more,
-        links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review)}
+        editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
+        links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -912,6 +914,50 @@ def replace_link(link, target):
     temporary.unlink(missing_ok=True)
     temporary.symlink_to(target)
     os.replace(temporary, link)
+
+
+def pipes(d, work):
+    """Named pipes where files are expected: reading one the ordinary way never ends."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    text, pipe, page = work / "text.txt", work / "pipe.txt", work / "pipes.html"
+    text.write_text("text\n")
+    os.mkfifo(pipe)
+    app = App(d, text)
+    app.keys("x")
+    code, _ = run_ne(pipe)
+    told = wait_for(lambda: app.title_has(title(pipe.name)))
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "s")
+    results.append(check("a pipe is not opened, and the document beside it can still be saved",
+                         told and wait_for(lambda: text.read_text() == "xtext\n"),
+                         f"{code} {window_titles()} {text.read_text()!r}"))
+
+    app.keys("y")
+    text.unlink()
+    os.mkfifo(text)
+    time.sleep(1.0)
+    app.keys("Control_L", "s")
+    app.keys("Escape")
+    kept = text.is_fifo()
+    text.unlink()
+    text.write_text("xtext\n")
+    time.sleep(1.0)
+    app.keys("Control_L", "s")
+    results.append(check("a file replaced by a pipe is not saved to; once it is back, the edits are saved",
+                         kept and wait_for(lambda: text.read_text() == "xytext\n"),
+                         f"{kept} {window_titles()} {text.read_text()!r}"))
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    os.mkfifo(work / "pipe.png")
+    page.write_text(COLOR_PAGE + '<img src="pipe.png">')
+    app = App(d, page)
+    shown = wait_for(lambda: app.pixel(550, 400) == RED)
+    app.keys("Control_L", "w")
+    results.append(check("a page that names a pipe as a picture is shown, and the app still answers",
+                         shown and app.wait(5) == 0, f"{shown}"))
+    return results
 
 
 def outside_changes_more(d, work):
@@ -1377,6 +1423,184 @@ def new_window(d, app, title):
     return App.attach(d, app.proc, win)
 
 
+class FileDialog:
+    """The file dialog of a bus of its own, answered by the test (tools/fake_portal.py), so
+    that the desktop's is not used even when the checks run on a desktop."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        folder.mkdir()
+        self.bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+                                    stdout=subprocess.PIPE, text=True)
+        self.env = {"DBUS_SESSION_BUS_ADDRESS": self.bus.stdout.readline().strip()}
+        # The system's Python: another one may not have PyGObject.
+        self.portal = subprocess.Popen(["/usr/bin/python3", "-I", str(ROOT / "tools" / "fake_portal.py"), str(folder)],
+                                       env=dict(os.environ, **self.env))
+        if not wait_for(lambda: (folder / "ready").exists()):
+            self.stop()
+            raise SystemExit("the stand-in for the file dialog did not start (is python3-gi installed?)")
+
+    def asked(self):
+        log = self.folder / "asked"
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def asked_again(self, before):
+        return wait_for(lambda: self.asked() > before, 3.0)
+
+    def answer(self, *paths):
+        """Choose `paths`, or cancel without any."""
+        part = self.folder / "part"
+        part.write_text("".join(f"{path}\n" for path in paths))
+        part.rename(self.folder / "answer")
+        wait_for(lambda: not (self.folder / "answer").exists())
+        time.sleep(0.5)
+
+    def fail_next(self):
+        (self.folder / "mode").touch()
+
+    def stop(self):
+        for process in (self.portal, self.bus):
+            process.terminate()
+            process.wait(3)
+
+
+def blank_window(d, env):
+    """`neuedit` started without a file."""
+    proc = subprocess.Popen([BINARY], env=dict(NE_ENV, **env), stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE, text=True)
+    app = App.attach(d, proc, None)
+    if not wait_for(lambda: find_window(BLANK) is not None, 10.0):
+        app.stop()
+        raise SystemExit("no window without a file")
+    app.win = find_window(BLANK)
+    time.sleep(1.0)
+    activate(d, app.win)
+    return app
+
+
+BLANK = "Neu Edit"
+
+
+def choosing_files(d, work):
+    """`neuedit` without a file, and choosing files in the system's dialog."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    open_titles = lambda: sorted(window_titles())
+    names = ["first.txt", "second.txt", "third.txt", "日本語 と空白.txt"]
+    first, second, third, fourth = files = [work / name for name in names]
+    for file in files:
+        file.write_text(f"{file.name}\n")
+    page = work / "choose.html"
+    page.write_text(COLOR_PAGE)
+    dialog = FileDialog(work / "dialog")
+    try:
+        app = blank_window(d, dialog.env)
+        code, _ = run_ne()
+        results.append(check("neuedit without a file opens one window, and shows it again the next time",
+                             code == 0 and open_titles() == [BLANK], f"{code} {open_titles()}"))
+        light = app.pixel(550, 700)
+        app.keys("Control_L", "Shift_L", "t")
+        results.append(check("the theme can be switched without a file",
+                             LIGHT(light) and wait_for(lambda: DARK(app.pixel(550, 700)))))
+        app.keys("Control_L", "Shift_L", "t")
+
+        app.keys("Control_L", "o")
+        asked = dialog.asked_again(0)
+        app.keys("Control_L", "o")
+        time.sleep(0.5)
+        once = dialog.asked() == 1
+        dialog.answer()
+        results.append(check("Ctrl+O asks for files once, and cancelling changes nothing",
+                             asked and once and open_titles() == [BLANK], f"{dialog.asked()} {open_titles()}"))
+
+        app.keys("Control_L", "o")
+        dialog.asked_again(1)
+        dialog.answer(first, fourth)
+        opened = wait_for(lambda: find_window(title(fourth.name)) == app.win)
+        app.keys("Control_L", "Tab")
+        results.append(check("the files chosen become tabs of the window that had none",
+                             opened and wait_for(lambda: open_titles() == [title(first.name)]), f"{open_titles()}"))
+
+        app.click(28, 17)
+        by_button = dialog.asked_again(2)
+        dialog.answer(page)
+        shown = wait_for(lambda: app.pixel(550, 400) == RED)
+        app.click(550, 400)
+        app.keys("Control_L", "o")
+        in_page = dialog.asked_again(3)
+        dialog.answer(first)
+        results.append(check("the button and, in a page, Ctrl+O ask too; a file open already is shown",
+                             by_button and shown and in_page and wait_for(lambda: open_titles() == [title(first.name)]),
+                             f"{by_button} {shown} {in_page} {open_titles()}"))
+
+        app.keys("End")
+        app.keys("x")
+        app.keys("Control_L", "w")
+        time.sleep(0.5)
+        before = dialog.asked()
+        app.keys("Control_L", "o")
+        time.sleep(0.5)
+        results.append(check("Ctrl+O does nothing while a question is open", dialog.asked() == before))
+        app.keys("Escape")
+        app.keys("Control_L", "s")
+
+        dialog.fail_next()
+        app.keys("Control_L", "o")
+        dialog.asked_again(before)
+        time.sleep(0.5)
+        told = app.proc.poll() is None
+        app.keys("Control_L", "o")
+        again = dialog.asked_again(before + 1)
+        dialog.answer(second)
+        results.append(check("after a dialog that failed the next one works",
+                             told and again and wait_for(lambda: open_titles() == [title(second.name)]),
+                             f"{open_titles()}"))
+
+        # The new window is the last one opened; the files go to the one they were chosen in.
+        app.keys("Control_L", "Shift_L", "n")
+        moved = new_window(d, app, title(second.name))
+        wait_for(lambda: len(open_titles()) == 2)
+        activate(d, app.win)
+        before = dialog.asked()
+        app.keys("Control_L", "o")
+        dialog.asked_again(before)
+        activate(d, moved.win)
+        dialog.answer(third)
+        results.append(check("files go to the window they were chosen in, not to the last one opened",
+                             wait_for(lambda: find_window(title(third.name)) == app.win)
+                             and find_window(title(second.name)) == moved.win, f"{open_titles()}"))
+        app.stop()
+        wait_for(lambda: not open_titles())
+
+        app = blank_window(d, dialog.env)
+        code, _ = run_ne(first, second)
+        results.append(check("files given to a running neuedit go to its window without one",
+                             code == 0 and find_window(title(second.name)) == app.win and len(open_titles()) == 1,
+                             f"{code} {open_titles()}"))
+        app.stop()
+        wait_for(lambda: not open_titles())
+
+        config = work / "config" / "neuedit"
+        config.mkdir(parents=True)
+        (config / "config.toml").write_text('window = "windows"\n')
+        app = blank_window(d, dict(dialog.env, XDG_CONFIG_HOME=str(config.parent)))
+        app.keys("Control_L", "o")
+        dialog.asked_again(dialog.asked() - 1)
+        dialog.answer(first, second)
+        both = wait_for(lambda: open_titles() == sorted([title(first.name), title(second.name)]))
+        results.append(check("with a window for each file, the one without a file takes the first",
+                             both and find_window(title(first.name)) == app.win, f"{open_titles()}"))
+        app.stop()
+        wait_for(lambda: not open_titles())
+
+        app = blank_window(d, dialog.env)
+        app.keys("Control_L", "w")
+        results.append(check("Ctrl+W closes a window without a file, and the app ends", app.wait(5) == 0))
+    finally:
+        dialog.stop()
+    return results
+
+
 def detaching_tabs(d, work):
     """Moving a tab into a window of its own, and reordering tabs."""
     results = []
@@ -1464,7 +1688,7 @@ def detaching_tabs(d, work):
     screen_width, _ = screen_size()
     to_x = x + width + 150 if x + width + 300 < screen_width else max(x - 150, 10)
     to_y = y + 120
-    app.drag(40, 17, to_x, to_y)
+    app.drag(FIRST_TAB, 17, to_x, to_y)
     moved = new_window(d, app, "a.env — Neu Edit")
     placed = moved.origin() if moved else None
     results.append(check("a tab dragged out of the window opens in a new window",
@@ -1475,9 +1699,9 @@ def detaching_tabs(d, work):
     # 60. Dragging a tab onto another tab puts it there; the selection stays on its tab.
     app = App(d, a, b, title="b.env — Neu Edit")
     selected_color = app.pixel(app.last_tab_close_button()[0] - 40, 8)
-    first_before = app.pixel(40, 8)
-    app.drag(40, 17, *(lambda o: (o[0] + app.last_tab_close_button()[0] - 40, o[1] + 17))(app.origin()))
-    first_after = app.pixel(40, 8)
+    first_before = app.pixel(FIRST_TAB, 8)
+    app.drag(FIRST_TAB, 17, *(lambda o: (o[0] + app.last_tab_close_button()[0] - 40, o[1] + 17))(app.origin()))
+    first_after = app.pixel(FIRST_TAB, 8)
     results.append(check("a tab dragged onto another tab takes its place",
                          first_before != selected_color and first_after == selected_color
                          and app.title_has("b.env — Neu Edit"),

@@ -21,7 +21,7 @@ use futures::channel::oneshot;
 use gpui_kit::{App, Window};
 use gpui_webview::WebView;
 use ne_core::shortcut::Shortcut;
-use ne_core::{bridge, serve};
+use ne_core::{bridge, disk, serve};
 use wry::http::{Request, Response, StatusCode, header};
 
 use crate::{linux, timing};
@@ -241,7 +241,8 @@ fn respond_to(
             .map_err(|refusal| (StatusCode::FORBIDDEN, format!("{refusal:?}")))
             .and_then(|path| {
                 let mime = serve::mime(&path).unwrap_or("application/octet-stream");
-                std::fs::read(&path)
+                // On the window's own thread: it must not wait for a pipe.
+                disk::read_bytes(&path)
                     .map(|bytes| (mime, bytes))
                     .map_err(|error| (StatusCode::NOT_FOUND, error.to_string()))
             })

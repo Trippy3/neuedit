@@ -6,6 +6,7 @@ use ne_core::shortcut::{BINDINGS, Shortcut};
 actions!(
     neuedit,
     [
+        OpenFiles,
         ToggleMode,
         ToggleTheme,
         Save,
@@ -18,6 +19,7 @@ actions!(
 
 pub fn action_for(shortcut: Shortcut) -> Box<dyn Action> {
     match shortcut {
+        Shortcut::OpenFiles => Box::new(OpenFiles),
         Shortcut::ToggleMode => Box::new(ToggleMode),
         Shortcut::Save => Box::new(Save),
         Shortcut::ToggleTheme => Box::new(ToggleTheme),

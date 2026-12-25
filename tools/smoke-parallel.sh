@@ -5,7 +5,7 @@
 #
 #     tools/smoke-parallel.sh WORKDIR [GROUP...]
 #
-# Needs xvfb-run, dbus-run-session and a window manager: fluxbox, or what NE_TEST_WM says.
+# Needs xvfb-run, dbus-run-session, python3-gi and a window manager: fluxbox, or what NE_TEST_WM says.
 # The output of each group is in WORKDIR/GROUP.log.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)

@@ -54,6 +54,8 @@ impl Workspace {
         if let Some(tab) = self.tabs.active_item() {
             let document = tab.document.clone();
             self.close_document(document, window, cx);
+        } else if self.blank && !self.busy(window) {
+            self.close_window(window, cx);
         }
     }
 
