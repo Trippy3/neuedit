@@ -14,11 +14,19 @@ does not try to replace your code editor.
 neuedit report.html notes.md .env
 ```
 
+<img src="docs/images/edit-en.gif" width="1080" alt="A report in HTML is read, switched to its source with Ctrl+E, changed in one number, saved with Ctrl+S, and read again with the new number.">
+
 - **Reads well.** Markdown with tables, code highlighting and a copy button, Mermaid diagrams and local images; HTML with its own styles and scripts.
 - **One key to the source.** `Ctrl+E` switches between the rendered view and the source, and scrolls to what you were reading, so there is less to search for.
 - **Made for Japanese.** Text layout and input were built and tested with Japanese, using IBus and fcitx5 with Mozc.
 - **Restricted HTML.** A page's JavaScript runs, but requests to the network are blocked, and it can load only files used for display, such as images and styles, from its own folder and below. External links you click open in your default browser.
 - **Follows the agent.** A file changed on disk reloads by itself. If you have unsaved edits, they stay, and you are asked before anything is overwritten.
+
+<img src="docs/images/agent-en.gif" width="1080" alt="In Claude Code, a report is opened in Neu Edit with an exclamation mark and the command. Claude Code is asked to change a number, and the open window shows the new one.">
+
+<img src="docs/images/markdown-en.png" width="1080" alt="A Markdown document in the light theme, with a Mermaid diagram, a table and code. The files of its folder are listed at the left.">
+
+<img src="docs/images/html-en.png" width="1080" alt="A report in HTML with figures and a bar chart, in the dark theme.">
 
 > **Status:** early development. Anything may change before 1.0.
 > The user interface is in Japanese only.
