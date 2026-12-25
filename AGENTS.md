@@ -27,14 +27,14 @@ and managing files are out of scope. Propose a large change in an issue first.
 ## Promises to the user
 
 - **Files keep their form.** The BOM, line endings and the end of the file are saved as they were read. What is not valid UTF-8 is refused, not repaired.
-- **Nothing is overwritten without asking.** Changes by other programs are looked for again right before saving. Unsaved edits are never dropped silently.
+- **What others wrote is not lost.** Never overwrite changes by other programs without confirmation, and check for them again right before saving. Never discard unsaved edits silently.
 - **Input goes where it was typed.** Keep its order across IME composition, clicks, focus changes, tab switches and window moves. Input that arrives late must never change another document.
 - **A page stays in its folder and off the network.** Do not loosen what `serve` and `bridge` in `ne-core` allow, nor the page's Content Security Policy, to make a page look right.
 
 ## Traps
 
 - On X11 a click overtakes the keys typed before it, as those go through the input method. When the app itself switches a tab or moves the focus, for example for a file from another `neuedit`, go through `input_order::after_input`. [docs/ime.md](docs/ime.md) says why.
-- Names of files, targets of links and arguments can hold control characters. Put them through `told::line` or `told::lines` before they reach a terminal or a log.
+- Names of files, targets of links and arguments can hold control characters. Before they reach a terminal or a log, put them through `told::line`. `told::lines` is only for messages whose line breaks are intended.
 - Tell why a file could not be read or saved with `disk::why`. The system's own words change their language with the environment.
 - Whoever runs `neuedit` may read its output to the end. The process that stays must not keep any file of the caller open, whatever its number.
 - An HTML page is a window of its own above everything GPUI draws. What has to be seen over it needs room beside it.
