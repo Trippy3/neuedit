@@ -13,6 +13,9 @@ use crate::{input_order, timing};
 
 const WINDOW_SIZE: Size<Pixels> = size(px(1100.), px(820.));
 
+/// Ties the windows to the entry in the list of applications (`packaging/linux`).
+const APP_ID: &str = "io.github.Trippy3.neuedit";
+
 /// Every open window's workspace, to find a file that is already open somewhere.
 #[derive(Default)]
 struct Workspaces(Vec<(AnyWindowHandle, WeakEntity<Workspace>)>);
@@ -310,6 +313,7 @@ pub(super) fn open_window_with(
             title: Some(title.into()),
             ..Default::default()
         }),
+        app_id: Some(APP_ID.into()),
         ..Default::default()
     };
     gpui_kit::open_window(options, cx, move |window, cx| {

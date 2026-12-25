@@ -42,6 +42,7 @@ These are not run in CI. Build with `cargo build --release` first, and choose by
 | Saving, changes by other programs | The groups of `smoke-parallel.sh` for it |
 | Japanese input, `vendor/` | All of `tools/ime/run.sh` |
 | Any change to the app, once before its pull request is merged | All of `smoke-parallel.sh` |
+| The Linux package, dependencies | `tools/package-deb.sh`, then `tools/try-deb.sh` in a container, or the Package workflow for both ([packaging/README.md](packaging/README.md)) |
 
 | Command | What it checks |
 |---|---|
