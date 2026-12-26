@@ -1,0 +1,7 @@
+# 設定ファイルの見本。ここで日本語入力と保存を試せます。
+name = "見本"
+count = 3
+
+[window]
+width = 1100
+dark = false

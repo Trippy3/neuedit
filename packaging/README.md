@@ -7,6 +7,7 @@
 | License texts that some crates leave out of what they publish, from their repositories | `licenses/` |
 | What macOS is told about the app, and its icon | `macos/Info.plist`, `macos/neuedit.icns` |
 | Draws that icon from `macos/icon.svg`, the mark of `../brand/icon.svg` on Apple's grid | `macos/icns.py` |
+| The same with a DEV badge, for the copy that is tried beside it ([docs/macos.md](../docs/macos.md)) | `macos/icon-dev.svg`, `macos/neuedit-dev.icns` |
 | Makes `Neu Edit.app`, on macOS | `../tools/package-app.py` |
 | Starts that app, hands it files and ends it, the way Finder and the Dock do | `../tools/app_check.py` |
 | Makes the `.deb` | `../tools/package-deb.sh` |
