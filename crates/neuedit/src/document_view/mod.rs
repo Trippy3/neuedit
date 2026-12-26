@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::highlighter::Language;
 use gpui_kit::component::input::{EditorState, InputEvent};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
@@ -13,6 +12,7 @@ use ne_core::document::{self, Format};
 use ne_core::kind::{FileKind, Mode};
 use ne_core::serve;
 use ne_core::shortcut::Shortcut;
+use ne_core::syntax::Syntax;
 
 mod banner;
 mod carry;
@@ -33,7 +33,7 @@ pub use outside::DiskStatus;
 pub use render::{TAB_DOT, name_label, tab_dot};
 
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
-use crate::{html, linux, theme, timing};
+use crate::{html, linux, syntax_colors, theme, timing};
 
 /// Emitted when the tab's label or the window title may need to change.
 pub enum DocumentEvent {
@@ -399,19 +399,14 @@ impl DocumentView {
 
     /// Make the source editor, holding `text`.
     fn make_editor(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        let language = match self.kind {
-            FileKind::Markdown => Some(Language::Markdown),
-            FileKind::Html => Some(Language::Html),
-            FileKind::Text => None,
-        };
+        let syntax = Syntax::from_path(&self.path);
         let editor = cx.new(|cx| {
-            let state = EditorState::new(window, cx)
+            let mut state = EditorState::new(window, cx)
                 .line_number(true)
                 .searchable(true);
-            let state = match language {
-                Some(language) => state.language(language),
-                None => state,
-            };
+            if let Some(syntax) = syntax {
+                syntax_colors::set(&mut state, syntax, cx);
+            }
             state.default_value(text)
         });
         let subscription = cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
