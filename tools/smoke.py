@@ -125,6 +125,8 @@ INSTANCE_DIR = tempfile.mkdtemp(prefix="ne-smoke-")
 NE_ENV = dict(os.environ, XMODIFIERS="@im=none", NE_INSTANCE_DIR=INSTANCE_DIR)
 DARK = lambda color: color is not None and sum((color >> shift) & 0xFF for shift in (16, 8, 0)) < 3 * 0x60
 LIGHT = lambda color: color is not None and not DARK(color)
+# Not for a pixel that could not be read, which is no other color.
+OTHER = lambda color, than: color is not None and color != than
 
 
 class App:
@@ -505,13 +507,13 @@ def tabs(d, work):
     app.keys("Control_L", "e")
     app.keys("Control_L", "Tab")
     time.sleep(0.3)
-    results.append(check("an unselected tab's preview is hidden", app.pixel(300, 300) != RED))
+    results.append(check("an unselected tab's preview is hidden", OTHER(app.pixel(300, 300), RED)))
     app.click(*app.last_tab_close_button())
     time.sleep(0.5)
     app.keys("Escape")
     time.sleep(0.5)
     results.append(check("cancelling an unselected tab's close keeps its preview hidden",
-                         app.pixel(300, 300) != RED and app.title_has("a.env — Neu Edit"),
+                         OTHER(app.pixel(300, 300), RED) and app.title_has("a.env — Neu Edit"),
                          repr(app.pixel(300, 300))))
     # The same click asks again; "don't save" closes the tab (a click that missed
     # would leave it, and Left and Return would go to a.env).
@@ -523,7 +525,7 @@ def tabs(d, work):
     app.keys("Control_L", "Tab")
     time.sleep(0.3)
     results.append(check("…and the close button it clicked asks about that tab",
-                         app.title_has("a.env — Neu Edit") and app.pixel(300, 300) != RED
+                         app.title_has("a.env — Neu Edit") and OTHER(app.pixel(300, 300), RED)
                          and color.read_text(encoding="utf-8") == COLOR_PAGE,
                          repr(app.pixel(300, 300))))
     app.stop()
@@ -1803,8 +1805,9 @@ def copying_code(d, work):
         wait_for(lambda: out.read_text() != "")
         # Without the line breaks at the end, but with the spaces.
         want = code.rstrip("\n")
-        results.append(check(f"the button copies {name}", out.read_text() == want and copied != before,
-                             f"{out.read_text()!r}, button changed: {copied != before}"))
+        changed = None not in before + copied and copied != before
+        results.append(check(f"the button copies {name}", out.read_text() == want and changed,
+                             f"{out.read_text()!r}, button changed: {changed}"))
         app.stop()
         wait_for(lambda: not window_titles())
     return results
@@ -1820,13 +1823,18 @@ def theme_colors():
 def shows_colors(name, app, theme, wanted):
     """Check which of the theme's colors for syntax the first lines come to show."""
     def shown():
-        # The middle of a stroke has the very color, so some of its pixels do.
         seen = [color for y in range(36, 130) for color in app.row(y, 50, 600)]
+        # Pixels that could not be read, or a window with nothing drawn yet, do not tell
+        # that there are no colors.
+        if None in seen or len(set(seen)) == 1:
+            return None
+        # The middle of a stroke has the very color, so some of its pixels do.
         return {name for name in ("comment", "function", "keyword", "number", "property", "string")
                 if seen.count(theme[name]) >= 3}
 
-    wait_for(lambda: shown() == wanted, 3)
-    return check(name, shown() == wanted, f"{shown()} for {wanted}")
+    looks = []
+    wait_for(lambda: looks.append(shown()) or looks[-1] == wanted, 3)
+    return check(name, looks[-1] == wanted, f"{looks[-1] if looks[-1] is not None else 'not readable'} for {wanted}")
 
 
 def syntax_colors(d, work):
