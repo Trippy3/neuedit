@@ -47,7 +47,7 @@ class Check:
     def __init__(self, app: Path, pictures: Path | None):
         self.app, self.pictures = app, pictures
         self.info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-        self.id = self.info["CFBundleIdentifier"]
+        self.id, self.name = self.info["CFBundleIdentifier"], self.info["CFBundleName"]
         self.cli = app / "Contents/MacOS" / self.info["CFBundleExecutable"]
         self.folder = Path(tempfile.mkdtemp(prefix="ne-", dir="/tmp")).resolve()
         self.log = self.folder / "marks.log"
@@ -75,9 +75,9 @@ class Check:
         return wait_for(lambda: self.in_front() == self.id)
 
     def titles(self) -> list[str]:
-        """The titles of its windows, if this process may see them; else none."""
+        """The titles of its windows, each empty if this process may not see them."""
         source = ("ObjC.import('CoreGraphics'); JSON.stringify(ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(0, 0))"
-                  ".filter(w => w.kCGWindowOwnerName == 'Neu Edit' && w.kCGWindowLayer == 0).map(w => w.kCGWindowName || ''))")
+                  f".filter(w => w.kCGWindowOwnerName == '{self.name}' && w.kCGWindowLayer == 0).map(w => w.kCGWindowName || ''))")
         return json.loads(script(source))
 
     def open(self, *files: Path) -> None:
@@ -94,6 +94,16 @@ class Check:
         """As the Dock and logging out do it. Returns whether the app has ended."""
         script(f"$.NSRunningApplication.runningApplicationsWithBundleIdentifier('{self.id}').js.forEach(a => a.terminate)")
         return wait_for(lambda: not self.running(), 8)
+
+    def tell(self, source: str) -> str | None:
+        """Use the app like a person, by keys and menus. None if macOS does not let this
+        process do that: it takes a permission that GitHub's Macs have."""
+        done = run("osascript", "-e", 'tell application "System Events" to tell (first process whose '
+                   f'bundle identifier is "{self.id}")', "-e", source, "-e", "end tell")
+        if done.returncode:
+            print(f"::warning::not allowed, or not there: {source!r}: {done.stderr.strip()}", flush=True)
+            return None
+        return done.stdout.strip()
 
     def picture(self, name: str) -> None:
         if self.pictures:
@@ -144,6 +154,86 @@ class Check:
         self.told("and ends when asked", self.quit(), self.running())
 
 
+    def menus(self) -> None:
+        """The menu bar, and being asked about unsaved edits."""
+        path = self.file("d.toml", "a = 1\n")
+        self.open(path)
+        self.comes_forward()
+        time.sleep(2)
+        bar = self.tell("get name of menu bar items of menu bar 1")
+        if bar is None:
+            return
+        apple, own, *others = bar.split(", ")
+        self.told("the menu bar is its own", own in ("Neu Edit", self.name)
+                  and others == ["ファイル", "編集", "表示", "ウインドウ"], bar)
+        saves = 'get enabled of menu item "保存" of menu 1 of menu bar item "ファイル" of menu bar 1'
+        self.told("a file can be saved from the menu", self.tell(saves) == "true")
+        self.told("the windows are listed", "d.toml" in (self.tell(
+            'get name of menu items of menu 1 of menu bar item "ウインドウ" of menu bar 1') or ""))
+
+        self.tell('keystroke "x"')
+        time.sleep(1)
+        self.told("asked to end with unsaved edits, it stays", not self.quit() and path.read_text() == "a = 1\n",
+                  repr(path.read_text()))
+        self.picture("asks")
+        self.tell("key code 53")  # Escape: cancel.
+        time.sleep(1)
+        self.tell('keystroke "s" using command down')
+        self.told("the edit is still there after cancelling, and is saved",
+                  wait_for(lambda: path.read_text() == "xa = 1\n", 5), repr(path.read_text()))
+        self.tell('click menu item "Neu Editを終了" of menu 1 of menu bar item 2 of menu bar 1')
+        self.told("the menu ends it", wait_for(lambda: not self.running(), 8), self.running())
+
+
+    def memory(self) -> str:
+        """What it uses, and the processes that draw HTML pages, of any app."""
+        used = run("ps", "-o", "rss=", "-p", self.running()[0]).stdout.strip()
+        pages = run("pgrep", "-f", "com.apple.WebKit.WebContent").stdout.split()
+        return f"{int(used) // 1024} MB, {len(pages)} page processes"
+
+    def staying(self) -> None:
+        """Without a window, the app stays and opens new ones."""
+        first = self.file("first.md")
+        big = self.file("big.md", "".join(f"## 見出し {n}\n\n本文の **段落** {n}。\n\n" for n in range(3000)))
+        page = self.file("page.html", "<!DOCTYPE html><h1>page</h1>")
+        self.open(first)
+        self.comes_forward()
+        time.sleep(3)
+        pid = self.running()
+        if self.tell('keystroke "w" using command down') is None:
+            return
+        gone = wait_for(lambda: not self.titles(), 8)
+        self.told("it stays when its last window closes", gone and self.running() == pid, f"{self.titles()} {self.running()}")
+        self.picture("no-window")
+        for item, menu, ok in (("保存", "ファイル", "false"), ("開く…", "ファイル", "true"), ("Neu Editを終了", 2, "true")):
+            place = menu if isinstance(menu, int) else f'"{menu}"'
+            got = self.tell(f'get enabled of menu item "{item}" of menu 1 of menu bar item {place} of menu bar 1')
+            self.told(f"without a window, {item} can{'' if ok == 'true' else 'not'} be chosen", got == ok, got)
+        print(f"      closed after a small file: {self.memory()}")
+
+        self.other_app()
+        self.open()  # What a click in the Dock sends.
+        self.told("the Dock brings a window", wait_for(lambda: len(self.titles()) == 1) and self.comes_forward()
+                  and self.running() == pid, f"{self.titles()} {self.running()}")
+        self.tell('keystroke "w" using command down')
+        wait_for(lambda: not self.titles(), 8)
+
+        done = run(self.cli, big, page, env=self.env, stdin=subprocess.DEVNULL)
+        self.told("the terminal's files get a new window, in front", done.returncode == 0 and self.running() == pid
+                  and wait_for(lambda: len(self.titles()) == 1) and self.comes_forward(), f"{done.returncode} {done.stderr}")
+        time.sleep(3)
+        print(f"      with a big file and a page: {self.memory()}")
+        for _ in range(2):
+            self.tell('keystroke "w" using command down')
+            time.sleep(1)
+        wait_for(lambda: not self.titles(), 8)
+        time.sleep(5)
+        print(f"      closed again: {self.memory()}")
+
+        self.tell('keystroke "q" using command down')
+        self.told("Cmd+Q ends it without a window", wait_for(lambda: not self.running(), 8), self.running())
+
+
 def main() -> None:
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
@@ -152,9 +242,11 @@ def main() -> None:
         pictures.mkdir(parents=True, exist_ok=True)
     check = Check(Path(sys.argv[1]).resolve(), pictures)
     if check.running():
-        sys.exit("Neu Edit is running: its files are someone's")
+        sys.exit(f"{check.name} is running: its files are someone's")
     try:
         check.all()
+        check.menus()
+        check.staying()
     except (RuntimeError, subprocess.TimeoutExpired) as error:
         check.told("goes to the end", False, error)
     finally:

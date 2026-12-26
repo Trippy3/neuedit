@@ -9,7 +9,8 @@
 //! - Quitting asks about unsaved edits beside the queue, so files still come in meanwhile, and
 //!   closes the windows in it, so none comes in between.
 //! - When the last window closes, the app stops serving first; requests still waiting
-//!   are answered "retry", and their senders serve in its place once it has gone.
+//!   are answered "retry", and their senders serve in its place once it has gone. On macOS
+//!   the app stays instead, as apps do there, until the user quits it.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -64,6 +65,11 @@ pub fn open_into(into: AnyWindowHandle, paths: Vec<PathBuf>, cx: &App) {
     send(&cx.global::<Jobs>().0, paths, Some(into));
 }
 
+/// Open `paths` where they fit best.
+pub fn open(paths: Vec<PathBuf>, cx: &App) {
+    send(&cx.global::<Jobs>().0, paths, None);
+}
+
 /// Open a window without a file.
 pub fn open_window(cx: &App) {
     let _ = cx.global::<Jobs>().0.unbounded_send(Job::Open {
@@ -104,14 +110,25 @@ fn ask_to_quit(mut dropped: Dropped, cx: &AsyncApp) {
     .detach();
 }
 
-/// Work through `jobs` until the app quits.
+/// Whether the app goes on without a window. Not in the foreground, where the caller waits
+/// for the last window to close. `NE_STAYS` is for tests on Linux.
+pub fn stays_open(foreground: bool) -> bool {
+    !foreground && (cfg!(target_os = "macos") || std::env::var_os("NE_STAYS").is_some())
+}
+
+/// Work through `jobs` until the app quits. Once it had a window it `stays` without one.
 pub fn run(
     mut jobs: UnboundedReceiver<Job>,
     mode: WindowMode,
+    stays: bool,
     stopper: Option<Stopper>,
     cx: &mut App,
 ) {
+    if stays {
+        cx.set_quit_mode(QuitMode::Explicit);
+    }
     cx.spawn(async move |cx| {
+        let mut had_window = false;
         // Whether the user is being asked; quitting again then changes nothing.
         let mut quitting = false;
         while let Some(job) = jobs.next().await {
@@ -150,7 +167,11 @@ pub fn run(
                     quitting = true;
                     ask_to_quit(Dropped::default(), cx);
                 }
-                Job::QuitAnswered(None) => quitting = false,
+                Job::QuitAnswered(None) => {
+                    quitting = false;
+                    #[cfg(target_os = "macos")]
+                    cx.update(crate::macos::stay);
+                }
                 Job::QuitAnswered(Some(dropped)) => {
                     if cx.update(|cx| workspace::close_all(&dropped, cx)) {
                         windows_gone(cx).await;
@@ -161,7 +182,9 @@ pub fn run(
                 }
             }
             // After the last window closed, or a start that opened none.
-            if cx.update(|cx| cx.windows().is_empty()) {
+            let windowless = cx.update(|cx| cx.windows().is_empty());
+            had_window |= !windowless;
+            if windowless && !(stays && had_window) {
                 leave(&mut jobs, stopper.as_ref(), cx);
                 return;
             }
@@ -195,5 +218,8 @@ fn leave(jobs: &mut UnboundedReceiver<Job>, stopper: Option<&Stopper>, cx: &mut 
             done(Reply::Retry);
         }
     }
+    #[cfg(target_os = "macos")]
+    cx.update(crate::macos::leave);
+    #[cfg(not(target_os = "macos"))]
     cx.update(|cx| cx.quit());
 }

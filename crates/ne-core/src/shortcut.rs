@@ -121,6 +121,10 @@ pub fn label(shortcut: Shortcut, mac: bool) -> Option<String> {
         Key::PageUp => if mac { "PgUp" } else { "PageUp" }.into(),
         Key::PageDown => if mac { "PgDn" } else { "PageDown" }.into(),
     };
+    // ⌘Tab switches between apps.
+    if mac && binding.key == Key::Tab {
+        return Some(if binding.shift { "⌃⇧Tab" } else { "⌃Tab" }.into());
+    }
     Some(match (mac, binding.shift) {
         (true, true) => format!("⇧⌘{key}"),
         (true, false) => format!("⌘{key}"),
@@ -237,7 +241,7 @@ mod tests {
         assert_eq!(label(Shortcut::ToggleTheme, true).as_deref(), Some("⇧⌘T"));
         // The first binding of a shortcut that has several.
         assert_eq!(label(Shortcut::NextTab, false).as_deref(), Some("Ctrl+Tab"));
-        assert_eq!(label(Shortcut::PreviousTab, true).as_deref(), Some("⇧⌘Tab"));
+        assert_eq!(label(Shortcut::PreviousTab, true).as_deref(), Some("⌃⇧Tab"));
         assert_eq!(
             label(Shortcut::MoveToNewWindow, false).as_deref(),
             Some("Ctrl+Shift+N")

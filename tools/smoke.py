@@ -1003,12 +1003,113 @@ def quitting(d, work):
     return results
 
 
+def descendants(pid):
+    """The processes that `pid` started, and those they did, by name."""
+    parents, names = {}, {}
+    for entry in Path("/proc").iterdir():
+        try:
+            if entry.name.isdigit():
+                name, rest = (entry / "stat").read_text().split("(", 1)[1].rsplit(")", 1)
+                parents[int(entry.name)], names[int(entry.name)] = int(rest.split()[1]), name
+        except (OSError, IndexError):
+            pass  # it has ended
+    found = [pid]
+    for one in found:
+        found += [child for child, parent in parents.items() if parent == one]
+    return sorted(names[one] for one in found[1:])
+
+
+def held(pid):
+    """What `pid` holds: memory in MB, watched files and folders, threads, and its processes."""
+    status = Path(f"/proc/{pid}/status").read_text()
+    watches = 0
+    for info in Path(f"/proc/{pid}/fdinfo").iterdir():
+        try:
+            watches += info.read_text().count("inotify wd:")
+        except OSError:
+            pass  # closed meanwhile
+    number = lambda name: int(re.search(rf"^{name}:\s+(\d+)", status, re.M).group(1))
+    return {"MB": number("RssAnon") // 1024, "watches": watches, "threads": number("Threads"),
+            "processes": descendants(pid)}
+
+
+def staying(d, work):
+    """Neu Edit without a window, as it stays on macOS (`NE_STAYS` makes it do so here)."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    # With one pool, the memory that glibc keeps for later is small beside that of a document.
+    stays = {"NE_STAYS": "1", "MALLOC_ARENA_MAX": "1"}
+    folders = [work / f"stay-{name}" for name in ("text", "page", "big")]
+    for folder in folders:
+        folder.mkdir()  # one watch each
+    text, page, big = (folder / name for folder, name in zip(folders, ("stay.txt", "stay.html", "stay-big.md")))
+    text.write_text("A\n")
+    page.write_text(COLOR_PAGE)
+    big.write_text("".join(f"## 見出し {n}\n\n本文の **段落** {n}。\n\n```rust\nlet x = {n};\n```\n\n" for n in range(3000)),
+                   encoding="utf-8")
+
+    def close_all():
+        for name in (*(path.name for path in (text, page, big)), None):
+            win = find_window(title(name) if name else BLANK)
+            if win:
+                App.attach(d, None, win).request_close()
+        return wait_for(lambda: not window_titles())
+
+    code, _, output = command(text, env=stays)
+    pids = serving()
+    closed = close_all()
+    time.sleep(1)
+    results.append(check("it stays when the last window closes", code == 0 and closed and len(pids) == 1 and serving() == pids,
+                         f"exit {code}, {output!r}, {pids}, {serving()}"))
+    before = held(pids[0])
+    code, seconds, output = command(text)
+    results.append(check("a file then opens in a new window of the same Neu Edit", code == 0 and serving() == pids
+                         and wait_for(lambda: window_titles() == {title("stay.txt")}), f"exit {code}, {output!r}, {window_titles()}"))
+    close_all()
+    code, seconds, output = command()
+    results.append(check("without a file, a window without one opens", code == 0 and serving() == pids
+                         and wait_for(lambda: window_titles() == {BLANK}), f"exit {code}, {output!r}, {window_titles()}"))
+    close_all()
+
+    # What the windows held is let go. What the first round leaves is loaded once: the
+    # grammars of the colors, and a watch that GTK's input method keeps once there was a page.
+    rounds, full = [], None
+    for _ in range(5):
+        for path in (big, page, text):
+            command(path)
+        time.sleep(1.5)
+        full = held(pids[0])
+        close_all()
+        time.sleep(1.5)
+        rounds.append(held(pids[0]))
+    first, last = rounds[0], rounds[-1]
+    print(f"      after a small file: {before}\n      with three files: {full}")
+    for number, one in enumerate(rounds, 1):
+        print(f"      closed, round {number}: {one}")
+    results.append(check("no file is watched any more", last["watches"] == first["watches"] <= full["watches"] - 3))
+    pages = lambda one: sum("WebKitWebProces" in name for name in one["processes"])
+    results.append(check("no page's process is left", pages(full) > 0 and pages(last) == 0, f"{full}, {last}"))
+    results.append(check("no threads are gathered", last["threads"] <= first["threads"] + 2))
+    results.append(check("no document's memory is gathered", last["MB"] - first["MB"] < 30 * (len(rounds) - 1),
+                         [one["MB"] for one in rounds]))
+    results.append(check("it ends when told to", end_serving()))
+
+    # The caller in the foreground waits for the last window, and a start without one ends.
+    app = App(d, text, env=stays)
+    app.request_close()
+    results.append(check("in the foreground it ends with the last window", app.wait(5) == 0))
+    app.stop()
+    code, _, output = command(text, env=dict(stays, DISPLAY=":nobody"))
+    results.append(check("a start that gets no window ends", code == 1 and output and not serving(), f"exit {code}, {output!r}"))
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, folder_pane, giving_the_terminal_back, syntax_colors,
-        colors_by_size, quitting)}
+        colors_by_size, quitting, staying)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return

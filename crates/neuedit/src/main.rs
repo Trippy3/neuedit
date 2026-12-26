@@ -13,6 +13,8 @@ mod front;
 mod html;
 mod input_order;
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 mod mermaid;
 mod opener;
 #[cfg(target_os = "linux")]
@@ -61,6 +63,7 @@ fn main() -> ExitCode {
         .map(|file| std::path::absolute(&file).unwrap_or(file))
         .collect();
     let as_app = args.start == cli::Start::Apart && launch::started_as_app();
+    let stays = opener::stays_open(args.start == cli::Start::Foreground);
     let mut caller = match args.start {
         // There is no terminal to give back, and macOS follows this very process.
         cli::Start::Apart if as_app => Caller::Terminal,
@@ -97,6 +100,10 @@ fn main() -> ExitCode {
     let app = app.with_assets(assets::AppAssets);
 
     let (jobs, queue) = opener::queue();
+    #[cfg(target_os = "macos")]
+    if !macos::init_quit(jobs.clone()) {
+        eprintln!("Dock やログアウトからの終了時に、未保存の編集を確認できません。");
+    }
     let incoming = Rc::new(RefCell::new(Incoming::Early(Vec::new())));
     let received = incoming.clone();
     app.on_open_urls(move |urls| {
@@ -164,7 +171,10 @@ fn main() -> ExitCode {
         });
         opener::init(jobs, cx);
         cx.on_action(|_: &actions::Quit, cx| opener::quit(cx));
-        opener::run(queue, config.window, stopper, cx);
+        cx.on_action(|_: &actions::OpenFiles, cx| workspace::choose_without_window(cx));
+        #[cfg(target_os = "macos")]
+        macos::init_menus(cx);
+        opener::run(queue, config.window, stays, stopper, cx);
         cx.activate(true);
     });
     if unread.load(Ordering::Relaxed) {

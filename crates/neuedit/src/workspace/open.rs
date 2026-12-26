@@ -25,9 +25,10 @@ impl Global for Workspaces {}
 
 pub(super) fn register(window: &Window, cx: &mut Context<Workspace>) {
     let workspace = cx.entity().downgrade();
-    cx.default_global::<Workspaces>()
-        .0
-        .push((window.window_handle(), workspace));
+    let open = &mut cx.default_global::<Workspaces>().0;
+    // An app that stays without a window would gather closed ones.
+    open.retain(|(_, workspace)| workspace.upgrade().is_some());
+    open.push((window.window_handle(), workspace));
 }
 
 /// Open `paths`. A file that is already open is brought to the front instead. New files

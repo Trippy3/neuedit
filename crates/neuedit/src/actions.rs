@@ -1,7 +1,7 @@
 //! Neu Edit's actions and their key bindings, from `ne_core::shortcut::BINDINGS`.
 
 use gpui_kit::*;
-use ne_core::shortcut::{BINDINGS, Shortcut};
+use ne_core::shortcut::{BINDINGS, Key, Shortcut};
 
 actions!(
     neuedit,
@@ -37,7 +37,12 @@ pub fn action_for(shortcut: Shortcut) -> Box<dyn Action> {
 pub fn bind_keys(cx: &mut App) {
     let mut bindings = Vec::new();
     for binding in BINDINGS {
-        for keystrokes in binding.keystrokes() {
+        let mut keystrokes = binding.keystrokes();
+        // The menu bar of macOS shows the first. ⌘Tab is the system's own.
+        if cfg!(target_os = "macos") && binding.key != Key::Tab {
+            keystrokes.reverse();
+        }
+        for keystrokes in keystrokes {
             match KeyBinding::load(
                 &keystrokes,
                 action_for(binding.shortcut),

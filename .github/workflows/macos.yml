@@ -23,7 +23,9 @@ on:
       - crates/neuedit/src/html.rs
       - crates/neuedit/src/input_order.rs
       - crates/neuedit/src/linux.rs
+      - crates/neuedit/src/macos/**
       - crates/neuedit/src/main.rs
+      - crates/neuedit/src/opener.rs
       - crates/neuedit/src/theme.rs
       - crates/neuedit/src/workspace/blank.rs
       - crates/neuedit/src/workspace/controls.rs
