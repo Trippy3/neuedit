@@ -102,7 +102,12 @@ fn read_until(mut stream: UnixStream, deadline: Instant) -> io::Result<Vec<u8>> 
         if left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        stream.set_read_timeout(Some(left))?;
+        match stream.set_read_timeout(Some(left)) {
+            // macOS refuses once the other end is closed. What it wrote is still there to
+            // read, and reading does not wait then.
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {}
+            set => set?,
+        }
         match stream.read(&mut part) {
             Ok(0) => return Ok(answer),
             Ok(read) => answer.extend_from_slice(&part[..read]),
@@ -241,6 +246,15 @@ fn lead_nowhere(fd: RawFd) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_is_read_after_the_other_end_is_closed() {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        theirs.write_all(b"\0said").unwrap();
+        drop(theirs);
+        let answer = read_until(ours, Instant::now() + Duration::from_secs(5));
+        assert_eq!(answer.unwrap(), b"\0said");
+    }
 
     /// Launch a shell in place of Neu Edit: it has the socket as its standard input.
     fn launch_script(script: &str, patience: Duration) -> Outcome {

@@ -205,17 +205,17 @@ fn send(socket: &Path, request: &Request, patience: Duration) -> Result<Reply, S
     // it acted on nothing.
     let written = stream
         .set_write_timeout(Some(Duration::from_secs(2)))
+        // Now: macOS refuses once the server has answered and closed its end.
+        .and_then(|()| stream.set_read_timeout(Some(patience)))
         .and_then(|()| stream.write_all(&encode(request)))
         .and_then(|()| stream.shutdown(std::net::Shutdown::Write));
     if written.is_err() {
         return Err(Sent::No);
     }
     let mut reply = Vec::new();
-    let read = stream.set_read_timeout(Some(patience)).and_then(|()| {
-        (&mut stream)
-            .take(protocol::MAX_REPLY as u64)
-            .read_to_end(&mut reply)
-    });
+    let read = (&mut stream)
+        .take(protocol::MAX_REPLY as u64)
+        .read_to_end(&mut reply);
     match read {
         Ok(_) => match Reply::parse(&reply) {
             Some(reply) => Ok(reply),
