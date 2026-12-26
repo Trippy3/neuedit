@@ -1,6 +1,8 @@
 //! Dockerfiles: instructions, their options, text in quotes and variables. The commands of
 //! a `RUN` are the shell's, and are not taken apart further.
 
+use std::collections::VecDeque;
+
 use super::{Part, Parts, Span, blanks, lines};
 
 const INSTRUCTIONS: &[&str] = &[
@@ -36,18 +38,18 @@ pub fn parts(text: &str) -> Vec<Span> {
     let mut escape = '\\';
     // Directives such as `# escape=` only count before anything else.
     let mut directives = true;
-    let mut heredocs: Vec<Heredoc> = Vec::new();
+    let mut heredocs: VecDeque<Heredoc> = VecDeque::new();
     // The instruction whose line goes on in the next one.
     let mut open: Option<&'static str> = None;
     for (start, line) in lines(text) {
-        if let Some(heredoc) = heredocs.first() {
+        if let Some(heredoc) = heredocs.front() {
             let words = if heredoc.tabs {
                 line.trim_start_matches('\t')
             } else {
                 line
             };
             if words == heredoc.end {
-                heredocs.remove(0);
+                heredocs.pop_front();
             }
             continue;
         }
@@ -137,9 +139,11 @@ fn arguments<'a>(
     instruction: &str,
     mut options: bool,
     parts: &mut Parts,
-    heredocs: &mut Vec<Heredoc<'a>>,
+    heredocs: &mut VecDeque<Heredoc<'a>>,
 ) {
     let bytes = text.as_bytes();
+    // Looked for once: each of many `${` without an end would search the rest of the line.
+    let last_brace = text[at..end].rfind('}').map(|length| at + length);
     let mut word_starts = true;
     while at < end {
         let rest = &text[at..end];
@@ -172,14 +176,14 @@ fn arguments<'a>(
             b'"' | b'\'' => quoted(rest).inspect(|&length| {
                 parts.add(Part::Value, at..at + length);
             }),
-            b'$' => variable(rest).inspect(|&length| {
+            b'$' => variable(rest, last_brace > Some(at)).inspect(|&length| {
                 parts.add(Part::Variable, at..at + length);
             }),
             // Escaped: neither a quote nor a variable starts here.
             b'\\' => rest.chars().nth(1).map(|next| 1 + next.len_utf8()),
             b'<' if matches!(instruction, "ADD" | "COPY" | "RUN") => heredoc(rest).map(|found| {
                 let (heredoc, length) = found;
-                heredocs.push(heredoc);
+                heredocs.push_back(heredoc);
                 length
             }),
             _ => None,
@@ -203,10 +207,10 @@ fn quoted(rest: &str) -> Option<usize> {
     Some(at + 1)
 }
 
-/// The length of `$NAME` or `${NAME...}`.
-fn variable(rest: &str) -> Option<usize> {
+/// The length of `$NAME` or `${NAME...}`. `closes`: a `}` comes later in the line.
+fn variable(rest: &str, closes: bool) -> Option<usize> {
     if rest.starts_with("${") {
-        return rest.find('}').map(|close| close + 1);
+        return closes.then(|| rest.find('}'))?.map(|close| close + 1);
     }
     let name = rest[1..]
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -326,5 +330,25 @@ mod tests {
     #[test]
     fn a_line_without_an_instruction_has_no_colors() {
         assert_eq!(parts("hello \"x\" $Y\n"), []);
+    }
+
+    /// Each change to the text reads all of it, while the user waits: the time may only grow
+    /// with the text's length. If it grew with the square, these would take a minute.
+    #[test]
+    fn what_is_never_closed_does_not_take_long() {
+        let start = std::time::Instant::now();
+        let many = |piece: &str| piece.repeat(2 * 1024 * 1024 / piece.len());
+        assert_eq!(parts(&format!("RUN {}", many("${"))), [("RUN", Keyword)]);
+        let heredocs = format!("RUN {}\n{}", many("<<a "), many("a\n"));
+        assert_eq!(parts(&heredocs), [("RUN", Keyword)]);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_variable_ends_at_its_own_brace() {
+        assert_eq!(
+            parts("RUN a} ${b} ${c\n"),
+            [("RUN", Keyword), ("${b}", Variable)]
+        );
     }
 }
