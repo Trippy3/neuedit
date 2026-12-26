@@ -876,7 +876,8 @@ def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
-        copying_code, folder_pane, giving_the_terminal_back, syntax_colors)}
+        copying_code, folder_pane, giving_the_terminal_back, syntax_colors,
+        colors_by_size)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -1809,23 +1810,32 @@ def copying_code(d, work):
     return results
 
 
-def syntax_colors(d, work):
-    """Source files have the theme's colors, which follow typing, other programs and the theme."""
-    results = []
+def theme_colors():
+    """The colors of Solarized Light and Dark for syntax, by name."""
     themes = json.loads((Path(__file__).resolve().parent.parent / "crates/neuedit/assets/solarized.json").read_text())
-    light, dark = ({name: int(style["color"][1:7], 16) for name, style in theme["highlight"]["syntax"].items()}
-                   for theme in themes["themes"])
+    return [{name: int(style["color"][1:7], 16) for name, style in theme["highlight"]["syntax"].items()}
+            for theme in themes["themes"]]
 
-    def shown(app, theme):
-        """Which of the theme's colors for syntax the first lines show. The middle of a stroke
-        has the very color, so some of its pixels do."""
+
+def shows_colors(name, app, theme, wanted):
+    """Check which of the theme's colors for syntax the first lines come to show."""
+    def shown():
+        # The middle of a stroke has the very color, so some of its pixels do.
         seen = [color for y in range(36, 130) for color in app.row(y, 50, 600)]
         return {name for name in ("comment", "function", "keyword", "number", "property", "string")
                 if seen.count(theme[name]) >= 3}
 
-    def expect(name, app, theme, wanted):
-        wait_for(lambda: shown(app, theme) == wanted, 3)
-        results.append(check(name, shown(app, theme) == wanted, f"{shown(app, theme)} for {wanted}"))
+    wait_for(lambda: shown() == wanted, 3)
+    return check(name, shown() == wanted, f"{shown()} for {wanted}")
+
+
+def syntax_colors(d, work):
+    """Source files have the theme's colors, which follow typing, other programs and the theme."""
+    results = []
+    light, dark = theme_colors()
+
+    def expect(*args):
+        results.append(shows_colors(*args))
 
     # Read by ne-core. An apostrophe in a value is no open quote.
     env = work / "colors.env"
@@ -1854,20 +1864,6 @@ def syntax_colors(d, work):
     source.write_text("# 集計\ndef total(x):\n    return x + 45\n")
     app = App(d, source)
     expect("a Python file has colors", app, light, {"comment", "function", "keyword", "number"})
-
-    # Over 2 MB there are none, and all else is as before.
-    small = source.read_text()
-    source.write_text(small + "# 1 行\n" * (2 * 1024 * 1024 // len("# 1 行\n".encode())))
-    expect("a file that grows too large loses its colors", app, light, set())
-    app.keys("Control_L", "Home")
-    app.keys("x")
-    app.keys("Control_L", "s")
-    results.append(check("a file too large for colors is edited and saved",
-                         wait_for(lambda: source.read_text().startswith("x# 集計\ndef total")),
-                         repr(source.read_text()[:20])))
-    source.write_text(small)
-    expect("a file that is small again has colors again", app, light,
-           {"comment", "function", "keyword", "number"})
     app.stop()
     wait_for(lambda: not window_titles())
 
@@ -1883,6 +1879,89 @@ def syntax_colors(d, work):
     plain.write_text("# 集計\nNAME=\"here\"\nexport A=1\n")
     app = App(d, plain)
     expect("a file of an unknown format has none", app, light, set())
+    app.stop()
+    wait_for(lambda: not window_titles())
+    return results
+
+
+def colors_by_size(d, work):
+    """Files over 2 MiB have no colors, and all else is the same for them."""
+    results = []
+    light, _ = theme_colors()
+    code = {"comment", "function", "keyword", "number"}
+
+    def expect(*args):
+        results.append(shows_colors(*args))
+
+    small = "# 集計\ndef total(x):\n    return x + 45\n"
+    source = work / "size.py"
+    source.write_text(small)
+    app = App(d, source)
+    expect("a small file has colors", app, light, code)
+    source.write_text(small + "# 1 行\n" * (2 * 1024 * 1024 // len("# 1 行\n".encode())))
+    expect("a file that grows too large loses its colors", app, light, set())
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    app.keys("Control_L", "s")
+    results.append(check("a file too large for colors is edited and saved",
+                         wait_for(lambda: source.read_text().startswith("x# 集計\ndef total")),
+                         repr(source.read_text()[:20])))
+    source.write_text(small)
+    expect("a file that is small again has colors again", app, light, code)
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    # Over the limit and back by edits: 2 MiB, to the byte, still have colors.
+    limit = 2 * 1024 * 1024
+    filler = work / "filler.txt"
+    line = "# " + "行" * 100 + "\n"
+    filler.write_text(line * (limit // len(line.encode()) + 1))
+    source.write_text(small)
+    app = App(d, source, filler, title="filler.txt — Neu Edit")
+    app.keys("Control_L", "a")
+    app.keys("Control_L", "c")
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "End")
+    app.keys("Control_L", "v")
+    app.keys("z")
+    app.keys("Control_L", "s")
+    pasted = small + filler.read_text() + "z"
+    results.append(check("what is pasted over the limit is saved, and typing goes on after it",
+                         wait_for(lambda: source.read_text() == pasted), f"{len(source.read_text())} characters"))
+    app.keys("Control_L", "Home")
+    expect("a paste over the limit takes the colors away", app, light, set())
+    app.keys("Control_L", "z")
+    app.keys("Control_L", "z")
+    expect("undoing it brings them back", app, light, code)
+    app.keys("y")
+    app.keys("Control_L", "s")
+    results.append(check("the cursor is then where the paste was",
+                         wait_for(lambda: source.read_text() == small + "y"), repr(source.read_text()[-20:])))
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    rest = limit - len((small + "#\n").encode())
+    full = small + "#" + "x" * (rest % 100) + "\n" + ("#" + "x" * 98 + "\n") * (rest // 100)
+    assert len(full.encode()) == limit
+    source.write_text(full)
+    app = App(d, source)
+    expect("a file as large as the limit has colors", app, light, code)
+    app.keys("Control_L", "Home")
+    app.keys("Down")
+    app.keys("End")
+    app.keys("space")
+    expect("one more character takes them away", app, light, set())
+    app.keys("Control_L", "z")
+    expect("undoing that brings them back too", app, light, code)
+    app.keys("space")
+    app.keys("BackSpace")
+    expect("and so does deleting it", app, light, code)
+    app.keys("Control_L", "s")
+    app.keys("BackSpace")
+    app.keys("Control_L", "s")
+    results.append(check("the cursor stays through all of this",
+                         wait_for(lambda: source.read_text() == full.replace("total(x):", "total(x)", 1)),
+                         repr(source.read_text()[:40])))
     app.stop()
     wait_for(lambda: not window_titles())
     return results
