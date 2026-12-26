@@ -300,6 +300,11 @@ impl DocumentView {
         self.dirty
     }
 
+    /// Changes whenever the editor's text does.
+    pub fn edits(&self) -> u64 {
+        self.edits
+    }
+
     /// Called when the tab is selected or deselected: only the selected tab's WebView
     /// may be on screen, and the selected tab takes the keyboard.
     pub fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {

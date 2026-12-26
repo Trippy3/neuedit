@@ -874,12 +874,141 @@ def giving_the_terminal_back(d, work):
     return results
 
 
+def quitting(d, work):
+    """Quitting (Cmd+Q, here Super+Q): all windows close, or none does."""
+    results = []
+    a, b, c = work / "quit-a.env", work / "quit-b.env", work / "quit-c.env"
+    title_a, title_b = "quit-a.env — Neu Edit", "quit-b.env — Neu Edit"
+
+    def two_windows(edit_a=False, edit_b=False):
+        """A window with each file; b's is the active one."""
+        a.write_bytes(b"A=1\n")
+        b.write_bytes(b"B=1\n")
+        app = App(d, a, b, title=title_b)
+        app.keys("Control_L", "Shift_L", "n")
+        second = new_window(d, app, title_b)
+        first = App.attach(d, app.proc, find_window(title_a))
+        if edit_a:
+            activate(d, first.win)
+            first.keys("x")
+        activate(d, second.win)
+        if edit_b:
+            second.keys("y")
+        return app, first, second
+
+    def quit_from(window):
+        window.keys("Super_L", "q")
+        time.sleep(0.5)
+
+    def answer(window, *keys):
+        """Answer the question `window` came to the front with."""
+        front = wait_for(lambda: active_window() == window.win, 3.0)
+        time.sleep(0.3)
+        if front:
+            for key in keys:
+                window.keys(key)
+            time.sleep(0.3)
+        return front
+
+    # The question opens on "save"; Tab goes to "cancel", and once more to "do not save".
+    SAVE, CANCEL, DROP = ("Return",), ("Escape",), ("Tab", "Tab", "Return")
+
+    # Without unsaved edits, a window with a page among them.
+    page = work / "quit.html"
+    page.write_text(GREEN_PAGE, encoding="utf-8")
+    a.write_bytes(b"A=1\n")
+    app = App(d, a, page, title="quit.html — Neu Edit")
+    app.keys("Control_L", "Shift_L", "n")
+    new_window(d, app, "quit.html — Neu Edit")
+    time.sleep(1.0)
+    window = App.attach(d, app.proc, find_window(title_a))
+    activate(d, window.win)
+    quit_from(window)
+    results.append(check("quitting closes every window and ends the app", app.wait(5) == 0))
+    app.stop()
+
+    # One question at a time, however often quitting is asked for; cancel keeps everything.
+    app, first, second = two_windows(edit_b=True)
+    quit_from(second)
+    second.keys("Super_L", "q")
+    stays = answer(second, *CANCEL) and app.wait(1) is None
+    results.append(check("cancel keeps every window", stays and first.title_has(title_a) and second.title_has("• quit-b.env")))
+    second.keys("z")
+    results.append(check("no other question was behind it, and the edits are still there",
+                         b.read_bytes() == b"B=1\n" and active_window() == second.win))
+    quit_from(second)
+    answer(second, *SAVE)
+    results.append(check("saving on the way out saves, and quits", app.wait(5) == 0 and b.read_bytes() == b"yzB=1\n",
+                         repr(b.read_bytes())))
+    app.stop()
+
+    # Cancelling at the second window gives back what was to be dropped in the first.
+    app, first, second = two_windows(edit_a=True, edit_b=True)
+    quit_from(second)
+    asked = answer(second, *DROP) and answer(first, *CANCEL)
+    stays = app.wait(1) is None and first.title_has("• quit-a.env") and second.title_has("• quit-b.env")
+    activate(d, second.win)
+    second.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("cancel at the second window keeps the edits dropped in the first",
+                         asked and stays and b.read_bytes() == b"yB=1\n", f"{asked} {stays} {b.read_bytes()!r}"))
+    app.stop()
+
+    # Each window's answer is for its own file.
+    app, first, second = two_windows(edit_a=True, edit_b=True)
+    quit_from(second)
+    asked = answer(second, *DROP) and answer(first, *SAVE)
+    results.append(check("each answer is for its own file", asked and app.wait(5) == 0
+                         and (a.read_bytes(), b.read_bytes()) == (b"xA=1\n", b"B=1\n"),
+                         f"{asked} {a.read_bytes()!r} {b.read_bytes()!r}"))
+    app.stop()
+
+    # What was typed after the answer was not part of it.
+    app, first, second = two_windows(edit_a=True, edit_b=True)
+    quit_from(second)
+    asked = answer(second, *DROP) and wait_for(lambda: active_window() == first.win, 3.0)
+    activate(d, second.win)
+    second.keys("w")
+    activate(d, first.win)
+    asked = asked and answer(first, *DROP)
+    again = answer(second) and app.wait(1) is None
+    if again:
+        answer(second, *SAVE)
+    results.append(check("edits made after the answer are asked about again", asked and again and app.wait(5) == 0
+                         and b.read_bytes() == b"ywB=1\n", f"{asked} {again} {b.read_bytes()!r}"))
+    app.stop()
+
+    # Files still come in while a window asks, and are not closed unasked.
+    c.write_bytes(b"C=1\n")
+    app, first, second = two_windows(edit_b=True)
+    quit_from(second)
+    came = subprocess.run([BINARY, str(c)], env=NE_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    third = wait_for(lambda: app.title_has("quit-c.env"), 3.0)
+    activate(d, second.win)
+    answer(second, *SAVE)
+    results.append(check("another neuedit is served while a window asks", came.returncode == 0 and third and app.wait(5) == 0,
+                         f"{came.returncode} {came.stderr!r} {third}"))
+    app.stop()
+
+    # What cannot be saved keeps all windows.
+    app, first, second = two_windows(edit_b=True)
+    b.unlink()
+    b.mkdir()
+    quit_from(second)
+    answer(second, *SAVE)
+    stays = app.wait(1.5) is None and first.title_has(title_a) and first.title_has("quit-b.env")
+    results.append(check("what cannot be saved keeps every window", stays))
+    app.stop()
+    b.rmdir()
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, folder_pane, giving_the_terminal_back, syntax_colors,
-        colors_by_size)}
+        colors_by_size, quitting)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return

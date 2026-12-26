@@ -6,6 +6,8 @@ that means before 1.0.
 
 ## Unreleased
 
+- On macOS, `Cmd+Q` quits. It asks about the unsaved edits of every window first; if one of them is to stay, nothing closes
+
 ## 0.2.0 - 2026-12-26
 
 - Colors in the source of code and settings files, by their names: Rust, Python, JavaScript, TypeScript, JSX and TSX, Go, C, shell, CSS, JSON and JSONC, TOML, YAML, INI, `.env`, Dockerfile, Makefile, and diffs. Files whose format the name does not tell, such as `.conf`, stay plain, and so do those over 2 MB (256 KB for `.env`, INI and Dockerfile); the status line says so

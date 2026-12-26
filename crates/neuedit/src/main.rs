@@ -148,6 +148,7 @@ fn main() -> ExitCode {
             })),
         });
         opener::init(jobs, cx);
+        cx.on_action(|_: &actions::Quit, cx| opener::quit(cx));
         opener::run(queue, config.window, stopper, cx);
         cx.activate(true);
     });

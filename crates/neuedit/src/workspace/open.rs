@@ -275,7 +275,7 @@ fn tabs_named(name: &FileName, cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Wor
 }
 
 /// Live workspaces, oldest first.
-fn workspaces(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
+pub(super) fn workspaces(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
     let registry = cx.default_global::<Workspaces>();
     registry
         .0

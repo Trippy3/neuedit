@@ -16,6 +16,8 @@ pub enum Shortcut {
     PreviousTab,
     /// Move the selected tab into a window of its own.
     MoveToNewWindow,
+    /// Close every window, asking about all unsaved edits first.
+    Quit,
 }
 
 /// A key pressed together with Ctrl (Cmd on macOS).
@@ -33,6 +35,8 @@ pub struct Binding {
     pub shortcut: Shortcut,
     pub key: Key,
     pub shift: bool,
+    /// With Cmd alone: Ctrl and this key are left to the system and to HTML pages.
+    pub cmd_only: bool,
 }
 
 const fn bind(shortcut: Shortcut, key: Key, shift: bool) -> Binding {
@@ -40,6 +44,7 @@ const fn bind(shortcut: Shortcut, key: Key, shift: bool) -> Binding {
         shortcut,
         key,
         shift,
+        cmd_only: false,
     }
 }
 
@@ -55,11 +60,15 @@ pub const BINDINGS: &[Binding] = &[
     bind(Shortcut::NextTab, Key::PageDown, false),
     bind(Shortcut::PreviousTab, Key::PageUp, false),
     bind(Shortcut::MoveToNewWindow, Key::Char('n'), true),
+    Binding {
+        cmd_only: true,
+        ..bind(Shortcut::Quit, Key::Char('q'), false)
+    },
 ];
 
 impl Binding {
     /// GPUI keystrokes for this binding: Ctrl, and Cmd for macOS.
-    pub fn keystrokes(&self) -> [String; 2] {
+    pub fn keystrokes(&self) -> Vec<String> {
         let shift = if self.shift { "shift-" } else { "" };
         let key = match self.key {
             Key::Char(character) => character.to_string(),
@@ -67,7 +76,15 @@ impl Binding {
             Key::PageUp => "pageup".into(),
             Key::PageDown => "pagedown".into(),
         };
-        ["ctrl", "cmd"].map(|modifier| format!("{modifier}-{shift}{key}"))
+        let modifiers: &[&str] = if self.cmd_only {
+            &["cmd"]
+        } else {
+            &["ctrl", "cmd"]
+        };
+        modifiers
+            .iter()
+            .map(|modifier| format!("{modifier}-{shift}{key}"))
+            .collect()
     }
 }
 
@@ -97,7 +114,7 @@ impl Key {
 pub fn label(shortcut: Shortcut, mac: bool) -> Option<String> {
     let binding = BINDINGS
         .iter()
-        .find(|binding| binding.shortcut == shortcut)?;
+        .find(|binding| binding.shortcut == shortcut && (mac || !binding.cmd_only))?;
     let key = match binding.key {
         Key::Char(character) => character.to_ascii_uppercase().to_string(),
         Key::Tab => "Tab".into(),
@@ -120,7 +137,7 @@ pub fn lookup(key: Key, ctrl: bool, shift: bool, alt: bool) -> Option<Shortcut> 
     }
     BINDINGS
         .iter()
-        .find(|binding| binding.key == key && binding.shift == shift)
+        .find(|binding| binding.key == key && binding.shift == shift && !binding.cmd_only)
         .map(|binding| binding.shortcut)
 }
 
@@ -181,6 +198,17 @@ mod tests {
         assert_eq!(lookup(Key::Char('e'), true, false, true), None);
         assert_eq!(lookup(Key::Tab, false, false, false), None);
         assert_eq!(lookup(Key::Char('n'), true, false, false), None);
+    }
+
+    #[test]
+    fn quitting_is_for_cmd_alone() {
+        assert_eq!(lookup(Key::Char('q'), true, false, false), None);
+        assert_eq!(label(Shortcut::Quit, true).as_deref(), Some("⌘Q"));
+        assert_eq!(label(Shortcut::Quit, false), None);
+        let quit = BINDINGS
+            .iter()
+            .find(|binding| binding.shortcut == Shortcut::Quit);
+        assert_eq!(quit.unwrap().keystrokes(), ["cmd-q"]);
     }
 
     #[test]

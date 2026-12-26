@@ -9,6 +9,7 @@ mod folder_pane;
 mod notice;
 mod open;
 mod pane;
+mod quit;
 mod status;
 
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use gpui_kit::*;
 use ne_core::tabs::Tabs;
 
 pub use open::{open_blank, open_paths};
+pub use quit::{Dropped, close_all, confirm_quit};
 
 use crate::actions::{NextTab, PreviousTab, Save, ToggleMode, ToggleTheme};
 use crate::document_view::{

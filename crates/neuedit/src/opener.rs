@@ -6,10 +6,13 @@
 //!   next starts, so two `neuedit` started together share a window instead of each making one.
 //! - Whoever asked hears back only once the files are open (and stay open, see
 //!   [`workspace::open_paths`]), or which of them could not be opened.
+//! - Quitting asks about unsaved edits beside the queue, so files still come in meanwhile, and
+//!   closes the windows in it, so none comes in between.
 //! - When the last window closes, the app stops serving first; requests still waiting
 //!   are answered "retry", and their senders serve in its place once it has gone.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -17,6 +20,7 @@ use gpui_kit::*;
 use ne_core::config::WindowMode;
 use ne_core::instance::{Reply, Request, Stopper};
 use ne_core::told;
+use workspace::Dropped;
 
 use crate::{theme, workspace};
 
@@ -33,7 +37,14 @@ pub enum Job {
         done: Option<Done>,
     },
     WindowClosed,
+    /// The user wants to quit.
+    Quit,
+    /// What came of asking about unsaved edits: the ones to drop, or `None` to stay.
+    QuitAnswered(Option<Dropped>),
 }
+
+/// How long the windows may take to close once all of them are to.
+const CLOSING: Duration = Duration::from_secs(5);
 
 pub fn queue() -> (UnboundedSender<Job>, UnboundedReceiver<Job>) {
     unbounded()
@@ -61,6 +72,21 @@ pub fn open_into(into: AnyWindowHandle, paths: Vec<PathBuf>, cx: &App) {
     });
 }
 
+/// Ask about all unsaved edits, then close every window and quit; or stay, as the user says.
+pub fn quit(cx: &App) {
+    let _ = cx.global::<Jobs>().0.unbounded_send(Job::Quit);
+}
+
+/// Ask about unsaved edits, but not again about those of `dropped`.
+fn ask_to_quit(mut dropped: Dropped, cx: &AsyncApp) {
+    cx.spawn(async move |cx| {
+        let agreed = workspace::confirm_quit(&mut dropped, cx).await;
+        let answer = Job::QuitAnswered(agreed.then_some(dropped));
+        let _ = cx.update(|cx| cx.global::<Jobs>().0.unbounded_send(answer));
+    })
+    .detach();
+}
+
 /// Work through `jobs` until the app quits.
 pub fn run(
     mut jobs: UnboundedReceiver<Job>,
@@ -69,35 +95,53 @@ pub fn run(
     cx: &mut App,
 ) {
     cx.spawn(async move |cx| {
+        // Whether the user is being asked; quitting again then changes nothing.
+        let mut quitting = false;
         while let Some(job) = jobs.next().await {
-            if let Job::Open {
-                request,
-                into,
-                done,
-            } = job
-            {
-                if let Some(choice) = request.theme {
-                    cx.update(|cx| theme::set(choice, cx));
-                }
-                let opened = if request.paths.is_empty() {
-                    workspace::open_blank(cx).await
-                } else {
-                    workspace::open_paths(request.paths, into, mode, cx).await
-                };
-                let reply = match opened {
-                    Ok(()) => Reply::Opened,
-                    Err(error) => {
-                        eprintln!("{}", told::lines(&format!("{error:#}")));
-                        Reply::Failed(format!("{error:#}"))
+            match job {
+                Job::Open {
+                    request,
+                    into,
+                    done,
+                } => {
+                    if let Some(choice) = request.theme {
+                        cx.update(|cx| theme::set(choice, cx));
                     }
-                };
-                if let Some(done) = done {
-                    done(reply);
+                    let opened = if request.paths.is_empty() {
+                        workspace::open_blank(cx).await
+                    } else {
+                        workspace::open_paths(request.paths, into, mode, cx).await
+                    };
+                    let reply = match opened {
+                        Ok(()) => Reply::Opened,
+                        Err(error) => {
+                            eprintln!("{}", told::lines(&format!("{error:#}")));
+                            Reply::Failed(format!("{error:#}"))
+                        }
+                    };
+                    if let Some(done) = done {
+                        done(reply);
+                    }
+                }
+                Job::WindowClosed => {}
+                Job::Quit if quitting => {}
+                Job::Quit => {
+                    quitting = true;
+                    ask_to_quit(Dropped::default(), cx);
+                }
+                Job::QuitAnswered(None) => quitting = false,
+                Job::QuitAnswered(Some(dropped)) => {
+                    if cx.update(|cx| workspace::close_all(&dropped, cx)) {
+                        windows_gone(cx).await;
+                        leave(&mut jobs, stopper.as_ref(), cx);
+                        return;
+                    }
+                    ask_to_quit(dropped, cx);
                 }
             }
             // After the last window closed, or a start that opened none.
             if cx.update(|cx| cx.windows().is_empty()) {
-                quit(&mut jobs, stopper.as_ref(), cx);
+                leave(&mut jobs, stopper.as_ref(), cx);
                 return;
             }
         }
@@ -105,9 +149,19 @@ pub fn run(
     .detach();
 }
 
+/// Wait until all windows have closed: a page's own window must go before its window does.
+async fn windows_gone(cx: &mut AsyncApp) {
+    let started = Instant::now();
+    while cx.update(|cx| !cx.windows().is_empty()) && started.elapsed() < CLOSING {
+        cx.background_executor()
+            .timer(Duration::from_millis(16))
+            .await;
+    }
+}
+
 /// Stop serving first, so later senders retry and serve in this process's place; answer
 /// the requests already waiting the same way; then quit.
-fn quit(jobs: &mut UnboundedReceiver<Job>, stopper: Option<&Stopper>, cx: &mut AsyncApp) {
+fn leave(jobs: &mut UnboundedReceiver<Job>, stopper: Option<&Stopper>, cx: &mut AsyncApp) {
     if let Some(stopper) = stopper {
         stopper.stop();
     }
