@@ -1820,7 +1820,7 @@ def syntax_colors(d, work):
         """Which of the theme's colors for syntax the first lines show. The middle of a stroke
         has the very color, so some of its pixels do."""
         seen = [color for y in range(36, 130) for color in app.row(y, 50, 600)]
-        return {name for name in ("comment", "function", "keyword", "number", "string")
+        return {name for name in ("comment", "function", "keyword", "number", "property", "string")
                 if seen.count(theme[name]) >= 3}
 
     def expect(name, app, theme, wanted):
@@ -1831,9 +1831,9 @@ def syntax_colors(d, work):
     env = work / "colors.env"
     env.write_text("NAME=it's here\n\n\nexport A=1\n# 接続先\n")
     app = App(d, env)
-    expect("a .env file has colors", app, light, {"comment", "keyword", "string"})
+    expect("a .env file has colors", app, light, {"comment", "keyword", "property", "string"})
     app.keys("Control_L", "Shift_L", "t")
-    expect("they follow the theme", app, dark, {"comment", "keyword", "string"})
+    expect("they follow the theme", app, dark, {"comment", "keyword", "property", "string"})
     app.keys("Control_L", "Shift_L", "t")
     app.keys("Control_L", "Home")
     app.keys("Shift_L", "3")
@@ -1844,8 +1844,8 @@ def syntax_colors(d, work):
     results.append(check("a file with colors is saved as typed",
                          wait_for(lambda: env.read_text() == "#NAME=it's here\n\n\n#export A=1\n# 接続先\n"),
                          repr(env.read_text())))
-    env.write_text("A='two\nlines'\n")
-    expect("they follow changes by other programs", app, light, {"string"})
+    env.write_text("NAME='two\nlines'\n")
+    expect("they follow changes by other programs", app, light, {"property", "string"})
     app.stop()
     wait_for(lambda: not window_titles())
 
@@ -1854,6 +1854,27 @@ def syntax_colors(d, work):
     source.write_text("# 集計\ndef total(x):\n    return x + 45\n")
     app = App(d, source)
     expect("a Python file has colors", app, light, {"comment", "function", "keyword", "number"})
+
+    # Over 2 MB there are none, and all else is as before.
+    small = source.read_text()
+    source.write_text(small + "# 1 行\n" * (2 * 1024 * 1024 // len("# 1 行\n".encode())))
+    expect("a file that grows too large loses its colors", app, light, set())
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    app.keys("Control_L", "s")
+    results.append(check("a file too large for colors is edited and saved",
+                         wait_for(lambda: source.read_text().startswith("x# 集計\ndef total")),
+                         repr(source.read_text()[:20])))
+    source.write_text(small)
+    expect("a file that is small again has colors again", app, light,
+           {"comment", "function", "keyword", "number"})
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    settings = work / "colors.json"
+    settings.write_text('{\n  "name": "ここ",\n  "count": 45\n}\n')
+    app = App(d, settings)
+    expect("the keys of a JSON file have a color of their own", app, light, {"number", "property", "string"})
     app.stop()
     wait_for(lambda: not window_titles())
 

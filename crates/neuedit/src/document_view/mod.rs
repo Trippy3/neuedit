@@ -33,7 +33,8 @@ pub use outside::DiskStatus;
 pub use render::{TAB_DOT, name_label, tab_dot};
 
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
-use crate::{html, linux, syntax_colors, theme, timing};
+use crate::syntax_colors::SyntaxColors;
+use crate::{html, linux, theme, timing};
 
 /// Emitted when the tab's label or the window title may need to change.
 pub enum DocumentEvent {
@@ -139,6 +140,8 @@ pub struct DocumentView {
     text_view_observation: Option<Subscription>,
     /// The text's size, for the status line in the rendered view (`refresh_counts`).
     counts: Option<ne_core::status::Counts>,
+    /// How the editor's text is colored. `None`: its name tells no syntax.
+    colors: Option<SyntaxColors>,
     /// The editor's selection as the status line last said it.
     selection_status: std::cell::RefCell<Option<status::SelectionStatus>>,
     /// Counts changes to the editor's text: typed, undone, or read again from the disk.
@@ -253,6 +256,7 @@ impl DocumentView {
             text_view: None,
             text_view_observation: None,
             counts: None,
+            colors: None,
             selection_status: Default::default(),
             edits: 0,
             webview: None,
@@ -399,19 +403,19 @@ impl DocumentView {
 
     /// Make the source editor, holding `text`.
     fn make_editor(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        let syntax = Syntax::from_path(&self.path);
+        let mut colors = None;
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .line_number(true)
                 .searchable(true);
-            if let Some(syntax) = syntax {
-                syntax_colors::set(&mut state, syntax, cx);
-            }
+            colors = Syntax::from_path(&self.path)
+                .map(|syntax| SyntaxColors::new(syntax, text.len(), &mut state, cx));
             state.default_value(text)
         });
         let subscription = cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.text_changed();
+                this.recheck_colors(cx);
                 this.recheck_dirty(window, cx);
             }
         });
@@ -420,6 +424,16 @@ impl DocumentView {
         let subscription = cx.observe(&editor, |this, _, cx| this.on_editor_notify(cx));
         self.subscriptions.push(subscription);
         self.editor = Some(editor);
+        self.colors = colors;
+    }
+
+    /// Color the editor's text, or stop to, if it has come to another size.
+    fn recheck_colors(&mut self, cx: &mut Context<Self>) {
+        if let (Some(editor), Some(colors)) = (&self.editor, self.colors) {
+            self.colors = Some(editor.update(cx, |editor, cx| {
+                colors.resized(editor.text().len(), editor, cx)
+            }));
+        }
     }
 
     /// The editor's text changed: what was worked out from the old text is stale, and a
