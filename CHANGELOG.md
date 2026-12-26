@@ -6,6 +6,8 @@ that means before 1.0.
 
 ## Unreleased
 
+- The colors of Solarized Light for code are darker, and comments can be read as easily as the text
+
 ## 0.1.0 - 2026-12-26
 
 The first version.

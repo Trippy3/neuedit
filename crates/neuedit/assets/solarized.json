@@ -72,62 +72,62 @@
         "warning": "#B58900",
         "syntax": {
           "attribute": {
-            "color": "#B58900"
+            "color": "#8B6900"
           },
           "boolean": {
-            "color": "#CB4B16"
+            "color": "#BF4715"
           },
           "comment": {
-            "color": "#93A1A1",
+            "color": "#5F747B",
             "font_style": "italic"
           },
           "comment.doc": {
-            "color": "#93A1A1",
+            "color": "#5F747B",
             "font_style": "italic"
           },
           "constant": {
-            "color": "#268BD2"
+            "color": "#1F73AE"
           },
           "constructor": {
-            "color": "#859900"
+            "color": "#667500"
           },
           "embedded": {
-            "color": "#2AA198"
+            "color": "#207A73"
           },
           "function": {
-            "color": "#268BD2"
+            "color": "#1F73AE"
           },
           "keyword": {
-            "color": "#DC322F"
+            "color": "#D42724"
           },
           "link_text": {
-            "color": "#268BD2",
+            "color": "#1F73AE",
             "font_style": "underline"
           },
           "link_uri": {
-            "color": "#2AA198",
+            "color": "#207A73",
             "font_style": "italic"
           },
           "number": {
-            "color": "#D33682"
+            "color": "#C92C78"
           },
           "string": {
-            "color": "#859900"
+            "color": "#667500"
           },
           "string.escape": {
-            "color": "#2AA198"
+            "color": "#207A73"
           },
           "string.regex": {
-            "color": "#D33682"
+            "color": "#C92C78"
           },
           "string.special": {
-            "color": "#B58900"
+            "color": "#8B6900"
           },
           "string.special.symbol": {
-            "color": "#B58900"
+            "color": "#8B6900"
           },
           "tag": {
-            "color": "#268BD2"
+            "color": "#1F73AE"
           },
           "text.literal": {
             "color": "#586E75"
@@ -137,13 +137,13 @@
             "font_weight": 600
           },
           "type": {
-            "color": "#2AA198"
+            "color": "#207A73"
           },
           "property": {
             "color": "#586E75"
           },
           "variable.special": {
-            "color": "#DC322F"
+            "color": "#D42724"
           }
         }
       }
