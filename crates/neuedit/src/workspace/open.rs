@@ -10,7 +10,7 @@ use ne_core::told;
 
 use super::{Workspace, window_title};
 use crate::document_view::{DiskStatus, FileName};
-use crate::{input_order, timing};
+use crate::{front, input_order, timing};
 
 const WINDOW_SIZE: Size<Pixels> = size(px(1100.), px(820.));
 
@@ -161,7 +161,7 @@ fn place(
                     workspace.add(path, window, cx);
                 }
             });
-            window.activate_window();
+            front::raise(window, cx);
         });
         if added.is_ok() {
             placement.used.insert(handle);
@@ -196,7 +196,7 @@ pub async fn open_blank(cx: &mut AsyncApp) -> anyhow::Result<()> {
         let blank = workspace.read_with(cx, |workspace, _| workspace.blank);
         if blank
             && handle
-                .update(cx, |_, window, _| window.activate_window())
+                .update(cx, |_, window, cx| front::raise(window, cx))
                 .is_ok()
         {
             return Ok(());
@@ -306,7 +306,7 @@ fn reveal(name: &FileName, cx: &mut AsyncApp) -> Option<AnyWindowHandle> {
             if accepts {
                 workspace.update(cx, |workspace, cx| workspace.try_again(index, window, cx));
             }
-            window.activate_window();
+            front::raise(window, cx);
         });
         if revealed.is_ok() {
             return Some(handle);

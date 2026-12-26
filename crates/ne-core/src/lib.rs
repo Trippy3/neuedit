@@ -7,6 +7,8 @@ pub mod config;
 pub mod disk;
 pub mod document;
 pub mod file_checks;
+#[cfg(unix)]
+pub mod file_url;
 pub mod folder_tree;
 #[cfg(unix)]
 pub mod instance;

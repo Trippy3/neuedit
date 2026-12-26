@@ -18,7 +18,7 @@ use std::io::{self, Read as _, Write as _};
 use std::os::fd::{AsFd as _, AsRawFd as _, OwnedFd, RawFd};
 use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -166,6 +166,30 @@ fn last_errors(file: &File) -> String {
     }
 }
 
+/// The macOS app that `program` is in, if it is the program of one.
+pub fn app_of(program: &Path) -> Option<PathBuf> {
+    let inside = program
+        .parent()
+        .filter(|dir| dir.ends_with("Contents/MacOS"))?;
+    let app = inside.parent()?.parent()?;
+    (app.extension()? == "app").then(|| app.to_path_buf())
+}
+
+/// Whether macOS started this process as an app: from Finder, the Dock or `open`. A shell
+/// that starts the same program is its parent; an app has none but the system.
+pub fn started_as_app() -> bool {
+    // SAFETY: Only asks.
+    cfg!(target_os = "macos")
+        && unsafe { libc::getppid() } == 1
+        && this_program().is_some_and(|program| app_of(&program).is_some())
+}
+
+/// The program of this process, not a link to it: macOS finds the app around it that way.
+pub fn this_program() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    Some(std::fs::canonicalize(&program).unwrap_or(program))
+}
+
 /// Who started this process, and hears how it went.
 #[derive(Debug)]
 pub enum Caller {
@@ -246,6 +270,24 @@ fn lead_nowhere(fd: RawFd) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_app_around_a_program() {
+        let app = |program: &str| app_of(Path::new(program));
+        assert_eq!(
+            app("/Applications/Neu Edit.app/Contents/MacOS/neuedit"),
+            Some("/Applications/Neu Edit.app".into())
+        );
+        for program in [
+            "/usr/local/bin/neuedit",
+            "/src/target/release/neuedit",
+            "/x/Contents/MacOS/neuedit",
+            "/x/Neu Edit.app/Contents/Resources/neuedit",
+            "neuedit",
+        ] {
+            assert_eq!(app(program), None, "{program}");
+        }
+    }
 
     #[test]
     fn an_answer_is_read_after_the_other_end_is_closed() {

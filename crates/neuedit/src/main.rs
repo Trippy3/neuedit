@@ -9,6 +9,7 @@ mod assets;
 mod disk_watch;
 mod document_view;
 mod fonts;
+mod front;
 mod html;
 mod input_order;
 mod linux;
@@ -23,15 +24,17 @@ mod theme;
 mod timing;
 mod workspace;
 
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ne_core::config::ThemeChoice;
 use ne_core::launch::{self, Caller};
-use ne_core::{cli, config, instance, told};
+use ne_core::{cli, config, file_url, instance, told};
 
 fn main() -> ExitCode {
     timing::start();
@@ -57,7 +60,10 @@ fn main() -> ExitCode {
         .into_iter()
         .map(|file| std::path::absolute(&file).unwrap_or(file))
         .collect();
+    let as_app = args.start == cli::Start::Apart && launch::started_as_app();
     let mut caller = match args.start {
+        // There is no terminal to give back, and macOS follows this very process.
+        cli::Start::Apart if as_app => Caller::Terminal,
         cli::Start::Apart => start_apart(args.theme, files),
         cli::Start::Foreground => Caller::Terminal,
         cli::Start::Launched => Caller::launcher().unwrap_or(Caller::Terminal),
@@ -66,24 +72,11 @@ fn main() -> ExitCode {
         theme: args.theme,
         paths: files,
     };
-    let primary = match instance::claim(&instance::default_dir(), &request) {
-        Ok(instance::Claim::Forwarded) => caller.end(0, ""),
-        Ok(instance::Claim::Primary(primary)) => Some(primary),
-        Err(instance::ClaimError::Setup(error)) => {
-            caller.say(&format!(
-                "ほかの Neu Edit と連携できないため、単独で起動します。{error}"
-            ));
-            None
-        }
-        // Starting anyway could open the same files twice.
-        Err(instance::ClaimError::Unanswered(error)) => {
-            caller.end(1, &format!("起動中の Neu Edit が応答しません。{error}"))
-        }
-        Err(instance::ClaimError::Failed(said)) => caller.end(1, &said),
-        Err(instance::ClaimError::TooLarge) => {
-            caller.end(2, "一度に渡せるファイルの数を超えています。")
-        }
-    };
+    let mut primary = None;
+    // The files of an app come once it runs.
+    if !as_app {
+        (caller, primary) = claim(caller, &request);
+    }
     // Still single-threaded (the instance thread starts later), as `fonts::init` requires.
     fonts::init();
 
@@ -101,17 +94,39 @@ fn main() -> ExitCode {
     let app = gpui_kit::platform::linux(gpui_kit::WindowingModes::X11);
     #[cfg(not(target_os = "linux"))]
     let app = gpui_kit::application();
+    let app = app.with_assets(assets::AppAssets);
+
+    let (jobs, queue) = opener::queue();
+    let incoming = Rc::new(RefCell::new(Incoming::Early(Vec::new())));
+    let received = incoming.clone();
+    app.on_open_urls(move |urls| {
+        let paths = urls.iter().filter_map(|url| file_url::path_of(url));
+        received.borrow_mut().add(paths.collect());
+    });
+    app.on_reopen(|cx| {
+        if cx.windows().is_empty() {
+            opener::open_window(cx);
+        }
+    });
 
     // In the foreground, the caller hears at the end whether the files it named were read.
     let unread = Arc::new(AtomicBool::new(false));
     let unread_at_start = unread.clone();
-    app.with_assets(assets::AppAssets).run(move |cx| {
+    app.run(move |cx| {
         timing::mark("app_ready");
         gpui_kit::init(cx);
         prompt::init(cx);
         theme::init(theme_choice, cx);
         actions::bind_keys(cx);
-        let (jobs, queue) = opener::queue();
+        // macOS has handed over the files the app was started for by now. Any that come later
+        // take the window without a file.
+        let mut request = request;
+        request
+            .paths
+            .extend(incoming.borrow_mut().ready(jobs.clone()));
+        if as_app {
+            (caller, primary) = claim(caller, &request);
+        }
         let stopper = primary.map(|primary| {
             let jobs = jobs.clone();
             primary.serve(move |request| {
@@ -159,6 +174,55 @@ fn main() -> ExitCode {
     }
 }
 
+/// Become the running Neu Edit, or hand `request` to the one there is and end.
+fn claim(mut caller: Caller, request: &instance::Request) -> (Caller, Option<instance::Primary>) {
+    match instance::claim(&instance::default_dir(), request) {
+        Ok(instance::Claim::Forwarded) => caller.end(0, ""),
+        Ok(instance::Claim::Primary(primary)) => (caller, Some(primary)),
+        Err(instance::ClaimError::Setup(error)) => {
+            caller.say(&format!(
+                "ほかの Neu Edit と連携できないため、単独で起動します。{error}"
+            ));
+            (caller, None)
+        }
+        // Starting anyway could open the same files twice.
+        Err(instance::ClaimError::Unanswered(error)) => {
+            caller.end(1, &format!("起動中の Neu Edit が応答しません。{error}"))
+        }
+        Err(instance::ClaimError::Failed(said)) => caller.end(1, &said),
+        Err(instance::ClaimError::TooLarge) => {
+            caller.end(2, "一度に渡せるファイルの数を超えています。")
+        }
+    }
+}
+
+/// The files that macOS hands over: by Finder, by the Dock or by `open`.
+enum Incoming {
+    /// Before the app is ready for them.
+    Early(Vec<PathBuf>),
+    Ready(futures::channel::mpsc::UnboundedSender<opener::Job>),
+}
+
+impl Incoming {
+    fn add(&mut self, paths: Vec<PathBuf>) {
+        match self {
+            Incoming::Early(early) => early.extend(paths),
+            Incoming::Ready(jobs) => opener::send(jobs, paths, None),
+        }
+    }
+
+    /// From now on, send them to `jobs`. Returns the ones that came before.
+    fn ready(
+        &mut self,
+        jobs: futures::channel::mpsc::UnboundedSender<opener::Job>,
+    ) -> Vec<PathBuf> {
+        match std::mem::replace(self, Incoming::Ready(jobs)) {
+            Incoming::Early(paths) => paths,
+            Incoming::Ready(_) => Vec::new(),
+        }
+    }
+}
+
 /// Start Neu Edit as a process of its own, tell how that went, and end.
 fn start_apart(theme: Option<ThemeChoice>, files: Vec<PathBuf>) -> ! {
     let theme = theme.map(|theme| match theme {
@@ -170,7 +234,7 @@ fn start_apart(theme: Option<ThemeChoice>, files: Vec<PathBuf>) -> ! {
         .chain(["--"])
         .map(OsString::from)
         .chain(files.into_iter().map(OsString::from));
-    let program = std::env::current_exe().unwrap_or_else(|_| "neuedit".into());
+    let program = launch::this_program().unwrap_or_else(|| "neuedit".into());
     let outcome = launch::launch(&program, args, launch::PATIENCE);
     if !outcome.said.is_empty() {
         eprintln!("{}", told::lines(&outcome.said));

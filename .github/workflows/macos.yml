@@ -8,6 +8,9 @@ on:
     paths:
       - .github/workflows/macos.yml
       - tools/start_check.py
+      - tools/app_check.py
+      - tools/package-app.py
+      - packaging/macos/**
       # What the build is made of, and the code that asks which system it runs on.
       - Cargo.lock
       - "**/Cargo.toml"
@@ -16,6 +19,7 @@ on:
       - crates/ne-core/src/launch.rs
       - crates/neuedit/src/document_view/page_window.rs
       - crates/neuedit/src/fonts.rs
+      - crates/neuedit/src/front.rs
       - crates/neuedit/src/html.rs
       - crates/neuedit/src/input_order.rs
       - crates/neuedit/src/linux.rs
@@ -52,6 +56,11 @@ jobs:
       - name: Start
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 -I tools/start_check.py target/debug/neuedit "$RUNNER_TEMP/pictures"
+      - name: App
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python3 -I tools/package-app.py target/debug/neuedit
+          python3 -I tools/app_check.py "target/app/Neu Edit.app" "$RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:

@@ -7,6 +7,7 @@ that means before 1.0.
 ## Unreleased
 
 - On macOS, `Cmd+Q` quits. It asks about the unsaved edits of every window first; if one of them is to stay, nothing closes
+- On macOS, `tools/package-app.py` makes `Neu Edit.app` of a build. Finder starts it and hands it files, and it shares its windows with `neuedit` in a terminal. A window that gets a file comes to the front
 
 ## 0.2.0 - 2026-12-26
 

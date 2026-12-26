@@ -15,7 +15,7 @@ use super::Workspace;
 use super::close::CloseState;
 use super::open::workspaces;
 use crate::document_view::DocumentView;
-use crate::input_order;
+use crate::{front, input_order};
 
 /// How long to wait for a tab on its way to another window, or a window about to go.
 const SETTLING: Duration = Duration::from_secs(3);
@@ -70,12 +70,12 @@ pub async fn confirm_quit(dropped: &mut Dropped, cx: &mut AsyncApp) -> bool {
                     .await;
             }
             Next::Asking(handle) => {
-                let _ = handle.update(cx, |_, window, _| window.activate_window());
+                let _ = handle.update(cx, |_, window, cx| front::raise(window, cx));
                 return false;
             }
             Next::Ask(handle, workspace) => {
                 let asked = handle.update(cx, |_, window, cx| {
-                    window.activate_window();
+                    front::raise(window, cx);
                     workspace.update(cx, |workspace, cx| {
                         let documents = workspace.unsettled(dropped, cx);
                         workspace.ask_to_quit(documents.clone(), window, cx)

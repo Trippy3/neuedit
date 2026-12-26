@@ -22,7 +22,7 @@ use ne_core::instance::{Reply, Request, Stopper};
 use ne_core::told;
 use workspace::Dropped;
 
-use crate::{theme, workspace};
+use crate::{front, theme, workspace};
 
 /// Takes the answer to a request.
 pub type Done = Box<dyn FnOnce(Reply) + Send>;
@@ -61,13 +61,30 @@ pub fn init(jobs: UnboundedSender<Job>, cx: &mut App) {
 
 /// Open `paths`, chosen in the window `into`, there.
 pub fn open_into(into: AnyWindowHandle, paths: Vec<PathBuf>, cx: &App) {
+    send(&cx.global::<Jobs>().0, paths, Some(into));
+}
+
+/// Open a window without a file.
+pub fn open_window(cx: &App) {
+    let _ = cx.global::<Jobs>().0.unbounded_send(Job::Open {
+        request: Request {
+            theme: None,
+            paths: Vec::new(),
+        },
+        into: None,
+        done: None,
+    });
+}
+
+/// Ask for `paths` to be opened, in the window `into` if they were chosen there.
+pub fn send(jobs: &UnboundedSender<Job>, paths: Vec<PathBuf>, into: Option<AnyWindowHandle>) {
     if paths.is_empty() {
         return;
     }
     // An error means that the app is quitting.
-    let _ = cx.global::<Jobs>().0.unbounded_send(Job::Open {
+    let _ = jobs.unbounded_send(Job::Open {
         request: Request { theme: None, paths },
-        into: Some(into),
+        into,
         done: None,
     });
 }
@@ -107,6 +124,7 @@ pub fn run(
                     if let Some(choice) = request.theme {
                         cx.update(|cx| theme::set(choice, cx));
                     }
+                    let from_outside = into.is_none();
                     let opened = if request.paths.is_empty() {
                         workspace::open_blank(cx).await
                     } else {
@@ -119,6 +137,9 @@ pub fn run(
                             Reply::Failed(format!("{error:#}"))
                         }
                     };
+                    if from_outside {
+                        cx.update(|cx| front::come_forward(cx));
+                    }
                     if let Some(done) = done {
                         done(reply);
                     }

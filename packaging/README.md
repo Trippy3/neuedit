@@ -5,6 +5,10 @@
 | The entry in the list of applications | `linux/io.github.Trippy3.neuedit.desktop` |
 | Its icon as PNG files, drawn from `../brand/icon.svg` | `linux/icons/` |
 | License texts that some crates leave out of what they publish, from their repositories | `licenses/` |
+| What macOS is told about the app, and its icon | `macos/Info.plist`, `macos/neuedit.icns` |
+| Draws that icon from `macos/icon.svg`, the mark of `../brand/icon.svg` on Apple's grid | `macos/icns.py` |
+| Makes `Neu Edit.app`, on macOS | `../tools/package-app.py` |
+| Starts that app, hands it files and ends it, the way Finder and the Dock do | `../tools/app_check.py` |
 | Makes the `.deb` | `../tools/package-deb.sh` |
 | Installs or updates, starts and removes it on a clean Ubuntu | `../tools/try-deb.sh` |
 | Does both on GitHub, and drafts releases | `../.github/workflows/release.yml`, [RELEASING.md](../RELEASING.md) |
@@ -13,3 +17,18 @@ The entry names `text/plain` and `text/html`, not `text/markdown`. Ubuntu names 
 application for Markdown, so an entry that did would become it. Neu Edit is still offered
 for Markdown files, as they count as plain text. It starts Neu Edit with `--foreground`: there
 is no terminal to give back, and the desktop keeps the messages in its journal.
+
+## macOS
+
+`Neu Edit.app` holds one program, `Contents/MacOS/neuedit`: Finder starts it, and so can a
+terminal. Nothing puts it on the `PATH`; whoever wants that makes the link:
+
+```sh
+ln -s "/Applications/Neu Edit.app/Contents/MacOS/neuedit" ~/.local/bin/neuedit
+```
+
+`Info.plist` offers Neu Edit for text files as an alternative (`LSHandlerRank`), so it does
+not become the default for any.
+
+The app is signed ad hoc, which macOS on Apple silicon needs to run it at all. That does not
+say who made it.
