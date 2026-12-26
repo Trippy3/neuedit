@@ -63,7 +63,7 @@ These are not run in CI. Build with `cargo build --release` first, and choose by
 
 Neu Edit is developed with the help of AI coding tools, and you may use them too. You are
 responsible for what you submit: read it, understand it and try it before opening a pull
-request.
+request. [AGENTS.md](AGENTS.md) is what they should know about this repository.
 
 ## License
 
