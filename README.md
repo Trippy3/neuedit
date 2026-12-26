@@ -116,6 +116,20 @@ theme = "dark"       # "light" (default) or "dark"
 window = "windows"   # "tabs" (default) or "windows": one window per file
 ```
 
+### Syntax highlighting
+
+The name of a file tells its format, and the source is colored by it. Files of other
+formats, such as `.conf`, stay plain.
+
+| Kind | Formats |
+|---|---|
+| Programs | Rust, Python, JavaScript, TypeScript, JSX, TSX, Go, C, shell |
+| Settings and data | JSON, JSONC, TOML, YAML, INI, `.env` |
+| Others | Markdown, HTML, CSS, Dockerfile, Makefile, diff and patch |
+
+Files over 2 MiB (256 KiB for `.env`, INI and Dockerfile) are shown without colors, and are
+edited and saved as any other. This limit is not for Markdown and HTML.
+
 ## Limits
 
 - UTF-8 only. Other encodings are refused rather than damaged. Byte order marks and line endings are kept as they were.

@@ -87,6 +87,18 @@ neuedit [--light | --dark] [--foreground] [--] [FILE...]
 
 Markdown の閲覧には、編集中の内容がそのまま出ます。HTML の閲覧に出るのは、最後に読み込んだか保存した内容です。編集を反映するには、`Ctrl+S` で保存してください。
 
+### シンタックスハイライト
+
+ファイル名や拡張子から形式を判定し、ソースを色分けして表示します。`.conf` など、表にない形式には色が付きません。
+
+| 種類 | 対応形式 |
+|---|---|
+| プログラム | Rust、Python、JavaScript、TypeScript、JSX、TSX、Go、C、シェル |
+| 設定とデータ | JSON、JSONC、TOML、YAML、INI、`.env` |
+| その他 | Markdown、HTML、CSS、Dockerfile、Makefile、diff と patch |
+
+2 MiB（`.env`、INI、Dockerfile は 256 KiB）を超えるファイルでは、色分けを省きます。編集と保存は通常どおりできます。Markdown と HTML に、この制限はありません。
+
 ### キーボードショートカット
 
 | キー | 動作 |
