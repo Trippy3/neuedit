@@ -16,7 +16,7 @@ neuedit report.html notes.md .env
 
 <img src="docs/images/edit-en.gif" width="1080" alt="A report in HTML is read, switched to its source with Ctrl+E, changed in one number, saved with Ctrl+S, and read again with the new number.">
 
-- **Reads well.** Markdown with tables, code highlighting and a copy button, Mermaid diagrams and local images; HTML with its own styles and scripts.
+- **Reads well.** Markdown with tables, code highlighting and a copy button, Mermaid diagrams and local images; HTML with its own styles and scripts. The source of code and settings files, from Python and Rust to TOML and `.env`, has colors too.
 - **One key to the source.** `Ctrl+E` switches between the rendered view and the source, and scrolls to what you were reading, so there is less to search for.
 - **Made for Japanese.** Text layout and input were built and tested with Japanese, using IBus and fcitx5 with Mozc.
 - **Restricted HTML.** A page's JavaScript runs, but requests to the network are blocked, and it can load only files used for display, such as images and styles, from its own folder and below. External links you click open in your default browser.
@@ -34,7 +34,7 @@ neuedit report.html notes.md .env
 ## Platforms
 
 Linux on X11, or on Wayland through XWayland. Developed on Ubuntu 22.04 with GNOME. The
-code is meant to work on macOS too, but this has not been tried.
+code builds and starts on macOS too, but macOS is not supported yet.
 
 ## Install
 
@@ -115,6 +115,20 @@ Settings are read from `~/.config/neuedit/config.toml`:
 theme = "dark"       # "light" (default) or "dark"
 window = "windows"   # "tabs" (default) or "windows": one window per file
 ```
+
+### Syntax highlighting
+
+The name of a file tells its format, and the source is colored by it. Files of other
+formats, such as `.conf`, stay plain.
+
+| Kind | Formats |
+|---|---|
+| Programs | Rust, Python, JavaScript, TypeScript, JSX, TSX, Go, C, shell |
+| Settings and data | JSON, JSONC, TOML, YAML, INI, `.env` |
+| Others | Markdown, HTML, CSS, Dockerfile, Makefile, diff and patch |
+
+Files over 2 MiB (256 KiB for `.env`, INI and Dockerfile) are shown without colors, and are
+edited and saved as any other. This limit is not for Markdown and HTML.
 
 ## Limits
 

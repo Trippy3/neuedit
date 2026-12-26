@@ -16,7 +16,7 @@ neuedit report.html notes.md .env
 
 ## 特徴
 
-- **そのまま読める：** Markdown は表、コードの色分けとコピーボタン、Mermaid の図、手元の画像まで表示します。HTML はページ自身のスタイルとスクリプトで表示します
+- **そのまま読める：** Markdown は表、コードの色分けとコピーボタン、Mermaid の図、手元の画像まで表示します。HTML はページ自身のスタイルとスクリプトで表示します。Python や Rust、TOML、`.env` など、コードと設定ファイルのソースにも色が付きます
 - **日本語を前提に作成：** 日本語の表示と入力を、IBus と fcitx5 の Mozc で試験しています
 - **HTML の通信を制限：** ページの JavaScript を動かしながら、外部への通信を止めます。読み込める手元のファイルは、同じフォルダー以下にある画像やスタイルなど、表示に使う種類だけです。クリックした外部リンクは、既定のブラウザーで開きます
 - **エージェントの書き換えに追従：** ファイルが変わると自動で読み直します。未保存の編集があれば残し、上書きする前に確認します
@@ -31,7 +31,7 @@ neuedit report.html notes.md .env
 
 ## 対応環境
 
-Linux の X11 と、Wayland 上の XWayland で動きます。開発には Ubuntu 22.04 の GNOME を使っています。macOS でも動くように書いていますが、まだ試していません。
+Linux の X11 と、Wayland 上の XWayland で動きます。開発には Ubuntu 22.04 の GNOME を使っています。macOS でもビルドと起動はできますが、まだ対応していません。
 
 ## インストール
 
@@ -86,6 +86,18 @@ neuedit [--light | --dark] [--foreground] [--] [FILE...]
 気になるところで `Ctrl+E` を押すと、読んでいた箇所の近くにソースが開きます。書き直したら、同じキーで元の表示に戻れます。
 
 Markdown の閲覧には、編集中の内容がそのまま出ます。HTML の閲覧に出るのは、最後に読み込んだか保存した内容です。編集を反映するには、`Ctrl+S` で保存してください。
+
+### シンタックスハイライト
+
+ファイル名や拡張子から形式を判定し、ソースを色分けして表示します。`.conf` など、表にない形式には色が付きません。
+
+| 種類 | 対応形式 |
+|---|---|
+| プログラム | Rust、Python、JavaScript、TypeScript、JSX、TSX、Go、C、シェル |
+| 設定とデータ | JSON、JSONC、TOML、YAML、INI、`.env` |
+| その他 | Markdown、HTML、CSS、Dockerfile、Makefile、diff と patch |
+
+2 MiB（`.env`、INI、Dockerfile は 256 KiB）を超えるファイルでは、色分けを省きます。編集と保存は通常どおりできます。Markdown と HTML に、この制限はありません。
 
 ### キーボードショートカット
 
