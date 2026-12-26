@@ -29,7 +29,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_kit::*;
 use ne_core::config::ThemeChoice;
 use ne_core::launch::{self, Caller};
 use ne_core::{cli, config, instance, told};
@@ -99,7 +98,7 @@ fn main() -> ExitCode {
     let theme_choice = args.theme.unwrap_or(config.theme);
 
     #[cfg(target_os = "linux")]
-    let app = gpui_kit::platform::linux(WindowingModes::X11);
+    let app = gpui_kit::platform::linux(gpui_kit::WindowingModes::X11);
     #[cfg(not(target_os = "linux"))]
     let app = gpui_kit::application();
 
