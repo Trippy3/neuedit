@@ -7,7 +7,7 @@ that means before 1.0.
 ## Unreleased
 
 - Colors in the source of code and settings files, by their names: Rust, Python, JavaScript, TypeScript, JSX and TSX, Go, C, shell, CSS, JSON and JSONC, TOML, YAML, INI, `.env`, Dockerfile, Makefile, and diffs. Files whose format the name does not tell, such as `.conf`, stay plain
-- The colors of Solarized Light for code are darker, and comments can be read as easily as the text
+- The colors of Solarized Light for code are darker, and comments can be read as easily as the text. Comments are upright in both themes, and keys have a color of their own
 
 ## 0.1.0 - 2026-12-26
 
