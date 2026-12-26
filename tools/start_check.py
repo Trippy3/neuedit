@@ -5,8 +5,9 @@ cannot run on.
     python3 -I tools/start_check.py NEUEDIT [PICTURES]
 
 Shows Markdown, a source file and HTML, each in a process of its own, then has one `neuedit`
-hand a file to another. On macOS the screen goes to the folder PICTURES after each. Takes no
-keyboard, but opens windows on the display it is run on.
+hand a file to another. On macOS the screen goes to the folder PICTURES after each: whether
+what is shown is right is for someone to see there. A picture that cannot be taken is warned
+of, and fails nothing. Takes no keyboard, but opens windows on the display it is run on.
 """
 
 import os
@@ -31,9 +32,21 @@ PATIENCE = 60
 
 
 def picture(folder: Path | None, name: str) -> None:
-    if folder and platform.system() == "Darwin":
-        time.sleep(2)
-        subprocess.run(["screencapture", "-x", str(folder / f"{name}.png")], check=False, timeout=30)
+    if not folder or platform.system() != "Darwin":
+        return
+    time.sleep(2)
+    file = folder / f"{name}.png"
+    file.unlink(missing_ok=True)
+    try:
+        done = subprocess.run(["screencapture", "-x", file], capture_output=True, text=True, timeout=30)
+        wrong = done.stderr.strip() or f"screencapture ended with {done.returncode}"
+        taken = done.returncode == 0 and file.is_file() and file.stat().st_size > 0
+    except (OSError, subprocess.TimeoutExpired) as error:
+        wrong, taken = str(error), False
+    if not taken:
+        # GitHub shows a line that starts this way with the run, not only in its log.
+        start = "::warning::" if os.environ.get("GITHUB_ACTIONS") else "WARN  "
+        print(f"{start}no picture of {name}: {' '.join(wrong.split())}", flush=True)
 
 
 def shown(neuedit: Path, file: Path, env: dict[str, str], pictures: Path | None) -> str | None:

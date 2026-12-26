@@ -14,11 +14,15 @@ on:
       - rust-toolchain.toml
       - crates/ne-core/src/instance/**
       - crates/ne-core/src/launch.rs
+      - crates/neuedit/src/document_view/page_window.rs
       - crates/neuedit/src/fonts.rs
       - crates/neuedit/src/html.rs
       - crates/neuedit/src/input_order.rs
       - crates/neuedit/src/linux.rs
       - crates/neuedit/src/main.rs
+      - crates/neuedit/src/theme.rs
+      - crates/neuedit/src/workspace/blank.rs
+      - crates/neuedit/src/workspace/controls.rs
 
 permissions:
   contents: read
