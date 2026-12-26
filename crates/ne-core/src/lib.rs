@@ -17,6 +17,7 @@ pub mod outside;
 pub mod serve;
 pub mod shortcut;
 pub mod status;
+pub mod syntax;
 pub mod tabs;
 pub mod told;
 pub mod unsaved;

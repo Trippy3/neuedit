@@ -18,6 +18,7 @@ mod opener;
 mod page_canvas;
 mod page_spot;
 mod prompt;
+mod syntax_colors;
 mod theme;
 mod timing;
 mod workspace;

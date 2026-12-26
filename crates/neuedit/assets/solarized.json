@@ -72,62 +72,60 @@
         "warning": "#B58900",
         "syntax": {
           "attribute": {
-            "color": "#B58900"
+            "color": "#8B6900"
           },
           "boolean": {
-            "color": "#CB4B16"
+            "color": "#BF4715"
           },
           "comment": {
-            "color": "#93A1A1",
-            "font_style": "italic"
+            "color": "#777061"
           },
           "comment.doc": {
-            "color": "#93A1A1",
-            "font_style": "italic"
+            "color": "#777061"
           },
           "constant": {
-            "color": "#268BD2"
+            "color": "#1F73AE"
           },
           "constructor": {
-            "color": "#859900"
+            "color": "#667500"
           },
           "embedded": {
-            "color": "#2AA198"
+            "color": "#207A73"
           },
           "function": {
-            "color": "#268BD2"
+            "color": "#1F73AE"
           },
           "keyword": {
-            "color": "#DC322F"
+            "color": "#D42724"
           },
           "link_text": {
-            "color": "#268BD2",
+            "color": "#1F73AE",
             "font_style": "underline"
           },
           "link_uri": {
-            "color": "#2AA198",
+            "color": "#207A73",
             "font_style": "italic"
           },
           "number": {
-            "color": "#D33682"
+            "color": "#C92C78"
           },
           "string": {
-            "color": "#859900"
+            "color": "#667500"
           },
           "string.escape": {
-            "color": "#2AA198"
+            "color": "#207A73"
           },
           "string.regex": {
-            "color": "#D33682"
+            "color": "#C92C78"
           },
           "string.special": {
-            "color": "#B58900"
+            "color": "#8B6900"
           },
           "string.special.symbol": {
-            "color": "#B58900"
+            "color": "#8B6900"
           },
           "tag": {
-            "color": "#268BD2"
+            "color": "#1F73AE"
           },
           "text.literal": {
             "color": "#586E75"
@@ -137,13 +135,19 @@
             "font_weight": 600
           },
           "type": {
-            "color": "#2AA198"
+            "color": "#207A73"
           },
-          "property": {
+          "operator": {
             "color": "#586E75"
           },
+          "punctuation": {
+            "color": "#586E75"
+          },
+          "property": {
+            "color": "#207A73"
+          },
           "variable.special": {
-            "color": "#DC322F"
+            "color": "#D42724"
           }
         }
       }
@@ -226,12 +230,10 @@
             "color": "#e8743b"
           },
           "comment": {
-            "color": "#839496",
-            "font_style": "italic"
+            "color": "#839496"
           },
           "comment.doc": {
-            "color": "#839496",
-            "font_style": "italic"
+            "color": "#839496"
           },
           "constant": {
             "color": "#4aa3df"
@@ -287,8 +289,14 @@
           "type": {
             "color": "#2aa198"
           },
+          "operator": {
+            "color": "#fdf6e3"
+          },
+          "punctuation": {
+            "color": "#fdf6e3"
+          },
           "property": {
-            "color": "#93a1a1"
+            "color": "#2aa198"
           },
           "variable.special": {
             "color": "#ef6a66"

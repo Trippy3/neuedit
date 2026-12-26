@@ -17,6 +17,9 @@ use ne_core::kind::{FileKind, Mode};
 use ne_core::status;
 
 use super::DocumentView;
+use crate::syntax_colors::SyntaxColors;
+
+const COLORS_LEFT_OUT: &str = "大きなファイルのため色付けを省略";
 
 /// The editor's selection as the status line last said it, kept while the selection and
 /// the text stay the same.
@@ -58,6 +61,9 @@ impl DocumentView {
                         })
                     };
                     items.extend(label);
+                    if self.colors.is_some_and(SyntaxColors::left_out) {
+                        items.push(COLORS_LEFT_OUT.to_string());
+                    }
                     let position = editor.cursor_position();
                     items.push(status::position_label(
                         position.line as usize + 1,

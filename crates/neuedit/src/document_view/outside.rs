@@ -303,13 +303,17 @@ impl DocumentView {
     /// and column and the views where they were scrolled to.
     fn show_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = &self.editor {
-            editor.update(cx, |editor, cx| {
+            let colors = self.colors;
+            self.colors = editor.update(cx, |editor, cx| {
+                // First, so that a text that is now too large is not parsed.
+                let colors = colors.map(|colors| colors.resized(text.len(), editor, cx));
                 let old = editor.value();
                 let cursor = outside::carry(&old, editor.cursor(), &text);
                 let scroll = editor.scroll_offset();
                 editor.set_value(text.clone(), window, cx);
                 editor.set_selected_range(cursor..cursor, cx);
                 editor.set_scroll_offset(scroll, cx);
+                colors
             });
             // Setting the value sends no change event.
             self.text_changed();

@@ -11,7 +11,7 @@ with XTest only while Neu Edit's window is the active one, so a focus mix-up sto
 the run instead of typing into another application. The app runs without an input
 method (XMODIFIERS=@im=none) so keys arrive as typed.
 """
-import ctypes, fcntl, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time
+import ctypes, fcntl, json, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -876,7 +876,7 @@ def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
-        copying_code, folder_pane, giving_the_terminal_back)}
+        copying_code, folder_pane, giving_the_terminal_back, syntax_colors)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -1806,6 +1806,85 @@ def copying_code(d, work):
                              f"{out.read_text()!r}, button changed: {copied != before}"))
         app.stop()
         wait_for(lambda: not window_titles())
+    return results
+
+
+def syntax_colors(d, work):
+    """Source files have the theme's colors, which follow typing, other programs and the theme."""
+    results = []
+    themes = json.loads((Path(__file__).resolve().parent.parent / "crates/neuedit/assets/solarized.json").read_text())
+    light, dark = ({name: int(style["color"][1:7], 16) for name, style in theme["highlight"]["syntax"].items()}
+                   for theme in themes["themes"])
+
+    def shown(app, theme):
+        """Which of the theme's colors for syntax the first lines show. The middle of a stroke
+        has the very color, so some of its pixels do."""
+        seen = [color for y in range(36, 130) for color in app.row(y, 50, 600)]
+        return {name for name in ("comment", "function", "keyword", "number", "property", "string")
+                if seen.count(theme[name]) >= 3}
+
+    def expect(name, app, theme, wanted):
+        wait_for(lambda: shown(app, theme) == wanted, 3)
+        results.append(check(name, shown(app, theme) == wanted, f"{shown(app, theme)} for {wanted}"))
+
+    # Read by ne-core. An apostrophe in a value is no open quote.
+    env = work / "colors.env"
+    env.write_text("NAME=it's here\n\n\nexport A=1\n# 接続先\n")
+    app = App(d, env)
+    expect("a .env file has colors", app, light, {"comment", "keyword", "property", "string"})
+    app.keys("Control_L", "Shift_L", "t")
+    expect("they follow the theme", app, dark, {"comment", "keyword", "property", "string"})
+    app.keys("Control_L", "Shift_L", "t")
+    app.keys("Control_L", "Home")
+    app.keys("Shift_L", "3")
+    app.keys("Down"), app.keys("Down"), app.keys("Down"), app.keys("Home")
+    app.keys("Shift_L", "3")
+    expect("they follow what is typed", app, light, {"comment"})
+    app.keys("Control_L", "s")
+    results.append(check("a file with colors is saved as typed",
+                         wait_for(lambda: env.read_text() == "#NAME=it's here\n\n\n#export A=1\n# 接続先\n"),
+                         repr(env.read_text())))
+    env.write_text("NAME='two\nlines'\n")
+    expect("they follow changes by other programs", app, light, {"property", "string"})
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    # Read by a grammar.
+    source = work / "colors.py"
+    source.write_text("# 集計\ndef total(x):\n    return x + 45\n")
+    app = App(d, source)
+    expect("a Python file has colors", app, light, {"comment", "function", "keyword", "number"})
+
+    # Over 2 MB there are none, and all else is as before.
+    small = source.read_text()
+    source.write_text(small + "# 1 行\n" * (2 * 1024 * 1024 // len("# 1 行\n".encode())))
+    expect("a file that grows too large loses its colors", app, light, set())
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    app.keys("Control_L", "s")
+    results.append(check("a file too large for colors is edited and saved",
+                         wait_for(lambda: source.read_text().startswith("x# 集計\ndef total")),
+                         repr(source.read_text()[:20])))
+    source.write_text(small)
+    expect("a file that is small again has colors again", app, light,
+           {"comment", "function", "keyword", "number"})
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    settings = work / "colors.json"
+    settings.write_text('{\n  "name": "ここ",\n  "count": 45\n}\n')
+    app = App(d, settings)
+    expect("the keys of a JSON file have a color of their own", app, light, {"number", "property", "string"})
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    # The same text by a name that tells no format.
+    plain = work / "colors.conf"
+    plain.write_text("# 集計\nNAME=\"here\"\nexport A=1\n")
+    app = App(d, plain)
+    expect("a file of an unknown format has none", app, light, set())
+    app.stop()
+    wait_for(lambda: not window_titles())
     return results
 
 
