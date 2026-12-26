@@ -6,6 +6,8 @@ that means before 1.0.
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-26
+
 The first version.
 
 - Markdown as rendered, set for Japanese text: tables, code with highlighting and a copy button, Mermaid diagrams and local images
