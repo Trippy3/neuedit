@@ -28,6 +28,10 @@ codesign --display --verbose=2 "$app" 2>&1 | grep '^Signature=adhoc$' > /dev/nul
 [ -s "$app/Contents/Resources/LICENSES.txt" ] || fail "no licenses"
 version=$("$app/Contents/MacOS/neuedit" --version | cut -d' ' -f2)
 [ "$(basename "$dmg")" = "NeuEdit-$version-macos-arm64.dmg" ] || fail "named for another version than $version"
+told() { plutil -extract "$1" raw "$app/Contents/Info.plist"; }
+[ "$(told CFBundleIdentifier)" = io.github.Trippy3.neuedit ] || fail "a copy to try, not what people install"
+[ "$(told CFBundleShortVersionString)" = "${version%%-*}" ] || fail "the version in Info.plist"
+echo "      $version, build $(told CFBundleVersion), commit $(told NeuEditGitRevision)"
 # Only the system's own libraries: nothing that has to be installed first.
 if otool -L "$app/Contents/MacOS/neuedit" | tail -n +2 | grep -vE '^[[:space:]]+(/System/Library/|/usr/lib/)'; then
     fail "needs libraries that macOS does not have"

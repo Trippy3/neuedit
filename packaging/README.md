@@ -10,7 +10,7 @@
 | The same with a DEV badge, for the copy that is tried beside it ([docs/macos.md](../docs/macos.md)) | `macos/icon-dev.svg`, `macos/neuedit-dev.icns` |
 | Makes `Neu Edit.app`, on macOS | `../tools/package-app.py` |
 | Starts that app, hands it files and ends it, the way Finder and the Dock do | `../tools/app_check.py` |
-| Makes the disk image that people install it from, on macOS | `../tools/package-dmg.sh` |
+| Makes the disk image that people install it from, on macOS, and an archive of the sources that some licenses ask for | `../tools/package-dmg.sh` |
 | What the window of that image shows, and what draws it | `macos/dmg.svg`, `macos/dmg.py` |
 | Checks what is in the image, and uses the app from it | `../tools/try-dmg.sh` |
 | Makes the `.deb` | `../tools/package-deb.sh` |
@@ -25,11 +25,8 @@ is no terminal to give back, and the desktop keeps the messages in its journal.
 ## macOS
 
 `Neu Edit.app` holds one program, `Contents/MacOS/neuedit`: Finder starts it, and so can a
-terminal. Nothing puts it on the `PATH`; whoever wants that makes the link:
-
-```sh
-ln -s "/Applications/Neu Edit.app/Contents/MacOS/neuedit" ~/.local/bin/neuedit
-```
+terminal. Nothing puts it on the `PATH`; whoever wants that makes a link,
+as [README.md](../README.md) says.
 
 `Info.plist` offers Neu Edit for text files as an alternative (`LSHandlerRank`), so it does
 not become the default for any.

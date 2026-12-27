@@ -15,8 +15,8 @@ means, so this is Neu Edit's own rule:
 | y in 0.y.z | Anything new or different. What breaks something comes first in the changelog |
 
 What counts as breaking: the command's arguments and exit codes, the names and meaning of
-the settings in `config.toml`, how files are read and saved, and the systems the package is
-tested on (Ubuntu 22.04 and 24.04, amd64). 1.0.0 is for when these can be kept.
+the settings in `config.toml`, how files are read and saved, and the systems the packages
+are tested on (Ubuntu 22.04 and 24.04 on amd64, macOS 15 and later on Apple silicon). 1.0.0 is for when these can be kept.
 
 Candidates are `0.2.0-rc.1`, `0.2.0-rc.2` and so on. The first release needs one, and so
 does any that changes how the package is made or installed. Others may do without.
