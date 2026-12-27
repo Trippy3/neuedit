@@ -135,7 +135,7 @@ class Check:
 
     def titles(self) -> list[str]:
         """The titles of its windows, each empty if this process may not see them."""
-        source = ("ObjC.import('CoreGraphics'); JSON.stringify(ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(0, 0))"
+        source = ("ObjC.import('CoreGraphics'); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0)))"
                   f".filter(w => w.kCGWindowOwnerName == '{self.name}' && w.kCGWindowLayer == 0).map(w => w.kCGWindowName || ''))")
         return json.loads(script(source))
 
