@@ -16,6 +16,7 @@ and is not a success. Ends with 0 if everything was tried and is right, 1 if som
 wrong, and 3 if nothing is wrong but not everything was tried.
 """
 
+import ctypes
 import json
 import os
 import plistlib
@@ -28,6 +29,8 @@ import time
 from pathlib import Path
 
 PATIENCE = 60
+# How often to open and close files, to see whether memory keeps growing.
+ROUNDS = int(os.environ.get("NE_ROUNDS", "8"))
 
 # All there is to try. What is not told in the end was not tried, whatever the reason.
 STARTING = [
@@ -117,6 +120,15 @@ def wait_for(condition, seconds: float = 15) -> bool:
             return True
         time.sleep(0.2)
     return bool(condition())
+
+
+def footprint(pid: int) -> int:
+    """The memory that macOS counts as the process's own, in bytes. What `ps` tells also has
+    what was given back and not taken yet. From `rusage_info_v0` of <sys/resource.h>."""
+    told = (ctypes.c_uint64 * 32)()
+    if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(pid, 0, told):
+        raise OSError(f"no footprint of {pid}")
+    return told[9]
 
 
 def script(source: str) -> str:
@@ -398,9 +410,10 @@ class Check:
 
     def memory(self) -> str:
         """What it uses, and the processes that draw HTML pages, of any app."""
-        used = run("ps", "-o", "rss=", "-p", self.running()[0]).stdout.strip()
+        pid = self.running()[0]
+        used = run("ps", "-o", "rss=", "-p", pid).stdout.strip()
         pages = run("pgrep", "-f", "com.apple.WebKit.WebContent").stdout.split()
-        return f"{int(used) // 1024} MB, {len(pages)} page processes"
+        return f"{footprint(int(pid)) >> 20} MB ({int(used) >> 10} resident), {len(pages)} page processes"
 
     def staying(self) -> None:
         """Without a window, the app stays and opens new ones."""
@@ -435,7 +448,7 @@ class Check:
         self.told("the terminal's files get a new window, in front", done.returncode == 0 and self.running() == pid
                   and wait_for(lambda: len(self.titles()) == 1) and self.comes_forward(), f"{done.returncode} {done.stderr}")
         # What closed windows leave behind would grow with each round.
-        for turn in range(1, 9):
+        for turn in range(1, ROUNDS + 1):
             if turn > 1:
                 run(self.cli, big, page, env=self.env, stdin=subprocess.DEVNULL)
                 wait_for(self.titles)

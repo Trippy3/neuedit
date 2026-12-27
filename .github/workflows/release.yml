@@ -209,6 +209,8 @@ jobs:
       - name: Look at it as someone who installs from it
         env:
           SUMS: ${{ needs.dmg.outputs.sums }}
+          # On macOS 26 memory still grew after eight rounds.
+          NE_ROUNDS: ${{ matrix.macos == '26' && 16 || 8 }}
         run: |
           (cd dmg && echo "$SUMS  SHA256SUMS" | shasum -a 256 --check - && shasum -a 256 --check --strict SHA256SUMS)
           tools/try-dmg.sh dmg/*.dmg "$RUNNER_TEMP/pictures"
