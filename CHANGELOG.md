@@ -6,6 +6,8 @@ that means before 1.0.
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-27
+
 - Neu Edit runs on macOS 15 and later, on Macs with Apple silicon. It comes as a disk image, not notarized by Apple: [README.md](README.md) says how to allow it the first time
 - On macOS, Finder and the Dock open files in the same windows as `neuedit` in a terminal, and a window that gets a file comes to the front. Neu Edit is offered for text files without becoming their default
 - On macOS, quitting with `⌘Q`, from the Dock or by logging out asks about the unsaved edits of every window first. If one of them is to stay, nothing closes. If it could not ask, Neu Edit would not start
