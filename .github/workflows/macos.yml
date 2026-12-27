@@ -112,6 +112,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # The build number counts the commits.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
         run: cargo build --release -p neuedit --locked
@@ -122,13 +123,20 @@ jobs:
           python3 -I tools/package-app.py --dev "$commit"
           # Keeps the bundle and who may run what.
           ditto -c -k --keepParent "target/app/Neu Edit Dev.app" "$RUNNER_TEMP/NeuEdit-Dev-$version-$commit-macos-arm64.zip"
+      # 3 means that nothing is wrong, but that macOS did not let everything be tried. The run
+      # says so and is no success; the build can still be had.
       - name: Check what was packed
+        id: check
         run: |
           mkdir "$RUNNER_TEMP/unpacked"
           ditto -x -k "$RUNNER_TEMP"/NeuEdit-Dev-*.zip "$RUNNER_TEMP/unpacked"
           codesign --verify --strict --verbose=2 "$RUNNER_TEMP/unpacked/Neu Edit Dev.app"
-          python3 -I tools/app_check.py "$RUNNER_TEMP/unpacked/Neu Edit Dev.app" "$RUNNER_TEMP/pictures"
+          code=0
+          python3 -I tools/app_check.py "$RUNNER_TEMP/unpacked/Neu Edit Dev.app" "$RUNNER_TEMP/pictures" || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && (steps.check.outputs.code == '0' || steps.check.outputs.code == '3') }}
         with:
           path: ${{ runner.temp }}/NeuEdit-Dev-*.zip
           archive: false

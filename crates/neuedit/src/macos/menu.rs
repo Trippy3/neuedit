@@ -4,8 +4,8 @@
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, Search, SelectAll, Undo};
 use gpui_kit::*;
 use objc2::MainThreadMarker;
-use objc2_app_kit::NSApplication;
-use objc2_foundation::NSString;
+use objc2_app_kit::{NSAboutPanelOptionVersion, NSApplication};
+use objc2_foundation::{NSBundle, NSDictionary, NSString};
 
 use crate::actions::{
     CloseTab, MoveToNewWindow, NextTab, OpenFiles, PreviousTab, Quit, Save, ToggleFolders,
@@ -31,10 +31,22 @@ pub fn init(cx: &mut App) {
     name_windows_menu();
 }
 
-/// macOS shows the name, icon, version and copyright of the app itself.
+/// macOS shows the name, icon, version and copyright of the app itself. A copy to try shows
+/// its commit in place of the build number (`tools/package-app.py`).
 fn show_about() {
-    if let Some(main) = MainThreadMarker::new() {
-        NSApplication::sharedApplication(main).orderFrontStandardAboutPanel(None);
+    let Some(main) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(main);
+    let commit = NSBundle::mainBundle()
+        .objectForInfoDictionaryKey(&NSString::from_str("NeuEditGitRevision"));
+    match commit {
+        // SAFETY: The option takes a string, which `package-app.py` writes there.
+        Some(commit) => unsafe {
+            let options = NSDictionary::from_slices(&[NSAboutPanelOptionVersion], &[&*commit]);
+            app.orderFrontStandardAboutPanelWithOptions(&options);
+        },
+        None => app.orderFrontStandardAboutPanel(None),
     }
 }
 

@@ -6,9 +6,8 @@
 NEUEDIT is the program, `target/release/neuedit` by default, which has to be built. With
 `--dev` it becomes `Neu Edit Dev.app`, to try beside the real one: with an identifier,
 settings and a running instance of its own (`ne_core::edition`), and offered for no files.
-COMMIT is shown as its build in "About". The app
-is signed for this computer only ("ad hoc", without a certificate): on another one, macOS
-refuses it unless the user allows it.
+COMMIT is shown in "About". The app is signed for this computer only ("ad hoc", without a
+certificate): on another one, macOS refuses it unless the user allows it.
 """
 
 import platform
@@ -19,6 +18,16 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def build_number() -> str:
+    """How many commits led here. macOS takes only numbers and periods for a build."""
+    def git(*command: str) -> str:
+        return subprocess.run(["git", *command], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+
+    if git("rev-parse", "--is-shallow-repository") != "false":
+        sys.exit("the history is cut short, so its commits cannot be counted: git fetch --unshallow")
+    return git("rev-list", "--count", "HEAD")
 
 
 def main() -> None:
@@ -42,7 +51,8 @@ def main() -> None:
         info["CFBundleName"] = info["CFBundleDisplayName"] = "Neu Edit Dev"
         info["CFBundleIdentifier"] += ".dev"
         info["CFBundleExecutable"] = info["CFBundleIconFile"] = "neuedit-dev"
-        info["CFBundleVersion"] = commit
+        info["CFBundleVersion"] = build_number()
+        info["NeuEditGitRevision"] = commit
         del info["CFBundleDocumentTypes"]
 
     app = ROOT / f"target/app/{info['CFBundleName']}.app"

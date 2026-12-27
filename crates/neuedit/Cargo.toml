@@ -52,6 +52,7 @@ wry = "0.57.3"
 # Same as GPUI's.
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSAlert",
     "NSApplication",
     "NSMenu",
     "NSMenuItem",
@@ -59,7 +60,11 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSView",
     "NSWindow",
 ] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "NSBundle",
+    "NSDictionary",
+    "NSString",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Patched (vendor/README.md). `input_order` calls what only the patched copy has, so a

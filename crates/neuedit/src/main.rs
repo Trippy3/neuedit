@@ -75,6 +75,16 @@ fn main() -> ExitCode {
         theme: args.theme,
         paths: files,
     };
+    let (jobs, queue) = opener::queue();
+    #[cfg(target_os = "macos")]
+    if !macos::init_quit(jobs.clone()) {
+        // Ended from the Dock, it would lose unsaved edits without a word.
+        let message = "終了するときに未保存の編集を確認できないため、Neu Edit を起動できません。";
+        if as_app {
+            macos::alert(message);
+        }
+        caller.end(1, message);
+    }
     let mut primary = None;
     // The files of an app come once it runs.
     if !as_app {
@@ -99,11 +109,6 @@ fn main() -> ExitCode {
     let app = gpui_kit::application();
     let app = app.with_assets(assets::AppAssets);
 
-    let (jobs, queue) = opener::queue();
-    #[cfg(target_os = "macos")]
-    if !macos::init_quit(jobs.clone()) {
-        eprintln!("Dock やログアウトからの終了時に、未保存の編集を確認できません。");
-    }
     let incoming = Rc::new(RefCell::new(Incoming::Early(Vec::new())));
     let received = incoming.clone();
     app.on_open_urls(move |urls| {

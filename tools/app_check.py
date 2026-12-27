@@ -7,6 +7,10 @@ ended by it.
 Run it where nobody works: it opens windows and brings apps to the front. The files are opened
 the way Finder does it (`open -a`), and the app is asked to end the way the Dock does it. The
 screen goes to the folder PICTURES, for someone to look at the menu bar and the Dock.
+
+Keys and menus need a permission of macOS. What could not be tried without it is told as SKIP
+and is not a success. Ends with 0 if everything was tried and is right, 1 if something is
+wrong, and 3 if nothing is wrong but not everything was tried.
 """
 
 import json
@@ -20,6 +24,59 @@ import time
 from pathlib import Path
 
 PATIENCE = 60
+
+# All there is to try. What is not told in the end was not tried, whatever the reason.
+STARTING = [
+    "macOS starts it with two files, in front",
+    "it is one process",
+    "the files are read",
+    "a file from Finder comes to it, in front",
+    "a file from the terminal, by a link, comes to it, in front",
+    "asked to end without unsaved edits, it ends",
+    "the terminal starts the same app",
+    "Finder's files go to the one the terminal started",
+    "that one ends when asked",
+    "without a file, it opens a window",
+    "with a blank window, it ends when asked",
+]
+REFUSING = [
+    "from the terminal, it does not start if it could not ask about unsaved edits",
+    "from Finder, it opens no file if it could not ask about unsaved edits",
+]
+MENUS = [
+    "the menu bar is its own",
+    "a file can be saved from the menu",
+    "the windows are listed",
+    "asked to end with unsaved edits, it stays",
+    "asked again and again, it stays",
+    "the edit is still there after cancelling, and is saved",
+    "the menu ends it",
+]
+QUITTING = [
+    "with two windows, cancelling at the last keeps both",
+    "the edit that was to be dropped is still there",
+    "saving on the way out saves, and ends it",
+]
+STAYING = [
+    "it stays when its last window closes",
+    "without a window, nothing can be saved",
+    "without a window, a file can be opened",
+    "without a window, it can be ended",
+    "the Dock brings a window",
+    "the terminal's files get a new window, in front",
+    "Cmd+Q ends it without a window",
+]
+PLANNED = STARTING + REFUSING + MENUS + QUITTING + STAYING
+# What macOS answers to a process without the permission: for keys, for looking into another
+# app, and for telling System Events anything.
+REFUSED = ("not allowed assistive access", "(1002)", "(-25211)", "(-1743)")
+
+RETURN, TAB, CANCEL = "key code 36", "key code 48", "key code 53"
+OTHER_WINDOW = "key code 50 using command down"  # The key above Tab: Cmd+`.
+
+
+class NotAllowed(Exception):
+    """macOS does not let this process use keys and menus."""
 
 
 def run(*command: object, **more) -> subprocess.CompletedProcess:
@@ -52,7 +109,7 @@ class Check:
         self.folder = Path(tempfile.mkdtemp(prefix="ne-", dir="/tmp")).resolve()
         self.log = self.folder / "marks.log"
         self.env = dict(os.environ, NE_INSTANCE_DIR=str(self.folder / "i"), NE_TIMING="1")
-        self.results: list[bool] = []
+        self.results: dict[str, bool] = {}
 
     def file(self, name: str, text: str = "# 見出し\n\n本文\n") -> Path:
         path = self.folder / name
@@ -61,7 +118,9 @@ class Check:
 
     def told(self, name: str, ok: bool, detail: object = "") -> None:
         print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail and not ok else ""), flush=True)
-        self.results.append(ok)
+        if name not in PLANNED or name in self.results:
+            raise RuntimeError(f"not planned, or told twice: {name}")
+        self.results[name] = ok
 
     def running(self) -> list[int]:
         """The processes macOS knows as this app."""
@@ -80,9 +139,9 @@ class Check:
                   f".filter(w => w.kCGWindowOwnerName == '{self.name}' && w.kCGWindowLayer == 0).map(w => w.kCGWindowName || ''))")
         return json.loads(script(source))
 
-    def open(self, *files: Path) -> None:
+    def open(self, *files: Path, more: tuple[str, ...] = ()) -> None:
         done = run("open", "-a", self.app, "--stdout", self.log, "--env", f"NE_INSTANCE_DIR={self.folder / 'i'}",
-                   "--env", "NE_TIMING=1", *files)
+                   "--env", "NE_TIMING=1", *more, *files)
         if done.returncode:
             raise RuntimeError(f"open: {done.stderr.strip()}")
 
@@ -90,18 +149,27 @@ class Check:
         run("open", "-a", "Finder")
         wait_for(lambda: self.in_front() == "com.apple.finder")
 
-    def quit(self) -> bool:
+    def quit(self, seconds: float = 8) -> bool:
         """As the Dock and logging out do it. Returns whether the app has ended."""
         script(f"$.NSRunningApplication.runningApplicationsWithBundleIdentifier('{self.id}').js.forEach(a => a.terminate)")
-        return wait_for(lambda: not self.running(), 8)
+        return wait_for(lambda: not self.running(), seconds)
+
+    def kill(self) -> None:
+        """Whatever is left of it, so that the next check starts anew."""
+        for pid in self.running():
+            os.kill(pid, 9)
+        wait_for(lambda: not self.running(), 8)
 
     def tell(self, source: str) -> str | None:
-        """Use the app like a person, by keys and menus. None if macOS does not let this
-        process do that: it takes a permission that GitHub's Macs have."""
+        """Use the app like a person, by keys and menus. None if that did not work, such as
+        for a menu that is not there."""
         done = run("osascript", "-e", 'tell application "System Events" to tell (first process whose '
                    f'bundle identifier is "{self.id}")', "-e", source, "-e", "end tell")
         if done.returncode:
-            print(f"::warning::not allowed, or not there: {source!r}: {done.stderr.strip()}", flush=True)
+            wrong = done.stderr.strip()
+            if any(sign in wrong for sign in REFUSED):
+                raise NotAllowed(wrong)
+            print(f"      did not work: {source!r}: {wrong}", flush=True)
             return None
         return done.stdout.strip()
 
@@ -112,7 +180,7 @@ class Check:
             if done.returncode:
                 print(f"::warning::no picture of {name}: {done.stderr.strip()}", flush=True)
 
-    def all(self) -> None:
+    def starting(self) -> None:
         a, b, c = self.file("見本 (1).md"), self.file("b.toml", "a = 1\n"), self.file("c.md")
         self.open(a, b)
         self.told("macOS starts it with two files, in front", self.comes_forward(), self.in_front())
@@ -146,13 +214,28 @@ class Check:
         self.open(c)
         self.told("Finder's files go to the one the terminal started", self.comes_forward() and self.running() == second,
                   f"{second} {self.running()}")
-        self.told("and it ends when asked", self.quit(), self.running())
+        self.told("that one ends when asked", self.quit(), self.running())
 
         self.open()
         self.told("without a file, it opens a window", self.comes_forward() and len(self.running()) == 1, self.running())
         self.picture("blank")
-        self.told("and ends when asked", self.quit(), self.running())
+        self.told("with a blank window, it ends when asked", self.quit(), self.running())
 
+    def refusing(self) -> None:
+        """An app that macOS could end without a word about unsaved edits must not start."""
+        path = self.file("refused.md")
+        done = run(self.cli, path, env=dict(self.env, NE_TEST_FAIL_QUIT="1"), stdin=subprocess.DEVNULL)
+        self.told("from the terminal, it does not start if it could not ask about unsaved edits",
+                  done.returncode == 1 and "未保存" in done.stderr and not self.running(),
+                  f"{done.returncode} {done.stderr} {self.running()}")
+        self.log.unlink(missing_ok=True)
+        # It stays only to say why.
+        self.open(path, more=("--env", "NE_TEST_FAIL_QUIT=1"))
+        time.sleep(5)
+        self.picture("refuses")
+        marks = self.log.read_text() if self.log.exists() else ""
+        self.told("from Finder, it opens no file if it could not ask about unsaved edits",
+                  len(self.running()) == 1 and "app_ready" not in marks, f"{self.running()} {marks}")
 
     def menus(self) -> None:
         """The menu bar, and being asked about unsaved edits."""
@@ -160,12 +243,9 @@ class Check:
         self.open(path)
         self.comes_forward()
         time.sleep(2)
-        bar = self.tell("get name of menu bar items of menu bar 1")
-        if bar is None:
-            return
-        apple, own, *others = bar.split(", ")
-        self.told("the menu bar is its own", own in ("Neu Edit", self.name)
-                  and others == ["ファイル", "編集", "表示", "ウインドウ"], bar)
+        bar = (self.tell("get name of menu bar items of menu bar 1") or "").split(", ")
+        self.told("the menu bar is its own", bar[1:2] in (["Neu Edit"], [self.name])
+                  and bar[2:] == ["ファイル", "編集", "表示", "ウインドウ"], bar)
         saves = 'get enabled of menu item "保存" of menu 1 of menu bar item "ファイル" of menu bar 1'
         self.told("a file can be saved from the menu", self.tell(saves) == "true")
         self.told("the windows are listed", "d.toml" in (self.tell(
@@ -176,7 +256,10 @@ class Check:
         self.told("asked to end with unsaved edits, it stays", not self.quit() and path.read_text() == "a = 1\n",
                   repr(path.read_text()))
         self.picture("asks")
-        self.tell("key code 53")  # Escape: cancel.
+        for _ in range(3):
+            self.quit(0.5)
+        self.told("asked again and again, it stays", bool(self.running()) and path.read_text() == "a = 1\n")
+        self.tell(CANCEL)
         time.sleep(1)
         self.tell('keystroke "s" using command down')
         self.told("the edit is still there after cancelling, and is saved",
@@ -184,6 +267,42 @@ class Check:
         self.tell('click menu item "Neu Editを終了" of menu 1 of menu bar item 2 of menu bar 1')
         self.told("the menu ends it", wait_for(lambda: not self.running(), 8), self.running())
 
+    def quitting(self) -> None:
+        """Asked by the Dock, with unsaved edits in two windows."""
+        first, second = self.file("first.toml", "a = 1\n"), self.file("second.toml", "b = 1\n")
+        self.open(first, second)
+        self.comes_forward()
+        time.sleep(2)
+        self.tell('keystroke "y"')
+        self.tell('click menu item "タブを新しいウインドウに移す" of menu 1 of menu bar item "ウインドウ" of menu bar 1')
+        wait_for(lambda: len(self.titles()) == 2, 5)
+        time.sleep(1)
+        self.tell(OTHER_WINDOW)
+        time.sleep(1)
+        self.tell('keystroke "x"')
+        time.sleep(1)
+        # The one in use is asked about first. "Save" is chosen, then "cancel", then "do not".
+        stays = not self.quit(3)
+        self.picture("asks-first")
+        for key in (TAB, TAB, RETURN):
+            self.tell(key)
+            time.sleep(0.3)
+        time.sleep(2)
+        self.picture("asks-last")
+        self.tell(CANCEL)
+        time.sleep(2)
+        self.told("with two windows, cancelling at the last keeps both",
+                  stays and len(self.titles()) == 2 and (first.read_text(), second.read_text()) == ("a = 1\n", "b = 1\n"),
+                  f"{stays} {self.titles()} {first.read_text()!r} {second.read_text()!r}")
+        self.tell(OTHER_WINDOW)
+        time.sleep(1)
+        self.tell('keystroke "s" using command down')
+        self.told("the edit that was to be dropped is still there", wait_for(lambda: first.read_text() == "xa = 1\n", 5),
+                  repr(first.read_text()))
+        self.quit(3)
+        self.tell(RETURN)
+        self.told("saving on the way out saves, and ends it", wait_for(lambda: not self.running(), 8)
+                  and second.read_text() == "yb = 1\n", f"{self.running()} {second.read_text()!r}")
 
     def memory(self) -> str:
         """What it uses, and the processes that draw HTML pages, of any app."""
@@ -200,15 +319,16 @@ class Check:
         self.comes_forward()
         time.sleep(3)
         pid = self.running()
-        if self.tell('keystroke "w" using command down') is None:
-            return
+        self.tell('keystroke "w" using command down')
         gone = wait_for(lambda: not self.titles(), 8)
         self.told("it stays when its last window closes", gone and self.running() == pid, f"{self.titles()} {self.running()}")
         self.picture("no-window")
-        for item, menu, ok in (("保存", "ファイル", "false"), ("開く…", "ファイル", "true"), ("Neu Editを終了", 2, "true")):
-            place = menu if isinstance(menu, int) else f'"{menu}"'
-            got = self.tell(f'get enabled of menu item "{item}" of menu 1 of menu bar item {place} of menu bar 1')
-            self.told(f"without a window, {item} can{'' if ok == 'true' else 'not'} be chosen", got == ok, got)
+        for name, item, menu, right in (
+                ("without a window, nothing can be saved", "保存", '"ファイル"', "false"),
+                ("without a window, a file can be opened", "開く…", '"ファイル"', "true"),
+                ("without a window, it can be ended", "Neu Editを終了", "2", "true")):
+            got = self.tell(f'get enabled of menu item "{item}" of menu 1 of menu bar item {menu} of menu bar 1')
+            self.told(name, got == right, got)
         print(f"      closed after a small file: {self.memory()}")
 
         self.other_app()
@@ -233,6 +353,40 @@ class Check:
         self.tell('keystroke "q" using command down')
         self.told("Cmd+Q ends it without a window", wait_for(lambda: not self.running(), 8), self.running())
 
+    def all(self) -> bool:
+        """Try everything. Returns whether nothing went wrong on the way."""
+        fine = True
+        for group in (self.starting, self.refusing, self.menus, self.quitting, self.staying):
+            try:
+                group()
+            except NotAllowed as error:
+                print(f"      not allowed: {error}", flush=True)
+            except (RuntimeError, OSError, ValueError, IndexError, subprocess.TimeoutExpired) as error:
+                print(f"FAIL  {group.__name__} did not get to its end  ({error!r})", flush=True)
+                fine = False
+            self.kill()
+        return fine
+
+    def sum_up(self, fine: bool) -> int:
+        """Tell what was not tried, and how it all went. Returns the exit code."""
+        skipped = [name for name in PLANNED if name not in self.results]
+        for name in skipped:
+            print(f"SKIP  {name}")
+        passed = sum(self.results.values())
+        failed = len(self.results) - passed
+        total = f"{passed} passed, {failed} failed, {len(skipped)} not tried, of {len(PLANNED)}"
+        print(total)
+        if skipped and os.environ.get("GITHUB_ACTIONS"):
+            print(f"::warning::{self.name}: {len(skipped)} checks were not tried")
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            told = {True: "passed", False: "**failed**", None: "**not tried**"}
+            rows = "".join(f"| {name} | {told[self.results.get(name)]} |\n" for name in PLANNED)
+            with open(summary, "a", encoding="utf-8") as file:
+                file.write(f"### {self.name}: {total}\n\n| Check | |\n|---|---|\n{rows}\n")
+        if failed or not fine:
+            return 1
+        return 3 if skipped else 0
+
 
 def main() -> None:
     if len(sys.argv) not in (2, 3):
@@ -244,17 +398,10 @@ def main() -> None:
     if check.running():
         sys.exit(f"{check.name} is running: its files are someone's")
     try:
-        check.all()
-        check.menus()
-        check.staying()
-    except (RuntimeError, subprocess.TimeoutExpired) as error:
-        check.told("goes to the end", False, error)
+        fine = check.all()
     finally:
-        for pid in check.running():
-            os.kill(pid, 9)
         shutil.rmtree(check.folder, ignore_errors=True)
-    print(f"{sum(check.results)}/{len(check.results)} passed")
-    sys.exit(not all(check.results))
+    sys.exit(check.sum_up(fine))
 
 
 if __name__ == "__main__":

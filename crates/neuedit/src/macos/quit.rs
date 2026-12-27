@@ -27,8 +27,13 @@ thread_local! {
     static ASKED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// From now on, let `jobs` decide whether the app ends. Returns whether that worked.
+/// From now on, let `jobs` decide whether the app ends. Returns whether that worked: not if
+/// GPUI names its delegate differently, or answers macOS itself. The app must not run then.
 pub fn init(jobs: UnboundedSender<Job>) -> bool {
+    // For the tests (`tools/app_check.py`).
+    if std::env::var_os("NE_TEST_FAIL_QUIT").is_some() {
+        return false;
+    }
     JOBS.set(Some(jobs));
     let Some(class) = AnyClass::get(DELEGATE) else {
         return false;
