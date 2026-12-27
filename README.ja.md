@@ -69,7 +69,7 @@ sudo mkdir -p /usr/local/bin
 sudo ln -s "/Applications/Neu Edit.app/Contents/MacOS/neuedit" /usr/local/bin/neuedit
 ```
 
-更新するときは、Neu Edit を終了してから、新しい DMG のものを同じようにドラッグして置き換えます。リンクと設定はそのまま使えます。
+更新するときは、Neu Edit を終了してから、新しい DMG のものを同じようにドラッグして置き換えます。リンクと設定はそのまま使えます。更新後、macOS からもう一度起動の許可を求められることがあります。その場合は、初回と同じ手順で許可してください。
 
 削除するときは、Applications の Neu Edit をゴミ箱に入れます。リンクを作った場合は `/usr/local/bin/neuedit` も消してください。設定は `~/.config/neuedit` にあります。
 

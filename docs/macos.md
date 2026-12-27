@@ -1,13 +1,13 @@
 # macOS 版の開発と試用
 
-macOS 版は 0.3.0 に向けて `feat/macos` で開発している。`main` にはまとまってから入れるので、Linux 版の修正とリリースは影響を受けない。
+使うだけなら、[README](../README.ja.md) のとおりに DMG から入れる。ここには、変更を Mac で試す方法と、Linux と違うところを書く。
 
 ## Mac で試す
 
 必要なのは、Apple シリコンの Mac、Command Line Tools、`rust-toolchain.toml` にある版の Rust。足りないものがあれば、スクリプトが入れ方を示して止まる。
 
 ```sh
-git clone -b feat/macos https://github.com/Trippy3/neuedit.git
+git clone https://github.com/Trippy3/neuedit.git
 cd neuedit
 ./tools/try-macos.sh
 ```
@@ -44,11 +44,10 @@ git pull --ff-only
 
 最後のウィンドウを閉じても、アプリは終わらない。Dock のアイコンで空のウィンドウが開き、`Cmd+O`、Finder、`neuedit` からのファイルは新しいウィンドウで開く。終了は `Cmd+Q`、メニュー、Dock のどれでもよく、すべてのウィンドウの未保存を先に尋ねる。`neuedit --foreground` は、呼び出し元が待っているので、最後のウィンドウを閉じると終わる。
 
+HTML の明暗は macOS の設定に従い、Neu Edit のテーマには合わせない。
+
+日本語入力の変換中は、`Cmd+Q` や `Cmd+S` などのキーを入力メソッドが受け取るので、確定するまで働かない。文字は失われない。
+
 ## 見つけたことを伝える
 
 コミット番号、macOS のバージョン、使った日本語入力、操作の順番、期待した動作と実際の動作を書く。スクリプトから起動したときのログは `target/trial/neuedit.log` に残る。開いたファイルのパスが入ることがあるので、公開する前に確かめる。
-
-## まだできていないこと
-
-- HTML の明暗は macOS の設定に従い、Neu Edit のテーマには合わせない。
-- 日本語入力の変換中は、`Cmd+Q` や `Cmd+S` などのキーを入力メソッドが受け取るので、確定するまで働かない。文字は失われない。

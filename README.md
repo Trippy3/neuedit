@@ -79,7 +79,8 @@ sudo ln -s "/Applications/Neu Edit.app/Contents/MacOS/neuedit" /usr/local/bin/ne
 ```
 
 To update, quit Neu Edit and drag the new one over it in the same way. The link and your
-settings stay as they are.
+settings stay as they are. macOS may ask you to allow Neu Edit again after an update. If it
+does, do the same as the first time.
 
 To remove it, move Neu Edit from Applications to the Trash, and delete
 `/usr/local/bin/neuedit` if you made the link. Settings are in `~/.config/neuedit`.

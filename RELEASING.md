@@ -16,10 +16,15 @@ means, so this is Neu Edit's own rule:
 
 What counts as breaking: the command's arguments and exit codes, the names and meaning of
 the settings in `config.toml`, how files are read and saved, and the systems the packages
-are tested on (Ubuntu 22.04 and 24.04 on amd64, macOS 15 and later on Apple silicon). 1.0.0 is for when these can be kept.
+are tested on (Ubuntu 22.04 and 24.04 on amd64, macOS 15 and later on Apple silicon). 1.0.0
+is for when these can be kept.
 
-Candidates are `0.2.0-rc.1`, `0.2.0-rc.2` and so on. The first release needs one, and so
-does any that changes how the package is made or installed. Others may do without.
+Candidates are `0.2.0-rc.1`, `0.2.0-rc.2` and so on. Whether a version needs one depends on
+how much it changes and what could go wrong. It may do without, also when it changes how a
+package is made or installed, if a package made in the same way was installed, updated and
+used on a real system: the disk image that a pull request leaves, or what
+`tools/package-deb.sh` makes. The pull request says what was tried, on which system, and
+what has changed since.
 
 The version is in one place, `Cargo.toml` at the top. Only the pull request that prepares a
 release changes it.
@@ -31,7 +36,7 @@ A pull request that changes something for users adds a line under **Unreleased**
 
 ## Making a release
 
-### 1. A candidate
+### 1. A candidate, if there is to be one
 
 1. Open a pull request that sets the version to `0.2.0-rc.1`, in `Cargo.lock` too (`cargo check` does that). Leave the changelog's lines under **Unreleased**: the candidate shows them, and the version itself needs them later.
 2. Run all of `tools/smoke-parallel.sh` and `tools/ime/run.sh`. The Release workflow makes and tries the package by itself, as `Cargo.toml` has changed.
@@ -44,10 +49,10 @@ Publish a candidate only for others to try.
 
 ### 2. The version itself
 
-1. Look at everything that changed since the candidate that was tried, not only at this pull request: `git fetch origin && git diff v0.2.0-rc.1 origin/main`. If other pull requests were merged in between, make another candidate.
-2. Open a pull request that sets the version to `0.2.0` and turns **Unreleased** into `## 0.2.0 - 2027-01-31`, with a new, empty **Unreleased** above it. It changes nothing else.
-3. Merge it and wait for CI. Look once more, `git diff --stat v0.2.0-rc.1 HASH`: only `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` may be there. Tag the commit, as before. It is another commit than the candidate's, since the version is in it.
-4. Install the package from the draft over the candidate, start it, open and save a file. The same with the disk image on a Mac.
+1. Look at everything that changed since what was tried, not only at this pull request: `git fetch origin && git diff v0.2.0-rc.1 origin/main`, or from the commit that the package tried was made of. Try again what the changes could have broken. After a candidate, that means another candidate.
+2. Open a pull request that sets the version to `0.2.0` and turns **Unreleased** into `## 0.2.0 - 2027-01-31`, with a new, empty **Unreleased** above it. It changes nothing else. Without a candidate, run all of `tools/smoke-parallel.sh` and `tools/ime/run.sh` first, unless that was done and nothing they test has changed.
+3. Merge it and wait for CI. Tag that commit, by its hash: `git tag v0.2.0 HASH && git push origin v0.2.0`. After a candidate, look once more first, `git diff --stat v0.2.0-rc.1 HASH`: only `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` may be there.
+4. Install the package from the draft over the one before, start it, open and save a file. Check the files by `SHA256SUMS` and `gh attestation verify`, and read the draft's text against the README. The disk image needs a Mac again only if something in it has changed that matters there since it was tried.
 5. Add a few lines in Japanese at the top of the draft's text, and publish it.
 
 Once published, neither files nor tags are replaced. What is wrong is fixed in the next
@@ -72,6 +77,6 @@ delete `v*` tags, and published releases are immutable.
 ## If the workflow fails
 
 Before there is a draft, run its failed jobs again, or fix the cause and take the next
-candidate. If the draft is incomplete, delete the draft, not the tag, and run the failed job
+candidate or version. If the draft is incomplete, delete the draft, not the tag, and run the failed job
 again. The package of a candidate is kept with its run for 90 days, and its version cannot
 be made without it: after that, make another candidate.

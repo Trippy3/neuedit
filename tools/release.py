@@ -91,9 +91,9 @@ awk -v deb="$deb" '$2 == deb' SHA256SUMS | sha256sum --check --strict - &&
 
 ### macOS
 
-For Macs with Apple silicon, tested on macOS 15. Download `{dmg_file(version)}`, open it, and drag Neu Edit to Applications.
+For Macs with Apple silicon, tested on macOS 15 and 26. Download `{dmg_file(version)}`, open it, and drag Neu Edit to Applications.
 
-It is not notarized by Apple, so macOS warns you the first time. Click Done, not Move to Trash. Then open Privacy & Security in System Settings, scroll down, and click Open Anyway.
+It is not notarized by Apple, so macOS warns you the first time. Click Done, not Move to Trash. Then open Privacy & Security in System Settings, scroll down, and click Open Anyway. After an update macOS may ask for this again.
 
 To check the file before you open it, download `SHA256SUMS` too and run this in their folder:
 
