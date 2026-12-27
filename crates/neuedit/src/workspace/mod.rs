@@ -6,6 +6,8 @@ mod close;
 mod controls;
 mod detach;
 mod folder_pane;
+#[cfg(target_os = "macos")]
+mod menus;
 mod notice;
 mod open;
 mod pane;
@@ -82,6 +84,8 @@ impl Workspace {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         open::register(window, cx);
         close::watch_close_button(window, cx);
+        #[cfg(target_os = "macos")]
+        menus::watch(window, cx);
         cx.observe_window_bounds(window, |this, _, _| this.reveal_tab())
             .detach();
         Self {
@@ -363,17 +367,24 @@ impl Render for Workspace {
         };
         let pane = self.pane(window, cx);
         let blank = self.blank.then(|| self.blank_view(cx));
+        #[cfg(target_os = "macos")]
+        let switches_mode = self.switches_mode(cx);
+        // Elsewhere nothing shows that the key does nothing here.
+        #[cfg(not(target_os = "macos"))]
+        let switches_mode = active.is_some();
         v_flex()
             .id("workspace")
             .on_action(cx.listener(Self::choose_files))
             .on_action(cx.listener(Self::toggle_folders))
             // From the folder pane, or without a file; the document has its own.
             // The menu bar of macOS offers what is handled here, and greys out the rest.
-            .when(active.is_some(), |this| {
+            .when(switches_mode, |this| {
                 this.on_action(cx.listener(|this, action: &ToggleMode, window, cx| {
                     this.with_document(cx, |document, cx| document.toggle_mode(action, window, cx))
                 }))
-                .on_action(cx.listener(|this, action: &Save, window, cx| {
+            })
+            .when(active.is_some(), |this| {
+                this.on_action(cx.listener(|this, action: &Save, window, cx| {
                     this.with_document(cx, |document, cx| document.save(action, window, cx))
                 }))
                 // Says so if it is the only tab.

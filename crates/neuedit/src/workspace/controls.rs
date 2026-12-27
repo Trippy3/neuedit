@@ -44,9 +44,9 @@ impl Workspace {
             .icon(segment_icon(IconName::PanelLeft, shown))
             .tooltip(tip(
                 if shown {
-                    "フォルダーを隠す"
+                    "サイドバーを非表示"
                 } else {
-                    "フォルダーを表示する"
+                    "サイドバーを表示"
                 },
                 Shortcut::ToggleFolders,
             ))
