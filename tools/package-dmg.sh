@@ -45,9 +45,20 @@ ln -s /Applications "$out/root/Applications"
 # Both sizes in one file, for screens with either.
 tiffutil -cathidpicheck packaging/macos/dmg.png "packaging/macos/dmg@2x.png" -out "$out/root/.background/dmg.tiff"
 
-hdiutil create -quiet -srcfolder "$out/root" -volname "$volume" -fs HFS+ -format UDRW "$out/draft.dmg"
+# macOS itself may look at a disk that was just made or changed, and then hdiutil is refused.
+# Says why, each time.
+patiently() {
+    local attempt said
+    for attempt in 1 2 3 4 5; do
+        if said=$("$@" 2>&1); then return 0; fi
+        echo "attempt $attempt of 5: $1 $2: $said" >&2
+        sleep 3
+    done
+    return 1
+}
+patiently hdiutil create -ov -srcfolder "$out/root" -volname "$volume" -fs HFS+ -format UDRW "$out/draft.dmg"
 trap 'hdiutil detach -quiet -force "/Volumes/$volume" 2> /dev/null || true' EXIT
-hdiutil attach -quiet -readwrite -noverify -noautoopen "$out/draft.dmg"
+patiently hdiutil attach -readwrite -noverify -noautoopen "$out/draft.dmg"
 osascript <<END
 tell application "Finder"
     tell disk "$volume"
@@ -75,14 +86,10 @@ tell application "Finder"
 end tell
 END
 sync
-for attempt in 1 2 3 4 5; do # Something may still look at it.
-    hdiutil detach -quiet "/Volumes/$volume" && break
-    [ "$attempt" -lt 5 ] || { echo "cannot eject the draft" >&2; exit 1; }
-    sleep 3
-done
+patiently hdiutil detach "/Volumes/$volume"
 trap - EXIT
 dmg=NeuEdit-$version-macos-arm64.dmg
-hdiutil convert -quiet "$out/draft.dmg" -format UDZO -imagekey zlib-level=9 -o "$out/$dmg"
+patiently hdiutil convert "$out/draft.dmg" -ov -format UDZO -imagekey zlib-level=9 -o "$out/$dmg"
 python3 -I tools/licenses.py "$out/licenses" --target aarch64-apple-darwin --sources "$out/sources"
 sources=NeuEdit-$version-macos-arm64-sources.tar
 COPYFILE_DISABLE=1 tar -C "$out/sources" -cf "$out/$sources" .
