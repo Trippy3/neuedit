@@ -1114,7 +1114,8 @@ def main():
         print(*groups, sep="\n")
         return
     names = sys.argv[2:] or list(groups)
-    if len(sys.argv) < 2 or not groups.keys() >= set(names):
+    # `--help` is no folder: taking it for one would run everything on the desktop in use.
+    if len(sys.argv) < 2 or sys.argv[1].startswith("-") or not groups.keys() >= set(names):
         sys.exit(f"usage: python3 -I tools/smoke.py WORKDIR [GROUP...]\ngroups: {' '.join(groups)}")
     parent = Path(sys.argv[1]).resolve()
     parent.mkdir(parents=True, exist_ok=True)
