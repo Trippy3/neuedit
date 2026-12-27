@@ -10,6 +10,12 @@ use crate::actions::Save;
 
 impl DocumentView {
     pub(crate) fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        // Text being composed is no edit yet. Should it be cancelled, the editor sends no change
+        // event: it would stay in the file, with nothing left to save. Elsewhere than on macOS,
+        // where the menu saves, the input method has the key.
+        if cfg!(target_os = "macos") && self.is_composing(cx) {
+            return;
+        }
         // An unedited file another program deleted is saved too: that makes it again.
         if !self.dirty && self.disk != DiskStatus::Deleted {
             return;
