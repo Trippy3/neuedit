@@ -74,6 +74,35 @@ class Versions(unittest.TestCase):
                 self.assertEqual(release.updates_from(tags, published, version), older)
 
 
+class Systems(unittest.TestCase):
+    MANIFEST = '[workspace.package]\nversion = "0.3.0"\nedition = "2024"\n\n[dependencies]\nserde = { version = "1" }\n'
+
+    def names(self, *manifests):
+        return [system["macos"] for system in release.systems(*manifests)]
+
+    def test_all_are_tried_before_a_release(self):
+        for before in [None, self.MANIFEST.replace("0.3.0", "0.2.0"), self.MANIFEST.replace("0.3.0", "0.3.0-rc.1")]:
+            with self.subTest(before):
+                self.assertEqual(self.names(self.MANIFEST, before), list(release.SYSTEMS))
+
+    def test_other_changes_are_tried_on_one(self):
+        for before in [self.MANIFEST, self.MANIFEST.replace('"1"', '"2"')]:
+            with self.subTest(before):
+                self.assertEqual(self.names(self.MANIFEST, before), [release.EVERYDAY])
+
+    def test_one_of_them_is_the_everyday_one(self):
+        everyday = [system["macos"] for system in release.systems(self.MANIFEST) if system["everyday"]]
+        self.assertEqual(everyday, [release.EVERYDAY])
+
+    def test_no_version_is_no_reason_to_try_less(self):
+        for manifests in [("", self.MANIFEST), (self.MANIFEST, ""), ("", "")]:
+            with self.subTest(manifests), self.assertRaises(SystemExit):
+                release.systems(*manifests)
+
+    def test_the_notes_name_them(self):
+        self.assertIn("tested on macOS 15, 26 and 27.", release.notes(CHANGELOG, "0.1.0"))
+
+
 class Notes(unittest.TestCase):
     def test_a_version_has_its_own_part(self):
         self.assertEqual(release.changes(CHANGELOG, "0.1.0"), "- First.\n\n### Fixed\n\n- One.")

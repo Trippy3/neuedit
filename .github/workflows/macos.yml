@@ -1,56 +1,29 @@
 name: macOS
 
-# To learn how much of Neu Edit works on macOS, which is not supported yet. `main` does not
-# ask for this check, and a release does not wait for it.
+# Every change to the app is tried on one version of macOS. The others come before a release:
+# for the pull request that sets the version, and for a run by hand that asks for them. Which
+# ones these are is in tools/release.py. `main` does not ask for this check.
 on:
   workflow_dispatch:
-  # Where macOS support is made (docs/macos.md). Its pull request to `main` needs no run of its
-  # own: see `if` below.
-  push:
-    branches: [feat/macos]
+    inputs:
+      all:
+        description: On every version of macOS, as before a release
+        type: boolean
+        default: false
+  pull_request:
     paths:
       - .github/workflows/macos.yml
       - crates/**
+      - packaging/licenses/**
       - packaging/macos/**
       - tools/app_check.py
       - tools/japanese_input.swift
-      - tools/package-app.py
-      - tools/try-macos.sh
-      - tools/trial-samples/**
       - tools/licenses.py
-      - packaging/licenses/**
+      - tools/package-app.py
       - tools/start_check.py
       - Cargo.lock
       - Cargo.toml
       - rust-toolchain.toml
-  pull_request:
-    paths:
-      - .github/workflows/macos.yml
-      - tools/start_check.py
-      - tools/app_check.py
-      - tools/japanese_input.swift
-      - tools/package-app.py
-      - tools/try-macos.sh
-      - tools/trial-samples/**
-      - packaging/macos/**
-      # What the build is made of, and the code that asks which system it runs on.
-      - Cargo.lock
-      - "**/Cargo.toml"
-      - rust-toolchain.toml
-      - crates/ne-core/src/instance/**
-      - crates/ne-core/src/launch.rs
-      - crates/neuedit/src/document_view/page_window.rs
-      - crates/neuedit/src/fonts.rs
-      - crates/neuedit/src/front.rs
-      - crates/neuedit/src/html.rs
-      - crates/neuedit/src/input_order.rs
-      - crates/neuedit/src/linux.rs
-      - crates/neuedit/src/macos/**
-      - crates/neuedit/src/main.rs
-      - crates/neuedit/src/opener.rs
-      - crates/neuedit/src/theme.rs
-      - crates/neuedit/src/workspace/blank.rs
-      - crates/neuedit/src/workspace/controls.rs
 
 permissions:
   contents: read
@@ -64,10 +37,37 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  systems:
+    name: macos-systems
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      systems: ${{ steps.systems.outputs.systems }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # With what a pull request is merged into.
+      - id: systems
+        env:
+          ALL: ${{ inputs.all }}
+        run: |
+          base=(HEAD) # The same version: the everyday one.
+          [ "$GITHUB_EVENT_NAME" != pull_request ] || base=(HEAD^1)
+          [ "$ALL" != true ] || base=()
+          systems=$(python3 -I tools/release.py systems "${base[@]}")
+          echo "systems=$systems" | tee -a "$GITHUB_OUTPUT"
+
+  # One job for all of it: GitHub has few Macs, and each job waits for one.
   macos:
+    needs: systems
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.systems.outputs.systems) }}
+    name: macos (${{ matrix.macos }})
     # Apple silicon.
-    if: ${{ github.event_name != 'pull_request' || github.head_ref != 'feat/macos' || github.event.pull_request.head.repo.full_name != github.repository }}
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,6 +75,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # The build number counts the commits.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: macos-${{ matrix.macos }}
       - name: Build
         id: build
         run: cargo build -p neuedit --locked
@@ -95,31 +97,24 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
-          name: pictures
+          name: pictures-${{ matrix.macos }}
           path: ${{ runner.temp }}/pictures/
           retention-days: 14
       - name: Unit tests
         if: ${{ !cancelled() }}
         run: cargo test --workspace --locked --no-fail-fast
-
-  macos-clippy:
-    if: ${{ github.event_name != 'pull_request' || github.head_ref != 'feat/macos' || github.event.pull_request.head.repo.full_name != github.repository }}
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Says the same on every version.
       - name: Clippy
+        if: ${{ !cancelled() && matrix.everyday }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Clippy, official GPUI
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.everyday }}
         run: cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
 
-  # A build to download and try: no tag, no release, and gone after a week.
+  # A build to download and try, only for a run by hand: no tag, no release, and gone after a
+  # week. Made where the disk image is made.
   trial:
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.all }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:

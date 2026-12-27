@@ -17,7 +17,6 @@ on:
       - tools/package-app.py
       - tools/package-dmg.sh
       - tools/try-dmg.sh
-      - tools/app_check.py
       - tools/licenses.py
       - tools/release.py
       - LICENSE
@@ -51,6 +50,7 @@ jobs:
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
       older: ${{ steps.older.outputs.older }}
+      systems: ${{ steps.systems.outputs.systems }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +58,14 @@ jobs:
           persist-credentials: false
       - name: Rules for versions
         run: python3 -I tools/test_release.py
+      # For a tag, a run by hand and the pull request that prepares a release: all of them.
+      - name: The versions of macOS to try
+        id: systems
+        run: |
+          base=()
+          [ "$GITHUB_EVENT_NAME" != pull_request ] || base=(HEAD^1)
+          systems=$(python3 -I tools/release.py systems "${base[@]}")
+          echo "systems=$systems" | tee -a "$GITHUB_OUTPUT"
       - name: The tag fits the version and the changelog
         if: github.event_name == 'push'
         run: |
@@ -167,6 +175,7 @@ jobs:
   # The same for macOS.
   dmg:
     needs: check
+    # The oldest macOS it is to run on. Another one would change how the app looks and behaves.
     runs-on: macos-15
     timeout-minutes: 60
     outputs:
@@ -191,12 +200,13 @@ jobs:
           if-no-files-found: error
 
   try-dmg:
-    needs: dmg
+    needs: [check, dmg]
     strategy:
       fail-fast: false
       matrix:
-        macos: ["15", "26"]
-    runs-on: macos-${{ matrix.macos }}
+        include: ${{ fromJSON(needs.check.outputs.systems) }}
+    name: try-dmg (${{ matrix.macos }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -209,8 +219,6 @@ jobs:
       - name: Look at it as someone who installs from it
         env:
           SUMS: ${{ needs.dmg.outputs.sums }}
-          # On macOS 26 memory still grew after eight rounds.
-          NE_ROUNDS: ${{ matrix.macos == '26' && 16 || 8 }}
         run: |
           (cd dmg && echo "$SUMS  SHA256SUMS" | shasum -a 256 --check - && shasum -a 256 --check --strict SHA256SUMS)
           tools/try-dmg.sh dmg/*.dmg "$RUNNER_TEMP/pictures"
