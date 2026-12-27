@@ -58,12 +58,14 @@ tell application "Finder"
             set statusbar visible to false
             set bounds to {200, 120, 840, 548}
         end tell
-        tell icon view options of container window
+        set look to icon view options of container window
+        tell look
             set arrangement to not arranged
             set icon size to 128
             set text size to 13
-            set background picture to file ".background:dmg.tiff"
         end tell
+        -- Not in there: the file is the disk's.
+        set background picture of look to file ".background:dmg.tiff"
         set position of item "Neu Edit.app" to {170, 190}
         set position of item "Applications" to {470, 190}
         update without registering applications

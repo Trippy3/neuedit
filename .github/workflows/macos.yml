@@ -137,10 +137,10 @@ jobs:
           codesign --verify --strict --verbose=2 "$RUNNER_TEMP/unpacked/Neu Edit Dev.app"
           code=0
           python3 -I tools/app_check.py "$RUNNER_TEMP/unpacked/Neu Edit Dev.app" "$RUNNER_TEMP/pictures" || code=$?
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          case $code in 0|3) echo "usable=yes" >> "$GITHUB_OUTPUT" ;; esac
           exit "$code"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ !cancelled() && (steps.check.outputs.code == '0' || steps.check.outputs.code == '3') }}
+        if: ${{ !cancelled() && steps.check.outputs.usable == 'yes' }}
         with:
           path: ${{ runner.temp }}/NeuEdit-Dev-*.zip
           archive: false
@@ -163,6 +163,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true # The build takes long, and what follows it may fail.
       - name: Make the disk image
         run: tools/package-dmg.sh
       - name: Look at it as someone who installs from it
@@ -170,10 +172,10 @@ jobs:
         run: |
           code=0
           tools/try-dmg.sh target/dmg/*.dmg "$RUNNER_TEMP/pictures" || code=$?
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          case $code in 0|3) echo "usable=yes" >> "$GITHUB_OUTPUT" ;; esac
           exit "$code"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ !cancelled() && (steps.check.outputs.code == '0' || steps.check.outputs.code == '3') }}
+        if: ${{ !cancelled() && steps.check.outputs.usable == 'yes' }}
         with:
           name: dmg-${{ github.sha }}
           path: target/dmg/
