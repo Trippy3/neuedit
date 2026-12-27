@@ -9,6 +9,7 @@ use gpui_webview::WebView;
 use super::Workspace;
 use crate::actions::CloseTab;
 use crate::document_view::{DocumentView, LOST_UNLESS_SAVED};
+use crate::input_order;
 
 /// Where the window is in closing something. The window's close button, Ctrl+W and a
 /// tab's × share it, so a second request while one is being answered or carried out is
@@ -28,7 +29,7 @@ pub(super) enum CloseState {
 pub(super) fn watch_close_button(window: &mut Window, cx: &mut Context<Workspace>) {
     let this = cx.entity().downgrade();
     window.on_window_should_close(cx, move |window, cx| {
-        this.update(cx, |workspace, cx| workspace.request_close(window, cx))
+        this.update(cx, |workspace, cx| workspace.close_button(window, cx))
             .unwrap_or(true)
     });
 }
@@ -53,6 +54,12 @@ impl Workspace {
     pub(super) fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.active_item() {
             let document = tab.document.clone();
+            if !self.busy(window) && self.is_composing(cx) {
+                self.after_composition(window, cx, |this, window, cx| {
+                    this.close_document(document, window, cx);
+                });
+                return;
+            }
             self.close_document(document, window, cx);
         } else if self.blank && !self.busy(window) {
             self.close_window(window, cx);
@@ -109,9 +116,51 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The window's close button: ask about the tabs with unsaved edits (all of them in
-    /// one prompt when there are several, as Zed and VS Code do), then close. Returns
-    /// whether the window may close right away.
+    /// Whether text is being composed that closing would lose: it is no edit yet. On Linux
+    /// the patched GPUI ends a composition before closing (`vendor/README.md`).
+    pub(super) fn is_composing(&self, cx: &App) -> bool {
+        cfg!(target_os = "macos")
+            && self
+                .tabs
+                .active_item()
+                .is_some_and(|tab| tab.document.read(cx).is_composing(cx))
+    }
+
+    /// End the composition, which leaves its text in the document as an edit, and then do
+    /// `action`. Should it not end, nothing is done: the text stays.
+    fn after_composition(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let handle = window.window_handle();
+        cx.spawn_in(window, async move |this, cx| {
+            input_order::leave_composition(handle, cx);
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !this.is_composing(cx) {
+                    action(this, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The window's close button. Returns whether the window may close right away.
+    fn close_button(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.busy(window) || !self.is_composing(cx) {
+            return self.request_close(window, cx);
+        }
+        self.after_composition(window, cx, |this, window, cx| {
+            if this.request_close(window, cx) {
+                this.close_window(window, cx);
+            }
+        });
+        false
+    }
+
+    /// Ask about the tabs with unsaved edits (all of them in one prompt when there are several,
+    /// as Zed and VS Code do), then close. Returns whether the window may close right away.
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.busy(window) {
             return false;

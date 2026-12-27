@@ -10,6 +10,8 @@ that means before 1.0.
 - On macOS, `tools/package-app.py` makes `Neu Edit.app` of a build. Finder starts it and hands it files, and it shares its windows with `neuedit` in a terminal. A window that gets a file comes to the front
 - On macOS, Neu Edit has a menu bar. Ending it from the Dock, or logging out, asks about unsaved edits as `Cmd+Q` does; if it could not ask, it would not start
 - On macOS, Neu Edit stays when its last window closes, as apps do there. Its icon in the Dock opens a new one. With `--foreground` it still ends
+- On macOS, the clause that the input method is converting stands out from the rest of the sentence
+- On macOS, text still being composed is not lost when a tab, a window or Neu Edit is closed: it becomes part of the document, which is then asked about
 
 ## 0.2.0 - 2026-12-26
 

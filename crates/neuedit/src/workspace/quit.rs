@@ -119,6 +119,10 @@ fn next(dropped: &Dropped, cx: &mut App) -> Next {
         if matches!(workspace_state, CloseState::Releasing | CloseState::Moving) {
             return Next::Settling;
         }
+        // It was ended just now. If it has not, its text would be lost.
+        if workspace.read(cx).is_composing(cx) {
+            return Next::Settling;
+        }
         if !unsaved {
             continue;
         }

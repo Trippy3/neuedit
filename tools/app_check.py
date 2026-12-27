@@ -2,11 +2,14 @@
 """Whether `Neu Edit.app` is an app to macOS: started by it, given files by it, in front, and
 ended by it.
 
-    python3 -I tools/app_check.py APP [PICTURES]
+    python3 -I tools/app_check.py APP [PICTURES [--japanese]]
 
 Run it where nobody works: it opens windows and brings apps to the front. The files are opened
 the way Finder does it (`open -a`), and the app is asked to end the way the Dock does it. The
 screen goes to the folder PICTURES, for someone to look at the menu bar and the Dock.
+
+With --japanese it only looks at what Japanese input shows and leaves, with macOS's own input
+method, which has to be in use (`japanese_input.swift`).
 
 Keys and menus need a permission of macOS. What could not be tried without it is told as SKIP
 and is not a success. Ends with 0 if everything was tried and is right, 1 if something is
@@ -66,7 +69,15 @@ STAYING = [
     "the terminal's files get a new window, in front",
     "Cmd+Q ends it without a window",
 ]
-PLANNED = STARTING + REFUSING + MENUS + QUITTING + STAYING
+# With --japanese. The pictures are for someone to look at: whether text was being composed at
+# all, and whether the clause can be told apart.
+JAPANESE = [
+    "Cmd+Q asks about text being composed, and cancelling keeps it",
+    "Cmd+W asks about text being composed, and saves it once",
+    "the close button asks about text being composed, and saves it once",
+    "what was committed as usual is there once",
+]
+PLANNED = JAPANESE if "--japanese" in sys.argv else STARTING + REFUSING + MENUS + QUITTING + STAYING
 # What macOS answers to a process without the permission: for keys, for looking into another
 # app, and for telling System Events anything.
 REFUSED = ("not allowed assistive access", "(1002)", "(-25211)", "(-1743)")
@@ -366,10 +377,76 @@ class Check:
         self.tell('keystroke "q" using command down')
         self.told("Cmd+Q ends it without a window", wait_for(lambda: not self.running(), 8), self.running())
 
+    def compose(self, name: str) -> Path:
+        """Open an empty file, and type a sentence up to its conversion."""
+        path = self.file(name, "")
+        self.open(path)
+        self.comes_forward()
+        self.needs_titles()
+        time.sleep(3)
+        # By their places on the keyboard: watashinonamaeha.
+        for code in (13, 0, 17, 0, 1, 4, 34, 45, 31, 45, 0, 46, 0, 14, 4, 0):
+            self.tell(f"key code {code}")
+        time.sleep(1.5)
+        self.picture(f"{path.stem}-typed")
+        self.tell("key code 49")  # Space: convert.
+        time.sleep(1.5)
+        self.picture(f"{path.stem}-converted")
+        return path
+
+    def saved_once(self, path: Path) -> bool:
+        """Return was pressed at "Save": the text is in the file, and not twice."""
+        wait_for(lambda: path.read_text(encoding="utf-8"), 5)
+        text = path.read_text(encoding="utf-8")
+        print(f"      {path.name}: {text!r}", flush=True)
+        return "名前" in text and text.count("名前") == 1 and text.count("私") + text.count("わたし") == 1
+
+    def japanese(self) -> None:
+        """Ending the app, a tab and a window while text is being composed."""
+        usual = self.compose("usual.md")
+        self.tell("key code 124")  # The next clause.
+        time.sleep(1)
+        self.picture("usual-next-clause")
+        self.tell(RETURN)
+        time.sleep(1)
+        self.tell('keystroke "s" using command down')
+        self.told("what was committed as usual is there once", self.saved_once(usual))
+        self.tell('keystroke "w" using command down')
+        time.sleep(1)
+
+        path = self.compose("quit.md")
+        self.tell('keystroke "q" using command down')
+        time.sleep(2)
+        self.picture("quit-asks")
+        stays = bool(self.running())
+        self.tell(CANCEL)
+        time.sleep(1)
+        self.picture("quit-cancelled")
+        self.tell('keystroke "s" using command down')
+        self.told("Cmd+Q asks about text being composed, and cancelling keeps it", stays and self.saved_once(path))
+        self.tell('keystroke "w" using command down')
+        time.sleep(1)
+
+        path = self.compose("tab.md")
+        self.tell('keystroke "w" using command down')
+        time.sleep(2)
+        self.picture("tab-asks")
+        self.tell(RETURN)
+        self.told("Cmd+W asks about text being composed, and saves it once", self.saved_once(path))
+        time.sleep(1)
+
+        path = self.compose("window.md")
+        self.tell("click (first button of window 1 whose subrole is \"AXCloseButton\")")
+        time.sleep(2)
+        self.picture("window-asks")
+        self.tell(RETURN)
+        self.told("the close button asks about text being composed, and saves it once", self.saved_once(path))
+
     def all(self) -> bool:
         """Try everything. Returns whether nothing went wrong on the way."""
         fine = True
-        for group in (self.starting, self.refusing, self.menus, self.quitting, self.staying):
+        groups = (self.starting, self.refusing, self.menus, self.quitting, self.staying)
+        for group in (self.japanese,) if PLANNED is JAPANESE else groups:
             try:
                 group()
             except NotAllowed as error:
@@ -402,12 +479,13 @@ class Check:
 
 
 def main() -> None:
-    if len(sys.argv) not in (2, 3):
+    arguments = [argument for argument in sys.argv[1:] if argument != "--japanese"]
+    if len(arguments) not in (1, 2) or any(argument.startswith("-") for argument in arguments):
         sys.exit(__doc__)
-    pictures = Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else None
+    pictures = Path(arguments[1]).resolve() if len(arguments) == 2 else None
     if pictures:
         pictures.mkdir(parents=True, exist_ok=True)
-    check = Check(Path(sys.argv[1]).resolve(), pictures)
+    check = Check(Path(arguments[0]).resolve(), pictures)
     if check.running():
         sys.exit(f"{check.name} is running: its files are someone's")
     try:

@@ -21,21 +21,23 @@ pub fn come_forward(cx: &App) {
     }
 }
 
+/// The view that GPUI draws `window` in, and that takes its input.
 #[cfg(target_os = "macos")]
-fn take_out_of_dock(window: &Window, cx: &mut App) {
-    use objc2::rc::Retained;
-    use objc2_app_kit::NSView;
+pub fn native_view(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
     use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     let Ok(RawWindowHandle::AppKit(handle)) =
         HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
     else {
-        return;
+        return None;
     };
     // SAFETY: GPUI gives the window's live view, and this is the main thread.
-    let view: Option<Retained<NSView>> =
-        unsafe { Retained::retain(handle.ns_view.as_ptr().cast()) };
-    let Some(native) = view.and_then(|view| view.window()) else {
+    unsafe { objc2::rc::Retained::retain(handle.ns_view.as_ptr().cast()) }
+}
+
+#[cfg(target_os = "macos")]
+fn take_out_of_dock(window: &Window, cx: &mut App) {
+    let Some(native) = native_view(window).and_then(|view| view.window()) else {
         return;
     };
     if native.isMiniaturized() {

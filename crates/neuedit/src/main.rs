@@ -85,6 +85,8 @@ fn main() -> ExitCode {
         }
         caller.end(1, message);
     }
+    #[cfg(target_os = "macos")]
+    macos::init_clauses();
     let mut primary = None;
     // The files of an app come once it runs.
     if !as_app {

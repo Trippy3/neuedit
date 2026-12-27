@@ -2,6 +2,7 @@
 
 pub mod anchor;
 pub mod bridge;
+pub mod clause;
 pub mod cli;
 pub mod config;
 pub mod disk;

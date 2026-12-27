@@ -16,6 +16,8 @@ use ne_core::syntax::Syntax;
 
 mod banner;
 mod carry;
+#[cfg(target_os = "macos")]
+mod clause;
 mod close;
 mod code_actions;
 mod outside;
@@ -164,6 +166,9 @@ pub struct DocumentView {
     /// file gets a new preview once the document takes that file.
     preview_from: Option<PathBuf>,
     editor: Option<Entity<EditorState>>,
+    /// Marks the clause being converted, in the editor.
+    #[cfg(target_os = "macos")]
+    clause_marks: Option<gpui_kit::component::input::RangeDecorationCollection>,
     subscriptions: Vec<Subscription>,
     tasks: Vec<Task<()>>,
     first_frame_reported: bool,
@@ -267,6 +272,8 @@ impl DocumentView {
             preview_from: None,
             page: None,
             editor: None,
+            #[cfg(target_os = "macos")]
+            clause_marks: None,
             subscriptions: Vec::new(),
             tasks: Vec::new(),
             first_frame_reported: false,
@@ -428,6 +435,17 @@ impl DocumentView {
         // Composing text sends no change event; its end shows only as a notify.
         let subscription = cx.observe(&editor, |this, _, cx| this.on_editor_notify(cx));
         self.subscriptions.push(subscription);
+        #[cfg(target_os = "macos")]
+        {
+            let marks = editor.update(cx, |editor, cx| {
+                editor.create_range_decorations_collection(Vec::new(), cx)
+            });
+            self.clause_marks = Some(marks);
+            let subscription = cx.observe_in(&editor, window, |this, _, window, cx| {
+                this.mark_clause(window, cx);
+            });
+            self.subscriptions.push(subscription);
+        }
         self.editor = Some(editor);
         self.colors = colors;
     }

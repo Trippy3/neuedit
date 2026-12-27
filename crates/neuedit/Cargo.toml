@@ -54,6 +54,7 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSAlert",
     "NSApplication",
+    "NSAttributedString",
     "NSMenu",
     "NSMenuItem",
     "NSResponder",
@@ -61,8 +62,11 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSWindow",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
+    "NSArray",
+    "NSAttributedString",
     "NSBundle",
     "NSDictionary",
+    "NSRange",
     "NSString",
 ] }
 
