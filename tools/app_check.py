@@ -56,6 +56,19 @@ MENUS = [
     "the edit is still there after cancelling, and is saved",
     "the menu ends it",
 ]
+VIEWING = [
+    "the menu offers the source, the sidebar and dark colors",
+    "it says how to go back from the source",
+    "it says how to hide the sidebar",
+    "dark colors have a check mark",
+    "a file with a source only has nothing to switch to",
+    "back at the first tab, it says what that one shows",
+    "another window has its own",
+    "back in the first window, it says what that one shows",
+    "with a blank window, there is nothing to switch",
+    "without a window, only the check mark is left",
+    "the windows are listed after all that",
+]
 QUITTING = [
     "with two windows, cancelling at the last keeps both",
     "the edit that was to be dropped is still there",
@@ -74,12 +87,13 @@ STAYING = [
 # all, and whether the clause can be told apart.
 JAPANESE = [
     "what was committed as usual is there once",
+    "Cmd+S saves what was committed",
     "Cmd+Q and Cmd+W lose nothing of the text being composed",
     "ending it asks about text being composed, and cancelling keeps it",
     "closing the tab from the menu asks about text being composed, and saves it once",
     "the close button asks about text being composed, and saves it once",
 ]
-PLANNED = JAPANESE if "--japanese" in sys.argv else STARTING + REFUSING + MENUS + QUITTING + STAYING
+PLANNED = JAPANESE if "--japanese" in sys.argv else STARTING + REFUSING + MENUS + VIEWING + QUITTING + STAYING
 # What macOS answers to a process without the permission: for keys, for looking into another
 # app, and for telling System Events anything.
 REFUSED = ("not allowed assistive access", "(1002)", "(-25211)", "(-1743)")
@@ -179,11 +193,11 @@ class Check:
             os.kill(pid, 9)
         wait_for(lambda: not self.running(), 8)
 
-    def tell(self, source: str, app: str = "") -> str | None:
+    def tell(self, source: str) -> str | None:
         """Use the app like a person, by keys and menus. None if that did not work, such as
-        for a menu that is not there. `app` is the identifier of another one."""
+        for a menu that is not there."""
         done = run("osascript", "-e", 'tell application "System Events" to tell (first process whose '
-                   f'bundle identifier is "{app or self.id}")', "-e", source, "-e", "end tell")
+                   f'bundle identifier is "{self.id}")', "-e", source, "-e", "end tell")
         if done.returncode:
             wrong = done.stderr.strip()
             if any(sign in wrong for sign in REFUSED):
@@ -286,6 +300,64 @@ class Check:
         self.tell('click menu item "Neu Editを終了" of menu 1 of menu bar item 2 of menu bar 1')
         self.told("the menu ends it", wait_for(lambda: not self.running(), 8), self.running())
 
+    def view(self) -> tuple[list[str], list[str], bool]:
+        """What the menu for the view says, what of it can be used, and whether dark colors
+        have a check mark. Read without opening it, so it has to be right at any time."""
+        items = 'of menu items of menu 1 of menu bar item "表示" of menu bar 1'
+        names = (self.tell(f"get name {items}") or "").split(", ")[:4]
+        enabled = (self.tell(f"get enabled {items}") or "").split(", ")[:4]
+        dark = (self.tell(f'get value of attribute "AXMenuItemMarkChar" {items}') or "").split(", ")[3:4]
+        return names, [name for name, can in zip(names, enabled) if can == "true"], dark == ["✓"]
+
+    def shows(self, name: str, mode: str, sidebar: str, dark: bool, can: tuple[str, ...]) -> None:
+        wanted = [mode, sidebar, "missing value", "ダークモード"], list(can), dark
+        self.told(name, wait_for(lambda: self.view() == wanted, 5), self.view())
+
+    def viewing(self) -> None:
+        """The menu for the view, which follows the window in use."""
+        source, back = "ソースを表示", "閲覧に戻る"
+        show, hide, colors = "サイドバーを表示", "サイドバーを非表示", "ダークモード"
+        self.open(self.file("e.md"))
+        self.comes_forward()
+        self.needs_titles()
+        time.sleep(2)
+        self.shows("the menu offers the source, the sidebar and dark colors", source, show, False, (source, show, colors))
+        self.tell('keystroke "e" using command down')
+        self.shows("it says how to go back from the source", back, show, False, (back, show, colors))
+        self.tell('keystroke "b" using command down')
+        self.shows("it says how to hide the sidebar", back, hide, False, (back, hide, colors))
+        self.tell('keystroke "t" using {command down, shift down}')
+        self.shows("dark colors have a check mark", back, hide, True, (back, hide, colors))
+        self.picture("dark")
+        self.tell('click menu bar item "表示" of menu bar 1')
+        self.picture("view-menu")
+        self.tell(CANCEL)
+
+        self.open(self.file("f.toml", "a = 1\n"))
+        self.shows("a file with a source only has nothing to switch to", source, hide, True, (hide, colors))
+        self.tell('click menu item "前のタブ" of menu 1 of menu bar item "ウインドウ" of menu bar 1')
+        self.shows("back at the first tab, it says what that one shows", back, hide, True, (back, hide, colors))
+        self.tell('click menu item "次のタブ" of menu 1 of menu bar item "ウインドウ" of menu bar 1')
+        self.tell('click menu item "タブを新規ウインドウに移動" of menu 1 of menu bar item "ウインドウ" of menu bar 1')
+        wait_for(lambda: len(self.titles()) == 2)
+        self.shows("another window has its own", source, show, True, (show, colors))
+        self.tell(OTHER_WINDOW)
+        self.shows("back in the first window, it says what that one shows", back, hide, True, (back, hide, colors))
+        listed = self.tell('get name of menu items of menu 1 of menu bar item "ウインドウ" of menu bar 1') or ""
+        self.told("the windows are listed after all that", "e.md" in listed and "f.toml" in listed, listed)
+
+        for _ in range(2):
+            self.tell('keystroke "w" using command down')
+            time.sleep(1)
+        wait_for(lambda: not self.titles())
+        self.shows("without a window, only the check mark is left", source, show, True, ())
+        self.other_app()
+        self.open()
+        wait_for(self.titles)
+        self.comes_forward()
+        self.shows("with a blank window, there is nothing to switch", source, show, True, (show, colors))
+        self.quit()
+
     def quitting(self) -> None:
         """Asked by the Dock, with unsaved edits in two windows."""
         first, second = self.file("first.toml", "a = 1\n"), self.file("second.toml", "b = 1\n")
@@ -294,7 +366,7 @@ class Check:
         self.needs_titles()
         time.sleep(2)
         self.tell('keystroke "y"')
-        self.tell('click menu item "タブを新しいウインドウに移す" of menu 1 of menu bar item "ウインドウ" of menu bar 1')
+        self.tell('click menu item "タブを新規ウインドウに移動" of menu 1 of menu bar item "ウインドウ" of menu bar 1')
         wait_for(lambda: len(self.titles()) == 2, 5)
         time.sleep(1)
         self.tell(OTHER_WINDOW)
@@ -391,12 +463,12 @@ class Check:
         self.picture(f"{path.stem}-converted")
         return path
 
-    def type_japanese(self, app: str = "") -> None:
+    def type_japanese(self) -> None:
         """By the places on the keyboard: watashinonamaeha, and the space bar to convert it."""
         for code in (13, 0, 17, 0, 1, 4, 34, 45, 31, 45, 0, 46, 0, 14, 4, 0):
-            self.tell(f"key code {code}", app)
+            self.tell(f"key code {code}")
         time.sleep(1.5)
-        self.tell("key code 49", app)
+        self.tell("key code 49")
         time.sleep(1.5)
 
     def saved_once(self, path: Path) -> bool:
@@ -407,15 +479,29 @@ class Check:
         print(f"      {path.name}: {text!r}", flush=True)
         return re.fullmatch("(私|わたし)の(名前|なまえ)は\n?", text) is not None
 
-    def japanese(self) -> None:
-        """Ending the app, a tab and a window while text is being composed."""
-        usual = self.compose("usual.txt")
+    def commit(self, path: Path) -> None:
         self.tell(RETURN)
         time.sleep(1)
+        self.picture(f"{path.stem}-committed")
+
+    def save(self, path: Path) -> bool:
+        """With the key. If that does nothing, from the menu, to see what the document holds."""
         self.tell('keystroke "s" using command down')
-        self.told("what was committed as usual is there once", self.saved_once(usual))
-        self.tell('keystroke "w" using command down')
-        time.sleep(1)
+        if wait_for(lambda: path.read_text(encoding="utf-8"), 5):
+            return True
+        self.picture(f"{path.stem}-not-saved")
+        self.tell('click menu item "保存" of menu 1 of menu bar item "ファイル" of menu bar 1')
+        return False
+
+    def japanese(self) -> None:
+        """Ending the app, a tab and a window while text is being composed. Each starts the app
+        anew: a question that stays open would be in the way of the next."""
+        path = self.compose("usual.txt")
+        self.commit(path)
+        by_key = self.save(path)
+        self.told("what was committed as usual is there once", self.saved_once(path))
+        self.told("Cmd+S saves what was committed", by_key)
+        self.kill()
 
         # The input method gets these keys first, and may keep them. Return commits then; had
         # they come through, it would answer "Save".
@@ -424,12 +510,11 @@ class Check:
             self.tell(f'keystroke "{key}" using command down')
             time.sleep(1.5)
             self.picture(f"keys-{key}")
-        self.tell(RETURN)
-        time.sleep(1)
-        if self.running():
-            self.tell('keystroke "s" using command down')
+        self.commit(path)
+        if self.running() and not path.read_text(encoding="utf-8"):
+            self.save(path)
         self.told("Cmd+Q and Cmd+W lose nothing of the text being composed", self.saved_once(path))
-        self.quit()
+        self.kill()
 
         path = self.compose("quit.txt")
         stays = not self.quit(3)
@@ -437,9 +522,10 @@ class Check:
         self.tell(CANCEL)
         time.sleep(1)
         unsaved = not path.read_text(encoding="utf-8")
-        self.tell('keystroke "s" using command down')
+        self.save(path)
         self.told("ending it asks about text being composed, and cancelling keeps it",
                   stays and unsaved and self.saved_once(path))
+        self.kill()
 
         path = self.compose("tab.txt")
         self.tell('click menu item "タブを閉じる" of menu 1 of menu bar item "ファイル" of menu bar 1')
@@ -449,7 +535,7 @@ class Check:
         self.tell(RETURN)
         self.told("closing the tab from the menu asks about text being composed, and saves it once",
                   unsaved and self.saved_once(path))
-        time.sleep(1)
+        self.kill()
 
         path = self.compose("window.txt")
         self.tell('perform action "AXPress" of (value of attribute "AXCloseButton" of '
@@ -460,27 +546,11 @@ class Check:
         self.tell(RETURN)
         self.told("the close button asks about text being composed, and saves it once",
                   unsaved and self.saved_once(path))
-        self.compare()
-
-    def compare(self) -> None:
-        """What TextEdit does with the same keys. Only told, for someone to compare."""
-        app = "com.apple.TextEdit"
-        path = self.file("textedit.txt", "")
-        run("open", "-b", app, path)
-        wait_for(lambda: self.in_front() == app)
-        time.sleep(3)
-        self.type_japanese(app)
-        self.picture("textedit-converted")
-        for key in "swq":
-            self.tell(f'keystroke "{key}" using command down', app)
-            time.sleep(1.5)
-            self.picture(f"textedit-{key}")
-            print(f"      TextEdit after Cmd+{key.upper()}: {path.read_text(encoding='utf-8')!r}, in front: {self.in_front()}", flush=True)
 
     def all(self) -> bool:
         """Try everything. Returns whether nothing went wrong on the way."""
         fine = True
-        groups = (self.starting, self.refusing, self.menus, self.quitting, self.staying)
+        groups = (self.starting, self.refusing, self.menus, self.viewing, self.quitting, self.staying)
         for group in (self.japanese,) if PLANNED is JAPANESE else groups:
             try:
                 group()

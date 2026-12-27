@@ -49,7 +49,7 @@ fi
 
 commit=$(git rev-parse --short=9 HEAD)
 [ -z "$(git status --porcelain --untracked-files=no)" ] || commit="$commit+"
-echo "ビルドしています（コミット $commit）。初回は時間がかかります。"
+echo "ビルドしています（コミット ${commit}）。初回は時間がかかります。"
 cargo build --release --locked -p neuedit
 
 # The same build again only gets the files, also while it runs.
@@ -70,5 +70,5 @@ if ! pgrep -x neuedit-dev > /dev/null; then
     { echo "commit $commit"; sw_vers; } > "$log"
 fi
 open -a "$app" --stdout "$log" --stderr "$log" --env RUST_BACKTRACE=1 "${files[@]}"
-echo "Neu Edit Dev（コミット $commit）で開きました。"
+echo "Neu Edit Dev（コミット ${commit}）で開きました。"
 echo "ログ: $log"

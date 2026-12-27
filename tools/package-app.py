@@ -6,7 +6,7 @@
 NEUEDIT is the program, `target/release/neuedit` by default, which has to be built. With
 `--dev` it becomes `Neu Edit Dev.app`, to try beside the real one: with an identifier,
 settings and a running instance of its own (`ne_core::edition`), and offered for no files.
-COMMIT is shown in "About". The app is signed for this computer only ("ad hoc", without a
+COMMIT is shown in "About"; without `--dev` it is the one that is checked out. The app is signed for this computer only ("ad hoc", without a
 certificate): on another one, macOS refuses it unless the user allows it.
 """
 
@@ -20,11 +20,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def git(*command: str) -> str:
+    return subprocess.run(["git", *command], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def revision() -> str:
+    return git("rev-parse", "--short=9", "HEAD")
+
+
 def build_number() -> str:
     """How many commits led here. macOS takes only numbers and periods for a build."""
-    def git(*command: str) -> str:
-        return subprocess.run(["git", *command], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
-
     if git("rev-parse", "--is-shallow-repository") != "false":
         sys.exit("the history is cut short, so its commits cannot be counted: git fetch --unshallow")
     return git("rev-list", "--count", "HEAD")
@@ -59,13 +64,14 @@ def main() -> None:
 
     info = plistlib.loads((ROOT / "packaging/macos/Info.plist").read_bytes())
     # macOS takes only numbers here; `0.3.0-rc.1` keeps its number.
-    info["CFBundleShortVersionString"] = info["CFBundleVersion"] = version.split("-")[0]
+    info["CFBundleShortVersionString"] = version.split("-")[0]
+    # Goes up with each build, also from a candidate to its version: how macOS tells the newer.
+    info["CFBundleVersion"] = build_number()
+    info["NeuEditGitRevision"] = commit or revision()
     if commit:
         info["CFBundleName"] = info["CFBundleDisplayName"] = "Neu Edit Dev"
         info["CFBundleIdentifier"] += ".dev"
         info["CFBundleExecutable"] = info["CFBundleIconFile"] = "neuedit-dev"
-        info["CFBundleVersion"] = build_number()
-        info["NeuEditGitRevision"] = commit
         del info["CFBundleDocumentTypes"]
 
     app = ROOT / f"target/app/{info['CFBundleName']}.app"

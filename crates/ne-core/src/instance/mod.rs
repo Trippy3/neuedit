@@ -413,7 +413,11 @@ mod tests {
         });
         let claimed = claim_with(&dir, &request(&["/x/a.md"]), quick());
         ending.join().unwrap();
-        assert!(matches!(claimed, Ok(Claim::Primary(_))));
+        match claimed {
+            Ok(Claim::Primary(_)) => {}
+            Ok(Claim::Forwarded) => panic!("nobody opened the files"),
+            Err(error) => panic!("it was not replaced: {error:?}"),
+        }
     }
 
     #[test]

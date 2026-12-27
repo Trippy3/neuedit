@@ -176,6 +176,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # The build number counts the commits.
+          # The app tells its commit, which is to be one of the branch and not the merge
+          # that GitHub makes up for a pull request.
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
       - name: Make the disk image
         run: tools/package-dmg.sh
       - name: Note the checksum of SHA256SUMS
@@ -215,6 +218,31 @@ jobs:
           name: pictures-macos-${{ matrix.macos }}
           path: ${{ runner.temp }}/pictures/
           retention-days: 7
+
+  # The disk image alone, to download and try before there is a release.
+  dmg-to-try:
+    needs: [dmg, try-dmg]
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dmg
+          path: dmg
+      - name: This is the file that was tried
+        working-directory: dmg
+        env:
+          SUMS: ${{ needs.dmg.outputs.sums }}
+        run: |
+          echo "$SUMS  SHA256SUMS" | sha256sum --check
+          sha256sum --check --strict SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          path: dmg/*.dmg
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
 
   # The only job that may write. It runs nothing of this repository's.
   draft:
