@@ -480,6 +480,10 @@ class Check:
         return re.fullmatch("(私|わたし)の(名前|なまえ)は\n?", text) is not None
 
     def commit(self, path: Path) -> None:
+        """Return only takes the candidate as long as the list is shown, and the next one
+        commits. Had the first done so, it is a new line."""
+        self.tell(RETURN)
+        time.sleep(1)
         self.tell(RETURN)
         time.sleep(1)
         self.picture(f"{path.stem}-committed")

@@ -160,7 +160,12 @@ impl Render for DocumentView {
             .track_focus(&self.focus_handle)
             // A press anywhere in the document is the user taking over: stop placing.
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.spots.cancel()))
-            .on_action(cx.listener(Self::toggle_mode))
+            // Without one, the menu bar of macOS greys the item out. Elsewhere nothing would show
+            // that the key does nothing here.
+            .when(
+                cfg!(not(target_os = "macos")) || self.switches_mode(),
+                |this| this.on_action(cx.listener(Self::toggle_mode)),
+            )
             .on_action(cx.listener(Self::toggle_theme))
             .on_action(cx.listener(Self::save))
             .when(
