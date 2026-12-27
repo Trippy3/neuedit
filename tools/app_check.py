@@ -134,10 +134,16 @@ class Check:
         return wait_for(lambda: self.in_front() == self.id)
 
     def titles(self) -> list[str]:
-        """The titles of its windows, each empty if this process may not see them."""
+        """The titles of its windows. Those without one are AppKit's own, not seen by anybody.
+        Without the permission to read titles there are none: see `needs_titles`."""
         source = ("ObjC.import('CoreGraphics'); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0)))"
-                  f".filter(w => w.kCGWindowOwnerName == '{self.name}' && w.kCGWindowLayer == 0).map(w => w.kCGWindowName || ''))")
+                  f".filter(w => w.kCGWindowOwnerName == '{self.name}' && w.kCGWindowLayer == 0).map(w => w.kCGWindowName).filter(name => name))")
         return json.loads(script(source))
+
+    def needs_titles(self) -> None:
+        """Call this with a window open, before counting on there being none."""
+        if not wait_for(self.titles):
+            raise NotAllowed("the titles of windows cannot be read")
 
     def open(self, *files: Path, more: tuple[str, ...] = ()) -> None:
         done = run("open", "-a", self.app, "--stdout", self.log, "--env", f"NE_INSTANCE_DIR={self.folder / 'i'}",
@@ -272,6 +278,7 @@ class Check:
         first, second = self.file("first.toml", "a = 1\n"), self.file("second.toml", "b = 1\n")
         self.open(first, second)
         self.comes_forward()
+        self.needs_titles()
         time.sleep(2)
         self.tell('keystroke "y"')
         self.tell('click menu item "タブを新しいウインドウに移す" of menu 1 of menu bar item "ウインドウ" of menu bar 1')
@@ -317,6 +324,7 @@ class Check:
         page = self.file("page.html", "<!DOCTYPE html><h1>page</h1>")
         self.open(first)
         self.comes_forward()
+        self.needs_titles()
         time.sleep(3)
         pid = self.running()
         self.tell('keystroke "w" using command down')
@@ -341,14 +349,19 @@ class Check:
         done = run(self.cli, big, page, env=self.env, stdin=subprocess.DEVNULL)
         self.told("the terminal's files get a new window, in front", done.returncode == 0 and self.running() == pid
                   and wait_for(lambda: len(self.titles()) == 1) and self.comes_forward(), f"{done.returncode} {done.stderr}")
-        time.sleep(3)
-        print(f"      with a big file and a page: {self.memory()}")
-        for _ in range(2):
-            self.tell('keystroke "w" using command down')
-            time.sleep(1)
-        wait_for(lambda: not self.titles(), 8)
-        time.sleep(5)
-        print(f"      closed again: {self.memory()}")
+        # What closed windows leave behind would grow with each round.
+        for turn in range(1, 5):
+            if turn > 1:
+                run(self.cli, big, page, env=self.env, stdin=subprocess.DEVNULL)
+                wait_for(self.titles)
+            time.sleep(3)
+            opened = self.memory()
+            for _ in range(2):
+                self.tell('keystroke "w" using command down')
+                time.sleep(1)
+            wait_for(lambda: not self.titles(), 8)
+            time.sleep(4)
+            print(f"      round {turn}, a big file and a page: {opened}; closed: {self.memory()}")
 
         self.tell('keystroke "q" using command down')
         self.told("Cmd+Q ends it without a window", wait_for(lambda: not self.running(), 8), self.running())

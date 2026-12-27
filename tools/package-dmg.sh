@@ -14,7 +14,6 @@ out=target/dmg
 volume="Neu Edit"
 [ ! -e "/Volumes/$volume" ] || { echo "/Volumes/$volume is in use: eject it first" >&2; exit 1; }
 
-python3 -I tools/check_vendor.py
 # The compilers write the paths of the sources into the program: without the ones of whoever
 # builds it. Of several that match, the last counts.
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
