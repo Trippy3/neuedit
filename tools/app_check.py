@@ -378,7 +378,8 @@ class Check:
         self.told("Cmd+Q ends it without a window", wait_for(lambda: not self.running(), 8), self.running())
 
     def compose(self, name: str) -> Path:
-        """Open an empty file, and type a sentence up to its conversion."""
+        """Open an empty file, which has to be one that opens as its source, and type a
+        sentence up to its conversion."""
         path = self.file(name, "")
         self.open(path)
         self.comes_forward()
@@ -403,7 +404,7 @@ class Check:
 
     def japanese(self) -> None:
         """Ending the app, a tab and a window while text is being composed."""
-        usual = self.compose("usual.md")
+        usual = self.compose("usual.txt")
         self.tell("key code 124")  # The next clause.
         time.sleep(1)
         self.picture("usual-next-clause")
@@ -414,7 +415,7 @@ class Check:
         self.tell('keystroke "w" using command down')
         time.sleep(1)
 
-        path = self.compose("quit.md")
+        path = self.compose("quit.txt")
         self.tell('keystroke "q" using command down')
         time.sleep(2)
         self.picture("quit-asks")
@@ -427,7 +428,7 @@ class Check:
         self.tell('keystroke "w" using command down')
         time.sleep(1)
 
-        path = self.compose("tab.md")
+        path = self.compose("tab.txt")
         self.tell('keystroke "w" using command down')
         time.sleep(2)
         self.picture("tab-asks")
@@ -435,8 +436,9 @@ class Check:
         self.told("Cmd+W asks about text being composed, and saves it once", self.saved_once(path))
         time.sleep(1)
 
-        path = self.compose("window.md")
-        self.tell("click (first button of window 1 whose subrole is \"AXCloseButton\")")
+        path = self.compose("window.txt")
+        self.tell('perform action "AXPress" of (value of attribute "AXCloseButton" of '
+                  '(first window whose name contains "window.txt"))')
         time.sleep(2)
         self.picture("window-asks")
         self.tell(RETURN)
