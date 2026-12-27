@@ -95,6 +95,7 @@ JAPANESE = [
     "ending it asks about text being composed, and cancelling keeps it",
     "closing the tab from the menu asks about text being composed, and saves it once",
     "the close button asks about text being composed, and saves it once",
+    "saving from the menu keeps text being composed out of an edited file",
 ]
 PLANNED = JAPANESE if "--japanese" in sys.argv else STARTING + REFUSING + MENUS + VIEWING + QUITTING + STAYING
 # What macOS answers to a process without the permission: for keys, for looking into another
@@ -464,14 +465,17 @@ class Check:
         self.tell('keystroke "q" using command down')
         self.told("Cmd+Q ends it without a window", wait_for(lambda: not self.running(), 8), self.running())
 
-    def compose(self, name: str) -> Path:
-        """Open an empty file, which has to be one that opens as its source, and type a
-        sentence up to its conversion."""
-        path = self.file(name, "")
+    def compose(self, name: str, text: str = "") -> Path:
+        """Open a file, which has to be one that opens as its source, and type a sentence up to
+        its conversion. If the file holds text, edit it before."""
+        path = self.file(name, text)
         self.open(path)
         self.comes_forward()
         self.needs_titles()
         time.sleep(3)
+        if text:
+            self.tell(RETURN)
+            time.sleep(1)
         self.type_japanese()
         self.picture(f"{path.stem}-converted")
         return path
@@ -563,6 +567,24 @@ class Check:
         self.tell(RETURN)
         self.told("the close button asks about text being composed, and saves it once",
                   unsaved and self.saved_once(path))
+        self.kill()
+
+        # Text that is cancelled is no change to the editor. Had it been saved, it would stay in
+        # the file, and the second time there would be nothing to save.
+        path = self.compose("edited.txt", "ABCDE\n")
+        saves = 'click menu item "保存" of menu 1 of menu bar item "ファイル" of menu bar 1'
+        self.tell(saves)
+        time.sleep(2)
+        first = path.read_text(encoding="utf-8")
+        self.picture("edited-saving")
+        for _ in range(4):
+            self.tell(CANCEL)
+            time.sleep(0.5)
+        self.picture("edited-cancelled")
+        self.tell(saves)
+        saved = wait_for(lambda: path.read_text(encoding="utf-8") == "\nABCDE\n", 5)
+        self.told("saving from the menu keeps text being composed out of an edited file",
+                  first == "ABCDE\n" and saved, (first, path.read_text(encoding="utf-8")))
 
     def all(self) -> bool:
         """Try everything. Returns whether nothing went wrong on the way."""
