@@ -19,6 +19,7 @@ wrong, and 3 if nothing is wrong but not everything was tried.
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -72,10 +73,11 @@ STAYING = [
 # With --japanese. The pictures are for someone to look at: whether text was being composed at
 # all, and whether the clause can be told apart.
 JAPANESE = [
-    "Cmd+Q asks about text being composed, and cancelling keeps it",
-    "Cmd+W asks about text being composed, and saves it once",
-    "the close button asks about text being composed, and saves it once",
     "what was committed as usual is there once",
+    "Cmd+Q and Cmd+W lose nothing of the text being composed",
+    "ending it asks about text being composed, and cancelling keeps it",
+    "closing the tab from the menu asks about text being composed, and saves it once",
+    "the close button asks about text being composed, and saves it once",
 ]
 PLANNED = JAPANESE if "--japanese" in sys.argv else STARTING + REFUSING + MENUS + QUITTING + STAYING
 # What macOS answers to a process without the permission: for keys, for looking into another
@@ -177,11 +179,11 @@ class Check:
             os.kill(pid, 9)
         wait_for(lambda: not self.running(), 8)
 
-    def tell(self, source: str) -> str | None:
+    def tell(self, source: str, app: str = "") -> str | None:
         """Use the app like a person, by keys and menus. None if that did not work, such as
-        for a menu that is not there."""
+        for a menu that is not there. `app` is the identifier of another one."""
         done = run("osascript", "-e", 'tell application "System Events" to tell (first process whose '
-                   f'bundle identifier is "{self.id}")', "-e", source, "-e", "end tell")
+                   f'bundle identifier is "{app or self.id}")', "-e", source, "-e", "end tell")
         if done.returncode:
             wrong = done.stderr.strip()
             if any(sign in wrong for sign in REFUSED):
@@ -361,7 +363,7 @@ class Check:
         self.told("the terminal's files get a new window, in front", done.returncode == 0 and self.running() == pid
                   and wait_for(lambda: len(self.titles()) == 1) and self.comes_forward(), f"{done.returncode} {done.stderr}")
         # What closed windows leave behind would grow with each round.
-        for turn in range(1, 5):
+        for turn in range(1, 9):
             if turn > 1:
                 run(self.cli, big, page, env=self.env, stdin=subprocess.DEVNULL)
                 wait_for(self.titles)
@@ -385,29 +387,29 @@ class Check:
         self.comes_forward()
         self.needs_titles()
         time.sleep(3)
-        # By their places on the keyboard: watashinonamaeha.
-        for code in (13, 0, 17, 0, 1, 4, 34, 45, 31, 45, 0, 46, 0, 14, 4, 0):
-            self.tell(f"key code {code}")
-        time.sleep(1.5)
-        self.picture(f"{path.stem}-typed")
-        self.tell("key code 49")  # Space: convert.
-        time.sleep(1.5)
+        self.type_japanese()
         self.picture(f"{path.stem}-converted")
         return path
 
+    def type_japanese(self, app: str = "") -> None:
+        """By the places on the keyboard: watashinonamaeha, and the space bar to convert it."""
+        for code in (13, 0, 17, 0, 1, 4, 34, 45, 31, 45, 0, 46, 0, 14, 4, 0):
+            self.tell(f"key code {code}", app)
+        time.sleep(1.5)
+        self.tell("key code 49", app)
+        time.sleep(1.5)
+
     def saved_once(self, path: Path) -> bool:
-        """Return was pressed at "Save": the text is in the file, and not twice."""
+        """Whether the sentence gets into the file, and not twice. Its kanji are left to the
+        input method: it learns, and to cancel may take them back."""
         wait_for(lambda: path.read_text(encoding="utf-8"), 5)
         text = path.read_text(encoding="utf-8")
         print(f"      {path.name}: {text!r}", flush=True)
-        return "名前" in text and text.count("名前") == 1 and text.count("私") + text.count("わたし") == 1
+        return re.fullmatch("(私|わたし)の(名前|なまえ)は\n?", text) is not None
 
     def japanese(self) -> None:
         """Ending the app, a tab and a window while text is being composed."""
         usual = self.compose("usual.txt")
-        self.tell("key code 124")  # The next clause.
-        time.sleep(1)
-        self.picture("usual-next-clause")
         self.tell(RETURN)
         time.sleep(1)
         self.tell('keystroke "s" using command down')
@@ -415,25 +417,38 @@ class Check:
         self.tell('keystroke "w" using command down')
         time.sleep(1)
 
+        # The input method gets these keys first, and may keep them. Return commits then; had
+        # they come through, it would answer "Save".
+        path = self.compose("keys.txt")
+        for key in "qw":
+            self.tell(f'keystroke "{key}" using command down')
+            time.sleep(1.5)
+            self.picture(f"keys-{key}")
+        self.tell(RETURN)
+        time.sleep(1)
+        if self.running():
+            self.tell('keystroke "s" using command down')
+        self.told("Cmd+Q and Cmd+W lose nothing of the text being composed", self.saved_once(path))
+        self.quit()
+
         path = self.compose("quit.txt")
-        self.tell('keystroke "q" using command down')
-        time.sleep(2)
+        stays = not self.quit(3)
         self.picture("quit-asks")
-        stays = bool(self.running())
         self.tell(CANCEL)
         time.sleep(1)
-        self.picture("quit-cancelled")
+        unsaved = not path.read_text(encoding="utf-8")
         self.tell('keystroke "s" using command down')
-        self.told("Cmd+Q asks about text being composed, and cancelling keeps it", stays and self.saved_once(path))
-        self.tell('keystroke "w" using command down')
-        time.sleep(1)
+        self.told("ending it asks about text being composed, and cancelling keeps it",
+                  stays and unsaved and self.saved_once(path))
 
         path = self.compose("tab.txt")
-        self.tell('keystroke "w" using command down')
+        self.tell('click menu item "タブを閉じる" of menu 1 of menu bar item "ファイル" of menu bar 1')
         time.sleep(2)
         self.picture("tab-asks")
+        unsaved = not path.read_text(encoding="utf-8")
         self.tell(RETURN)
-        self.told("Cmd+W asks about text being composed, and saves it once", self.saved_once(path))
+        self.told("closing the tab from the menu asks about text being composed, and saves it once",
+                  unsaved and self.saved_once(path))
         time.sleep(1)
 
         path = self.compose("window.txt")
@@ -441,8 +456,26 @@ class Check:
                   '(first window whose name contains "window.txt"))')
         time.sleep(2)
         self.picture("window-asks")
+        unsaved = not path.read_text(encoding="utf-8")
         self.tell(RETURN)
-        self.told("the close button asks about text being composed, and saves it once", self.saved_once(path))
+        self.told("the close button asks about text being composed, and saves it once",
+                  unsaved and self.saved_once(path))
+        self.compare()
+
+    def compare(self) -> None:
+        """What TextEdit does with the same keys. Only told, for someone to compare."""
+        app = "com.apple.TextEdit"
+        path = self.file("textedit.txt", "")
+        run("open", "-b", app, path)
+        wait_for(lambda: self.in_front() == app)
+        time.sleep(3)
+        self.type_japanese(app)
+        self.picture("textedit-converted")
+        for key in "swq":
+            self.tell(f'keystroke "{key}" using command down', app)
+            time.sleep(1.5)
+            self.picture(f"textedit-{key}")
+            print(f"      TextEdit after Cmd+{key.upper()}: {path.read_text(encoding='utf-8')!r}, in front: {self.in_front()}", flush=True)
 
     def all(self) -> bool:
         """Try everything. Returns whether nothing went wrong on the way."""
