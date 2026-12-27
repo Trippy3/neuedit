@@ -1,0 +1,87 @@
+#!/bin/bash
+# Make the disk image that people install Neu Edit from, on a Mac with Apple silicon, in
+# target/dmg, with SHA256SUMS:
+#
+#     tools/package-dmg.sh
+#
+# In it is `Neu Edit.app`, signed ad hoc, beside a link to Applications. Only macOS's own
+# tools are used. Finder lays out the window, so this needs a session with a desktop, and
+# leave to control Finder. Written for the bash 3.2 of macOS.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ "$(uname -s) $(uname -m)" = "Darwin arm64" ] || { echo "needs a Mac with Apple silicon" >&2; exit 1; }
+out=target/dmg
+volume="Neu Edit"
+[ ! -e "/Volumes/$volume" ] || { echo "/Volumes/$volume is in use: eject it first" >&2; exit 1; }
+
+python3 -I tools/check_vendor.py
+# The compilers write the paths of the sources into the program: without the ones of whoever
+# builds it. Of several that match, the last counts.
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+flags= c_flags=
+for map in "$HOME=/home" "$cargo_home=/cargo" "$(rustc --print sysroot)=/rust" "$PWD=/neuedit"; do
+    case $map in *[[:space:]]*) echo "a path with a space: $map" >&2; exit 2 ;; esac
+    flags=$flags${flags:+$'\x1f'}--remap-path-prefix=$map
+    c_flags="$c_flags -ffile-prefix-map=$map"
+done
+CARGO_ENCODED_RUSTFLAGS=$flags CFLAGS="${CFLAGS:-}$c_flags" CXXFLAGS="${CXXFLAGS:-}$c_flags" \
+    cargo build --release --locked -p neuedit
+app="target/app/Neu Edit.app"
+python3 -I tools/package-app.py
+version=$(target/release/neuedit --version | cut -d' ' -f2)
+
+rm -rf target/dmg
+mkdir -p "$out/root/.background"
+# Whatever still names a home folder stops here.
+if grep -raoE '/(home|Users)/[[:alnum:]._-]+/[[:graph:]]{0,80}' "$app" > "$out/paths" ||
+    grep -raoF -e "$HOME/" -e "$PWD/" "$app" >> "$out/paths"; then
+    echo "the app names folders of whoever builds it:" >&2
+    sort "$out/paths" | uniq -c | sort -rn | head -20 >&2
+    exit 1
+fi
+rm "$out/paths"
+
+ditto "$app" "$out/root/Neu Edit.app"
+ln -s /Applications "$out/root/Applications"
+# Both sizes in one file, for screens with either.
+tiffutil -cathidpicheck packaging/macos/dmg.png "packaging/macos/dmg@2x.png" -out "$out/root/.background/dmg.tiff"
+
+hdiutil create -quiet -srcfolder "$out/root" -volname "$volume" -fs HFS+ -format UDRW "$out/draft.dmg"
+trap 'hdiutil detach -quiet -force "/Volumes/$volume" 2> /dev/null || true' EXIT
+hdiutil attach -quiet -readwrite -noverify -noautoopen "$out/draft.dmg"
+osascript <<END
+tell application "Finder"
+    tell disk "$volume"
+        open
+        tell container window
+            set current view to icon view
+            set toolbar visible to false
+            set statusbar visible to false
+            set bounds to {200, 120, 840, 548}
+        end tell
+        tell icon view options of container window
+            set arrangement to not arranged
+            set icon size to 128
+            set text size to 13
+            set background picture to file ".background:dmg.tiff"
+        end tell
+        set position of item "Neu Edit.app" to {170, 190}
+        set position of item "Applications" to {470, 190}
+        update without registering applications
+        delay 2
+        close
+    end tell
+end tell
+END
+sync
+for attempt in 1 2 3 4 5; do # Something may still look at it.
+    hdiutil detach -quiet "/Volumes/$volume" && break
+    [ "$attempt" -lt 5 ] || { echo "cannot eject the draft" >&2; exit 1; }
+    sleep 3
+done
+trap - EXIT
+dmg=NeuEdit-$version-macos-arm64.dmg
+hdiutil convert -quiet "$out/draft.dmg" -format UDZO -imagekey zlib-level=9 -o "$out/$dmg"
+rm -rf target/dmg/root target/dmg/draft.dmg
+(cd "$out" && shasum -a 256 "$dmg" > SHA256SUMS)
+ls -l "$out"

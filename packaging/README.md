@@ -10,6 +10,9 @@
 | The same with a DEV badge, for the copy that is tried beside it ([docs/macos.md](../docs/macos.md)) | `macos/icon-dev.svg`, `macos/neuedit-dev.icns` |
 | Makes `Neu Edit.app`, on macOS | `../tools/package-app.py` |
 | Starts that app, hands it files and ends it, the way Finder and the Dock do | `../tools/app_check.py` |
+| Makes the disk image that people install it from, on macOS | `../tools/package-dmg.sh` |
+| What the window of that image shows, and what draws it | `macos/dmg.svg`, `macos/dmg.py` |
+| Checks what is in the image, and uses the app from it | `../tools/try-dmg.sh` |
 | Makes the `.deb` | `../tools/package-deb.sh` |
 | Installs or updates, starts and removes it on a clean Ubuntu | `../tools/try-deb.sh` |
 | Does both on GitHub, and drafts releases | `../.github/workflows/release.yml`, [RELEASING.md](../RELEASING.md) |
@@ -32,4 +35,5 @@ ln -s "/Applications/Neu Edit.app/Contents/MacOS/neuedit" ~/.local/bin/neuedit
 not become the default for any.
 
 The app is signed ad hoc, which macOS on Apple silicon needs to run it at all. That does not
-say who made it.
+say who made it. The disk image is not signed. Its background is drawn on Linux and kept as
+`dmg.png` and `dmg@2x.png`; Finder places the icons when the image is made.

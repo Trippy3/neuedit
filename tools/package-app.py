@@ -30,6 +30,19 @@ def build_number() -> str:
     return git("rev-list", "--count", "HEAD")
 
 
+def licenses() -> str:
+    """Neu Edit's license and notices, and those of everything in it, in one text."""
+    built_with = ROOT / "target/app/licenses"
+    subprocess.run([sys.executable, "-I", ROOT / "tools/licenses.py", built_with, "--target", "aarch64-apple-darwin"],
+                   check=True, stdout=subprocess.DEVNULL)
+    parts = [ROOT / name for name in ("LICENSE", "NOTICE", "THIRD_PARTY.md", "brand/Sora-OFL.txt")]
+    texts = [part.read_text(encoding="utf-8") for part in (*parts, built_with)]
+    built_with.unlink()
+    first = ("Neu Edit, https://github.com/Trippy3/neuedit\n\nLicensed under the Apache License, Version 2.0, which "
+             "follows. After it: the notices,\nthe material from others in Neu Edit's own source, and what it is built with.\n")
+    return f"\n{'=' * 80}\n\n".join((first, *texts))
+
+
 def main() -> None:
     arguments = sys.argv[1:]
     commit = None
@@ -62,9 +75,7 @@ def main() -> None:
     (contents / "Resources").mkdir()
     shutil.copy2(program, contents / "MacOS" / info["CFBundleExecutable"])
     shutil.copy2(ROOT / f"packaging/macos/{info['CFBundleIconFile']}.icns", contents / "Resources")
-    for name in ("LICENSE", "NOTICE", "THIRD_PARTY.md"):
-        shutil.copy2(ROOT / name, contents / "Resources")
-
+    (contents / "Resources/LICENSES.txt").write_text(licenses(), encoding="utf-8")
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
 
     subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
