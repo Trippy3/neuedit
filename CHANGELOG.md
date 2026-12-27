@@ -6,6 +6,8 @@ that means before 1.0.
 
 ## Unreleased
 
+- On Linux, a message from another program on the message bus (D-Bus) could stop the dialog for choosing files until Neu Edit was started again ([RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724)). The library is updated there. An older version of it, which other parts such as accessibility use, has no fix yet. macOS is not affected
+
 ## 0.3.0 - 2026-12-27
 
 - Neu Edit runs on macOS 15 and later, on Macs with Apple silicon. It comes as a disk image, not notarized by Apple: [README.md](README.md) says how to allow it the first time
