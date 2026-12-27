@@ -59,6 +59,7 @@ version.
 - The tagged commit is on `main`, and CI passed for that very commit.
 - The package is built once. The files that were tried on Ubuntu 22.04 and 24.04 are the ones in the draft, by their checksums.
 - The disk image is built once, too. The one tried on macOS 15 and 26 is the one in the draft. What it holds, its ad hoc signature and how the app starts, saves and ends are checked there; the warning of macOS about a downloaded app is not.
+- A pull request leaves that disk image to download, once it was tried. It is what a release would hold, except for the version.
 - One `SHA256SUMS` lists all files, and GitHub attests where they come from.
 - The package installs on a clean system, and in another one it updates an older package: the newest candidate of the same version. A candidate, and a version that had none, updates the last version published.
 - If that older package cannot be had, or is not the right one by its name, version and checksum, the workflow stops. The update is left out only while no version has been published yet, for a candidate or a version without one.
