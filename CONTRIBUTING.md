@@ -33,6 +33,21 @@ Code, comments and commit messages are in English; the user interface and the do
 `docs/` are in Japanese. Commit subjects start with a type: `feat:`, `fix:`, `refactor:`,
 `docs:`, `test:`, `perf:`, `ci:` or `chore:`.
 
+## Updating dependencies
+
+Dependabot opens the pull requests ([.github/dependabot.yml](.github/dependabot.yml)), and a person merges them. An ordinary
+update waits 7 days after its release, a new major version of a crate 14. A security update does not wait.
+
+Look at these in every one of them, a security update too:
+
+- The crates that are new in `Cargo.lock`, also those that others bring in: who publishes them, and what for
+- Build scripts and procedural macros that are new or changed. They run while Neu Edit is built
+- For an action, that it is still pinned to a commit
+- For `gpui*`, [vendor/README.md](vendor/README.md): the vendored crate has to fit the version
+
+An advisory without a fix can be ignored in `deny.toml`, with the reason, a date on which the exception ends, and what has to
+happen for it to be removed. `patched = "deny"` stays, so that a version with a fix cannot go back.
+
 ## Tests that need a screen
 
 These are not run in CI. Build with `cargo build --release` first, and choose by what changed:

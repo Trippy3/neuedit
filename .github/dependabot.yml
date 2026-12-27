@@ -1,0 +1,42 @@
+# Security updates come at once: a cooldown holds back version updates only. Nothing is merged
+# without a look, which CONTRIBUTING.md describes.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    # Time for others to find out that a new version is broken, or not what it says.
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    commit-message:
+      prefix: "chore"
+    groups:
+      # Pinned together, and one of them is vendored (vendor/README.md).
+      gpui:
+        patterns: ["gpui*"]
+      # A new major version matches no group and gets a pull request of its own.
+      cargo:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    # Days by the kind of version are not supported here.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
