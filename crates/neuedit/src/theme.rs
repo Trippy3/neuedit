@@ -23,6 +23,19 @@ pub fn red_text(dark: bool) -> gpui_kit::Hsla {
     gpui_kit::rgb(if dark { RED_ON_DARK } else { RED }).into()
 }
 
+/// Behind the clause that an input method converts. Dark's selection is too close to its
+/// background for that; this is Solarized's blue on it, darker so that the text on it can be
+/// read (contrast 5.5, and 2.5 with the background). Light's selection stands out.
+#[cfg(target_os = "macos")]
+pub fn clause(cx: &App) -> gpui_kit::Hsla {
+    use gpui_kit::component::ActiveTheme as _;
+    if cx.theme().mode.is_dark() {
+        gpui_kit::rgb(0x19699b).into()
+    } else {
+        cx.theme().selection
+    }
+}
+
 /// Japanese-capable UI font per platform.
 fn ui_font() -> &'static str {
     if cfg!(target_os = "macos") {

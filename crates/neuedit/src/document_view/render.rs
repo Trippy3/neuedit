@@ -57,11 +57,19 @@ impl DocumentView {
             },
             _ => match &self.editor {
                 // The whole of the document, not a field in it: no frame.
-                Some(editor) => Editor::new(editor)
-                    .bordered(false)
-                    .rounded_none()
-                    .size_full()
-                    .into_any_element(),
+                Some(editor) => {
+                    let view = Editor::new(editor)
+                        .bordered(false)
+                        .rounded_none()
+                        .size_full();
+                    #[cfg(target_os = "macos")]
+                    let view = div()
+                        .relative()
+                        .size_full()
+                        .child(view)
+                        .children(self.clause_line(cx));
+                    view.into_any_element()
+                }
                 None => div().into_any_element(),
             },
         }

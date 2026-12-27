@@ -168,7 +168,7 @@ pub struct DocumentView {
     editor: Option<Entity<EditorState>>,
     /// Marks the clause being converted, in the editor.
     #[cfg(target_os = "macos")]
-    clause_marks: Option<gpui_kit::component::input::RangeDecorationCollection>,
+    clause_marks: Option<clause::ClauseMarks>,
     subscriptions: Vec<Subscription>,
     tasks: Vec<Task<()>>,
     first_frame_reported: bool,
@@ -437,13 +437,13 @@ impl DocumentView {
         self.subscriptions.push(subscription);
         #[cfg(target_os = "macos")]
         {
-            let marks = editor.update(cx, |editor, cx| {
-                editor.create_range_decorations_collection(Vec::new(), cx)
-            });
-            self.clause_marks = Some(marks);
+            self.clause_marks = Some(clause::ClauseMarks::new(&editor, cx));
             let subscription = cx.observe_in(&editor, window, |this, _, window, cx| {
                 this.mark_clause(window, cx);
             });
+            self.subscriptions.push(subscription);
+            let subscription =
+                cx.observe_global_in::<gpui_kit::component::Theme>(window, Self::mark_clause);
             self.subscriptions.push(subscription);
         }
         self.editor = Some(editor);
