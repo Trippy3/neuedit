@@ -173,10 +173,11 @@ class Check:
     def comes_forward(self) -> bool:
         return wait_for(lambda: self.in_front() == self.id)
 
-    def titles(self) -> list[str]:
-        """The titles of its windows. Those without one are AppKit's own, not seen by anybody.
+    def titles(self, seen: bool = True) -> list[str]:
+        """The titles of its windows on the screen, or of all that macOS lists: version 26 may
+        list a closed one for long after. Those without one are AppKit's own, not seen by anybody.
         Without the permission to read titles there are none: see `needs_titles`."""
-        source = ("ObjC.import('CoreGraphics'); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0)))"
+        source = (f"ObjC.import('CoreGraphics'); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo({int(seen)}, 0)))"
                   f".filter(w => w.kCGWindowOwnerName == '{self.name}' && w.kCGWindowLayer == 0).map(w => w.kCGWindowName).filter(name => name))")
         return json.loads(script(source))
 
@@ -436,7 +437,7 @@ class Check:
                 ("without a window, it can be ended", "Neu Editを終了", "2", "true")):
             got = self.tell(f'get enabled of menu item "{item}" of menu 1 of menu bar item {menu} of menu bar 1')
             self.told(name, got == right, got)
-        print(f"      closed after a small file: {self.memory()}")
+        print(f"      closed after a small file: {self.memory()}, still listed: {self.titles(seen=False)}")
 
         self.other_app()
         self.open()  # What a click in the Dock sends.
