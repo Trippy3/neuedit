@@ -1,8 +1,8 @@
 # Releasing
 
 Packages are made for releases, not for every change. The tag of a version makes GitHub
-Actions build the package, try it and put it in a draft. A person tries the draft and
-publishes it. Packages built anywhere else are not given out.
+Actions build the Linux package and the disk image for macOS, try them and put them in a
+draft. A person tries the draft and publishes it. Packages built anywhere else are not given out.
 
 ## Versions
 
@@ -37,7 +37,7 @@ A pull request that changes something for users adds a line under **Unreleased**
 2. Run all of `tools/smoke-parallel.sh` and `tools/ime/run.sh`. The Release workflow makes and tries the package by itself, as `Cargo.toml` has changed.
 3. Merge it, note the commit it became on `main`, and wait until CI has passed there.
 4. Tag that commit, by its hash: `git tag v0.2.0-rc.1 HASH && git push origin v0.2.0-rc.1`
-5. Install the package from the draft and use it: start it from the list of applications, open files, type Japanese, save. Write down in the pull request what was tried, and on which system.
+5. Install the package from the draft and use it: start it from the list of applications, open files, type Japanese, save. On a Mac do the same with the disk image, downloaded with a browser, so that macOS asks as it will ask others. Write down in the pull request what was tried, and on which system.
 
 If something is wrong, fix it and go on with `rc.2`. Tags are not moved or used again.
 Publish a candidate only for others to try.
@@ -47,7 +47,7 @@ Publish a candidate only for others to try.
 1. Look at everything that changed since the candidate that was tried, not only at this pull request: `git fetch origin && git diff v0.2.0-rc.1 origin/main`. If other pull requests were merged in between, make another candidate.
 2. Open a pull request that sets the version to `0.2.0` and turns **Unreleased** into `## 0.2.0 - 2027-01-31`, with a new, empty **Unreleased** above it. It changes nothing else.
 3. Merge it and wait for CI. Look once more, `git diff --stat v0.2.0-rc.1 HASH`: only `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` may be there. Tag the commit, as before. It is another commit than the candidate's, since the version is in it.
-4. Install the package from the draft over the candidate, start it, open and save a file.
+4. Install the package from the draft over the candidate, start it, open and save a file. The same with the disk image on a Mac.
 5. Add a few lines in Japanese at the top of the draft's text, and publish it.
 
 Once published, neither files nor tags are replaced. What is wrong is fixed in the next
@@ -58,6 +58,8 @@ version.
 - The tag is `vX.Y.Z` or `vX.Y.Z-rc.N`, fits the version in `Cargo.toml`, and the changelog has something for it.
 - The tagged commit is on `main`, and CI passed for that very commit.
 - The package is built once. The files that were tried on Ubuntu 22.04 and 24.04 are the ones in the draft, by their checksums.
+- The disk image is built once, too. The one tried on macOS 15 and 26 is the one in the draft. What it holds, its ad hoc signature and how the app starts, saves and ends are checked there; the warning of macOS about a downloaded app is not.
+- One `SHA256SUMS` lists all files, and GitHub attests where they come from.
 - The package installs on a clean system, and in another one it updates an older package: the newest candidate of the same version. A candidate, and a version that had none, updates the last version published.
 - If that older package cannot be had, or is not the right one by its name, version and checksum, the workflow stops. The update is left out only while no version has been published yet, for a candidate or a version without one.
 - Only a tag makes a draft, and only if it has no release yet. Pull requests and runs started by hand cannot.

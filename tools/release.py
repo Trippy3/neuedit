@@ -53,6 +53,12 @@ def deb_file(version):
     return f"neuedit_{deb_version(version).replace('~', '.')}-1_amd64.deb"
 
 
+def dmg_file(version):
+    """The name package-dmg.sh gives the disk image for macOS."""
+    parse(version)
+    return f"NeuEdit-{version}-macos-arm64.dmg"
+
+
 def changes(changelog, version):
     """The part of the changelog for `version`. A candidate has what is not released yet,
     which is left there for the version itself."""
@@ -71,6 +77,8 @@ def notes(changelog, version):
 
 ## Install
 
+### Ubuntu
+
 Tested on Ubuntu 22.04 and 24.04, amd64. Download `{deb_file(version)}` and `SHA256SUMS`.
 
 In their folder, run this. It installs that file, and only if its checksum is right:
@@ -81,7 +89,22 @@ awk -v deb="$deb" '$2 == deb' SHA256SUMS | sha256sum --check --strict - &&
   sudo apt install "./$deb"
 ```
 
-`neuedit_*_sources.tar` has the sources of the parts under the MPL and the EPL.
+### macOS
+
+For Macs with Apple silicon, tested on macOS 15. Download `{dmg_file(version)}`, open it, and drag Neu Edit to Applications.
+
+It is not notarized by Apple, so macOS warns you the first time. Click Done, not Move to Trash. Then open Privacy & Security in System Settings, scroll down, and click Open Anyway.
+
+To check the file before you open it, download `SHA256SUMS` too and run this in their folder:
+
+```sh
+dmg={dmg_file(version)}
+awk -v dmg="$dmg" '$2 == dmg' SHA256SUMS | shasum -a 256 --check --strict -
+```
+
+### Sources
+
+The files ending in `sources.tar` have the sources of the parts under the MPL and the EPL.
 """
 
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Make the disk image that people install Neu Edit from, on a Mac with Apple silicon, in
-# target/dmg, with SHA256SUMS:
+# target/dmg. Beside it go the sources its licenses ask to offer, and SHA256SUMS:
 #
 #     tools/package-dmg.sh
 #
@@ -83,6 +83,9 @@ done
 trap - EXIT
 dmg=NeuEdit-$version-macos-arm64.dmg
 hdiutil convert -quiet "$out/draft.dmg" -format UDZO -imagekey zlib-level=9 -o "$out/$dmg"
-rm -rf target/dmg/root target/dmg/draft.dmg
-(cd "$out" && shasum -a 256 "$dmg" > SHA256SUMS)
+python3 -I tools/licenses.py "$out/licenses" --target aarch64-apple-darwin --sources "$out/sources"
+sources=NeuEdit-$version-macos-arm64-sources.tar
+COPYFILE_DISABLE=1 tar -C "$out/sources" -cf "$out/$sources" .
+rm -rf target/dmg/root target/dmg/draft.dmg target/dmg/sources target/dmg/licenses
+(cd "$out" && shasum -a 256 "$dmg" "$sources" > SHA256SUMS)
 ls -l "$out"

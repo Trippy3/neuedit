@@ -15,8 +15,6 @@ on:
       - tools/app_check.py
       - tools/japanese_input.swift
       - tools/package-app.py
-      - tools/package-dmg.sh
-      - tools/try-dmg.sh
       - tools/licenses.py
       - packaging/licenses/**
       - tools/start_check.py
@@ -157,40 +155,5 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: pictures-trial
-          path: ${{ runner.temp }}/pictures/
-          retention-days: 7
-
-  # What people will install from: made and looked at here, given out by no one yet.
-  dmg:
-    if: ${{ github.event_name != 'pull_request' }}
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-on-failure: true # The build takes long, and what follows it may fail.
-      - name: Make the disk image
-        run: tools/package-dmg.sh
-      - name: Look at it as someone who installs from it
-        id: check
-        run: |
-          code=0
-          tools/try-dmg.sh target/dmg/*.dmg "$RUNNER_TEMP/pictures" || code=$?
-          case $code in 0|3) echo "usable=yes" >> "$GITHUB_OUTPUT" ;; esac
-          exit "$code"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ !cancelled() && steps.check.outputs.usable == 'yes' }}
-        with:
-          name: dmg-${{ github.sha }}
-          path: target/dmg/
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ !cancelled() }}
-        with:
-          name: pictures-dmg
           path: ${{ runner.temp }}/pictures/
           retention-days: 7
