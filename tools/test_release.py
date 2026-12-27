@@ -119,6 +119,22 @@ class Notes(unittest.TestCase):
                 self.assertNotEqual(code, 0)
 
 
+    @unittest.skipUnless(shutil.which("shasum"), "needs shasum")
+    def test_the_disk_image_is_checked(self):
+        own = release.dmg_file("0.1.0")
+        self.assertEqual(own, "NeuEdit-0.1.0-macos-arm64.dmg")
+        commands = release.notes(CHANGELOG, "0.1.0").split("```sh\n")[1].split("```")[0]
+        right = f"{hashlib.sha256(own.encode()).hexdigest()}  {own}\n"
+        other = f"{'0' * 64}  neuedit_0.1.0-1_amd64.deb\n" # Not downloaded, and not asked for.
+        for what, sums, fine in [("right", other + right, True), ("another checksum", f"{'0' * 64}  {own}\n", False),
+                                 ("only of another file", other, False), ("no checksums", "", False)]:
+            with self.subTest(what), tempfile.TemporaryDirectory() as folder:
+                Path(folder, own).write_text(own)
+                Path(folder, "SHA256SUMS").write_text(sums)
+                done = subprocess.run(["bash", "-c", commands], cwd=folder, capture_output=True)
+                self.assertEqual(done.returncode == 0, fine, done)
+
+
 @unittest.skipUnless(shutil.which("dpkg-deb"), "needs dpkg-deb")
 class Older(unittest.TestCase):
     """What GitHub has is made up here; the packages are real, but empty."""

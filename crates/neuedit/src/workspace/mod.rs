@@ -6,9 +6,12 @@ mod close;
 mod controls;
 mod detach;
 mod folder_pane;
+#[cfg(target_os = "macos")]
+mod menus;
 mod notice;
 mod open;
 mod pane;
+mod quit;
 mod status;
 
 use std::path::{Path, PathBuf};
@@ -16,10 +19,13 @@ use std::path::{Path, PathBuf};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ne_core::tabs::Tabs;
 
+pub use choose::choose_without_window;
 pub use open::{open_blank, open_paths};
+pub use quit::{Dropped, close_all, confirm_quit};
 
 use crate::actions::{NextTab, PreviousTab, Save, ToggleMode, ToggleTheme};
 use crate::document_view::{
@@ -78,6 +84,8 @@ impl Workspace {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         open::register(window, cx);
         close::watch_close_button(window, cx);
+        #[cfg(target_os = "macos")]
+        menus::watch(window, cx);
         cx.observe_window_bounds(window, |this, _, _| this.reveal_tab())
             .detach();
         Self {
@@ -359,22 +367,40 @@ impl Render for Workspace {
         };
         let pane = self.pane(window, cx);
         let blank = self.blank.then(|| self.blank_view(cx));
+        #[cfg(target_os = "macos")]
+        let switches_mode = self.switches_mode(cx);
+        // Elsewhere nothing shows that the key does nothing here.
+        #[cfg(not(target_os = "macos"))]
+        let switches_mode = active.is_some();
         v_flex()
             .id("workspace")
             .on_action(cx.listener(Self::choose_files))
             .on_action(cx.listener(Self::toggle_folders))
             // From the folder pane, or without a file; the document has its own.
-            .on_action(cx.listener(|this, action: &ToggleMode, window, cx| {
-                this.with_document(cx, |document, cx| document.toggle_mode(action, window, cx))
-            }))
-            .on_action(cx.listener(|this, action: &Save, window, cx| {
-                this.with_document(cx, |document, cx| document.save(action, window, cx))
-            }))
+            // The menu bar of macOS offers what is handled here, and greys out the rest.
+            .when(switches_mode, |this| {
+                this.on_action(cx.listener(|this, action: &ToggleMode, window, cx| {
+                    this.with_document(cx, |document, cx| document.toggle_mode(action, window, cx))
+                }))
+            })
+            .when(active.is_some(), |this| {
+                this.on_action(cx.listener(|this, action: &Save, window, cx| {
+                    this.with_document(cx, |document, cx| document.save(action, window, cx))
+                }))
+                // Says so if it is the only tab.
+                .on_action(cx.listener(Self::move_to_new_window))
+            })
             .on_action(|_: &ToggleTheme, window, cx| theme::toggle(window, cx))
             .on_action(cx.listener(Self::close_tab))
-            .on_action(cx.listener(Self::next_tab))
-            .on_action(cx.listener(Self::previous_tab))
-            .on_action(cx.listener(Self::move_to_new_window))
+            .when(self.tabs.len() > 1, |this| {
+                this.on_action(cx.listener(Self::next_tab))
+                    .on_action(cx.listener(Self::previous_tab))
+            })
+            .map(|this| {
+                #[cfg(target_os = "macos")]
+                let this = crate::macos::window_actions(this);
+                this
+            })
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up_outside))
             // Released inside, a tab's drag is over: dropped on a tab or nowhere.
             .capture_any_mouse_up(cx.listener(|this, _, _, _| this.dragging = None))

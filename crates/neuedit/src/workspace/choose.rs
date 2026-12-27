@@ -11,6 +11,44 @@ use crate::opener;
 const NO_DIALOG: &str =
     "ファイルを選ぶ画面を開けませんでした。ターミナルから neuedit ファイル名 で開けます";
 
+/// Whether the dialog is open that `choose_without_window` opened.
+#[derive(Default)]
+struct Choosing(bool);
+
+impl Global for Choosing {}
+
+/// Ask for files and open them, while there is no window to do it. A window does it itself,
+/// or does not because it is asking something.
+pub fn choose_without_window(cx: &mut App) {
+    if !cx.windows().is_empty() || cx.default_global::<Choosing>().0 {
+        return;
+    }
+    cx.set_global(Choosing(true));
+    let answer = cx.prompt_for_paths(options(false));
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| {
+            cx.set_global(Choosing(false));
+            match answer {
+                Ok(Ok(Some(paths))) => opener::open(paths, cx),
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => eprintln!("cannot ask for files to open: {error:#}"),
+                Err(_) => eprintln!("the dialog to choose files gave no answer"),
+            }
+        });
+    })
+    .detach();
+}
+
+fn options(folder: bool) -> PathPromptOptions {
+    PathPromptOptions {
+        files: !folder,
+        directories: folder,
+        multiple: !folder,
+        prompt: Some(if folder { "選ぶ" } else { "開く" }.into()),
+    }
+}
+
 impl Workspace {
     /// Ask for files and open them in this window.
     pub(super) fn choose_files(
@@ -37,12 +75,7 @@ impl Workspace {
             return;
         }
         self.choosing = true;
-        let answer = cx.prompt_for_paths(PathPromptOptions {
-            files: !folder,
-            directories: folder,
-            multiple: !folder,
-            prompt: Some(if folder { "選ぶ" } else { "開く" }.into()),
-        });
+        let answer = cx.prompt_for_paths(options(folder));
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| {

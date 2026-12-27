@@ -6,6 +6,13 @@ that means before 1.0.
 
 ## Unreleased
 
+- Neu Edit runs on macOS 15 and later, on Macs with Apple silicon. It comes as a disk image, not notarized by Apple: [README.md](README.md) says how to allow it the first time
+- On macOS, Finder and the Dock open files in the same windows as `neuedit` in a terminal, and a window that gets a file comes to the front. Neu Edit is offered for text files without becoming their default
+- On macOS, quitting with `⌘Q`, from the Dock or by logging out asks about the unsaved edits of every window first. If one of them is to stay, nothing closes. If it could not ask, Neu Edit would not start
+- On macOS, Neu Edit stays when its last window closes, as apps do there. With `--foreground` it still ends
+- On macOS, the clause that the input method is converting has a color and a thick line. Text still being composed is not lost when something is closed: it becomes part of the document, which is then asked about
+- The button for the files of the folder calls them the sidebar, as the menu bar of macOS does
+
 ## 0.2.0 - 2026-12-26
 
 - Colors in the source of code and settings files, by their names: Rust, Python, JavaScript, TypeScript, JSX and TSX, Go, C, shell, CSS, JSON and JSONC, TOML, YAML, INI, `.env`, Dockerfile, Makefile, and diffs. Files whose format the name does not tell, such as `.conf`, stay plain, and so do those over 2 MB (256 KB for `.env`, INI and Dockerfile); the status line says so

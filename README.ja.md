@@ -31,9 +31,12 @@ neuedit report.html notes.md .env
 
 ## 対応環境
 
-Linux の X11 と、Wayland 上の XWayland で動きます。開発には Ubuntu 22.04 の GNOME を使っています。macOS でもビルドと起動はできますが、まだ対応していません。
+- **Linux：** X11 と、Wayland 上の XWayland で動きます。開発には Ubuntu 22.04 の GNOME を使っています
+- **macOS：** Apple シリコンの Mac と、macOS 15 以降が必要です
 
 ## インストール
+
+### Ubuntu
 
 Ubuntu 22.04 と 24.04 の amd64 向けの `.deb` は、[Releases](https://github.com/Trippy3/neuedit/releases) から入手できます。ファイルを確かめて入れるコマンドは、各リリースのページにあります。まだリリースがないときは、[ビルド](#ビルド)して使ってください。更新するときも、新しい `.deb` を同じ手順で入れてください。削除するコマンドは次のとおりです。
 
@@ -43,9 +46,36 @@ sudo apt remove neuedit
 
 以前に自分でビルドした場合は、`~/.cargo/bin/neuedit` が先に見つかり、そちらが起動することがあります。不要なら `cargo uninstall neuedit` で削除してください。
 
+### macOS
+
+[Releases](https://github.com/Trippy3/neuedit/releases) から `NeuEdit-<バージョン>-macos-arm64.dmg` をダウンロードして開き、Neu Edit を Applications へドラッグしてください。
+
+Neu Edit は Apple の公証を受けていないため、最初に開くときに警告が出ます。次の手順で許可してください。
+
+1. Applications の Neu Edit を開きます。警告が出たら「完了」を押します。「ゴミ箱に入れる」は押さないでください
+2. システム設定の「プライバシーとセキュリティ」を開き、下のほうにある「このまま開く」を押します
+3. もう一度警告が出るので、「このまま開く」か「開く」を押します
+
+開く前に、GitHub Actions で作られたファイルかどうかを [GitHub CLI](https://cli.github.com) で確かめられます。
+
+```bash
+gh attestation verify NeuEdit-<バージョン>-macos-arm64.dmg --repo Trippy3/neuedit
+```
+
+ターミナルでも `neuedit` を使うときは、リンクを作ってください。Finder や Dock から開くだけなら不要です。
+
+```bash
+sudo mkdir -p /usr/local/bin
+sudo ln -s "/Applications/Neu Edit.app/Contents/MacOS/neuedit" /usr/local/bin/neuedit
+```
+
+更新するときは、Neu Edit を終了してから、新しい DMG のものを同じようにドラッグして置き換えます。リンクと設定はそのまま使えます。更新後、macOS からもう一度起動の許可を求められることがあります。その場合は、初回と同じ手順で許可してください。
+
+削除するときは、Applications の Neu Edit をゴミ箱に入れます。リンクを作った場合は `/usr/local/bin/neuedit` も消してください。設定は `~/.config/neuedit` にあります。
+
 ## ビルド
 
-[Rust](https://rustup.rs) が必要です（合った版は自動で入ります）。Ubuntu 22.04 と 24.04 では、次のライブラリも入れてください。
+[Rust](https://rustup.rs) が必要です（合った版は自動で入ります）。macOS では、ほかに Command Line Tools（`xcode-select --install`）だけが要ります。Ubuntu 22.04 と 24.04 では、次のライブラリも入れてください。
 
 ```bash
 sudo apt install build-essential pkg-config \
@@ -101,16 +131,20 @@ Markdown の閲覧には、編集中の内容がそのまま出ます。HTML の
 
 ### キーボードショートカット
 
+macOS では `Ctrl` の代わりに `⌘` を使います。`Ctrl+Tab` は macOS でも同じです。
+
 | キー | 動作 |
 |---|---|
 | `Ctrl+O` | ファイルを選んで開く |
-| `Ctrl+B` | フォルダーの中のファイルを表示する、隠す |
+| `Ctrl+B` | サイドバーを表示する、隠す（文書と同じフォルダーのファイル） |
 | `Ctrl+E` | 閲覧とソースを切り替える |
 | `Ctrl+S` | 保存する |
 | `Ctrl+W` | タブを閉じる |
 | `Ctrl+Tab`、`Ctrl+Shift+Tab` | 次のタブ、前のタブ（`Ctrl+PageDown`、`Ctrl+PageUp` でも可） |
 | `Ctrl+Shift+N` | タブを新しいウィンドウに移す（ドラッグでも可） |
 | `Ctrl+Shift+T` | Solarized の Light と Dark を切り替える |
+
+macOS では、最後のウィンドウを閉じてもアプリは終わりません。終了するには `⌘Q` を押します。
 
 設定は `~/.config/neuedit/config.toml` に書きます。
 

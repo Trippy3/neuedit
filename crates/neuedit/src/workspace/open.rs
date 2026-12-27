@@ -10,7 +10,7 @@ use ne_core::told;
 
 use super::{Workspace, window_title};
 use crate::document_view::{DiskStatus, FileName};
-use crate::{input_order, timing};
+use crate::{front, input_order, timing};
 
 const WINDOW_SIZE: Size<Pixels> = size(px(1100.), px(820.));
 
@@ -25,9 +25,10 @@ impl Global for Workspaces {}
 
 pub(super) fn register(window: &Window, cx: &mut Context<Workspace>) {
     let workspace = cx.entity().downgrade();
-    cx.default_global::<Workspaces>()
-        .0
-        .push((window.window_handle(), workspace));
+    let open = &mut cx.default_global::<Workspaces>().0;
+    // An app that stays without a window would gather closed ones.
+    open.retain(|(_, workspace)| workspace.upgrade().is_some());
+    open.push((window.window_handle(), workspace));
 }
 
 /// Open `paths`. A file that is already open is brought to the front instead. New files
@@ -161,7 +162,7 @@ fn place(
                     workspace.add(path, window, cx);
                 }
             });
-            window.activate_window();
+            front::raise(window, cx);
         });
         if added.is_ok() {
             placement.used.insert(handle);
@@ -196,7 +197,7 @@ pub async fn open_blank(cx: &mut AsyncApp) -> anyhow::Result<()> {
         let blank = workspace.read_with(cx, |workspace, _| workspace.blank);
         if blank
             && handle
-                .update(cx, |_, window, _| window.activate_window())
+                .update(cx, |_, window, cx| front::raise(window, cx))
                 .is_ok()
         {
             return Ok(());
@@ -275,7 +276,7 @@ fn tabs_named(name: &FileName, cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Wor
 }
 
 /// Live workspaces, oldest first.
-fn workspaces(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
+pub(super) fn workspaces(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
     let registry = cx.default_global::<Workspaces>();
     registry
         .0
@@ -306,7 +307,7 @@ fn reveal(name: &FileName, cx: &mut AsyncApp) -> Option<AnyWindowHandle> {
             if accepts {
                 workspace.update(cx, |workspace, cx| workspace.try_again(index, window, cx));
             }
-            window.activate_window();
+            front::raise(window, cx);
         });
         if revealed.is_ok() {
             return Some(handle);

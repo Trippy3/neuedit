@@ -4,10 +4,35 @@ name: macOS
 # ask for this check, and a release does not wait for it.
 on:
   workflow_dispatch:
+  # Where macOS support is made (docs/macos.md). Its pull request to `main` needs no run of its
+  # own: see `if` below.
+  push:
+    branches: [feat/macos]
+    paths:
+      - .github/workflows/macos.yml
+      - crates/**
+      - packaging/macos/**
+      - tools/app_check.py
+      - tools/japanese_input.swift
+      - tools/package-app.py
+      - tools/try-macos.sh
+      - tools/trial-samples/**
+      - tools/licenses.py
+      - packaging/licenses/**
+      - tools/start_check.py
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
   pull_request:
     paths:
       - .github/workflows/macos.yml
       - tools/start_check.py
+      - tools/app_check.py
+      - tools/japanese_input.swift
+      - tools/package-app.py
+      - tools/try-macos.sh
+      - tools/trial-samples/**
+      - packaging/macos/**
       # What the build is made of, and the code that asks which system it runs on.
       - Cargo.lock
       - "**/Cargo.toml"
@@ -16,10 +41,13 @@ on:
       - crates/ne-core/src/launch.rs
       - crates/neuedit/src/document_view/page_window.rs
       - crates/neuedit/src/fonts.rs
+      - crates/neuedit/src/front.rs
       - crates/neuedit/src/html.rs
       - crates/neuedit/src/input_order.rs
       - crates/neuedit/src/linux.rs
+      - crates/neuedit/src/macos/**
       - crates/neuedit/src/main.rs
+      - crates/neuedit/src/opener.rs
       - crates/neuedit/src/theme.rs
       - crates/neuedit/src/workspace/blank.rs
       - crates/neuedit/src/workspace/controls.rs
@@ -38,12 +66,14 @@ env:
 jobs:
   macos:
     # Apple silicon.
+    if: ${{ github.event_name != 'pull_request' || github.head_ref != 'feat/macos' || github.event.pull_request.head.repo.full_name != github.repository }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # The build number counts the commits.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
         id: build
@@ -52,6 +82,16 @@ jobs:
       - name: Start
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 -I tools/start_check.py target/debug/neuedit "$RUNNER_TEMP/pictures"
+      - name: App
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python3 -I tools/package-app.py target/debug/neuedit
+          python3 -I tools/app_check.py "target/app/Neu Edit.app" "$RUNNER_TEMP/pictures"
+      - name: Japanese input
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          swift tools/japanese_input.swift
+          python3 -I tools/app_check.py "target/app/Neu Edit.app" "$RUNNER_TEMP/pictures/japanese" --japanese
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
@@ -63,6 +103,7 @@ jobs:
         run: cargo test --workspace --locked --no-fail-fast
 
   macos-clippy:
+    if: ${{ github.event_name != 'pull_request' || github.head_ref != 'feat/macos' || github.event.pull_request.head.repo.full_name != github.repository }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -75,3 +116,75 @@ jobs:
       - name: Clippy, official GPUI
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
+
+  # A build to download and try: no tag, no release, and gone after a week.
+  trial:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # The build number counts the commits.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build
+        run: cargo build --release -p neuedit --locked
+      # Finds the build above, and makes the app that is packed below. In the locale of a
+      # Japanese Mac, where the bash 3.2 of macOS takes the letters after $name for its own.
+      - name: tools/try-macos.sh
+        env:
+          LANG: ja_JP.UTF-8
+          LC_ALL: ja_JP.UTF-8
+        run: |
+          # Also where this does not come by: ${name} is what it takes.
+          python3 -I - tools/*.sh << 'END'
+          import re, sys
+          wrong = [f"{name}:{number}: {line}" for name in sys.argv[1:]
+                   for number, line in enumerate(open(name, encoding="utf-8").read().splitlines(), 1)
+                   if re.search(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]", line)]
+          sys.exit("\n".join(wrong) or 0)
+          END
+          app='runningApplicationsWithBundleIdentifier("io.github.Trippy3.neuedit.dev").js'
+          ask() { osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSRunningApplication.$app$1"; }
+          ends() { for _ in $(seq 40); do [ "$(ask .length)" = 0 ] && return; sleep 0.5; done; return 1; }
+          /bin/bash tools/try-macos.sh | tee said
+          grep -F "$(git rev-parse --short=9 HEAD)）で開きました。" said
+          sleep 5
+          [ "$(ask .length)" = 1 ] || { cat target/trial/neuedit.log; exit 1; }
+          # The same build again hands its files to the one that runs.
+          /bin/bash tools/try-macos.sh README.md
+          [ "$(ask .length)" = 1 ]
+          ask '.forEach(a => a.terminate)'
+          ends || { echo "::error::it does not end"; exit 1; }
+      - name: App
+        run: |
+          commit=$(git rev-parse --short=9 HEAD)
+          version=$(target/release/neuedit --version | cut -d' ' -f2)
+          # Keeps the bundle and who may run what.
+          ditto -c -k --keepParent "target/app/Neu Edit Dev.app" "$RUNNER_TEMP/NeuEdit-Dev-$version-$commit-macos-arm64.zip"
+      # 3 means that nothing is wrong, but that macOS did not let everything be tried. The run
+      # says so and is no success; the build can still be had.
+      - name: Check what was packed
+        id: check
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          ditto -x -k "$RUNNER_TEMP"/NeuEdit-Dev-*.zip "$RUNNER_TEMP/unpacked"
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/unpacked/Neu Edit Dev.app"
+          code=0
+          python3 -I tools/app_check.py "$RUNNER_TEMP/unpacked/Neu Edit Dev.app" "$RUNNER_TEMP/pictures" || code=$?
+          case $code in 0|3) echo "usable=yes" >> "$GITHUB_OUTPUT" ;; esac
+          exit "$code"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && steps.check.outputs.usable == 'yes' }}
+        with:
+          path: ${{ runner.temp }}/NeuEdit-Dev-*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-trial
+          path: ${{ runner.temp }}/pictures/
+          retention-days: 7

@@ -22,6 +22,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::edition;
+
 pub use protocol::{Reply, Request, decode, encode};
 pub use server::{Primary, Stopper};
 
@@ -56,15 +58,15 @@ pub fn default_dir() -> PathBuf {
     if let Some(runtime) =
         std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| Path::new(dir).is_absolute())
     {
-        return Path::new(&runtime).join("neuedit");
+        return Path::new(&runtime).join(edition::folder());
     }
     // macOS's temporary directory is already per user; Linux's /tmp is shared.
     match fs::metadata("/proc/self") {
         Ok(process) => {
             use std::os::unix::fs::MetadataExt as _;
-            std::env::temp_dir().join(format!("neuedit-{}", process.uid()))
+            std::env::temp_dir().join(format!("{}-{}", edition::folder(), process.uid()))
         }
-        Err(_) => std::env::temp_dir().join("neuedit"),
+        Err(_) => std::env::temp_dir().join(edition::folder()),
     }
 }
 
@@ -411,7 +413,11 @@ mod tests {
         });
         let claimed = claim_with(&dir, &request(&["/x/a.md"]), quick());
         ending.join().unwrap();
-        assert!(matches!(claimed, Ok(Claim::Primary(_))));
+        match claimed {
+            Ok(Claim::Primary(_)) => {}
+            Ok(Claim::Forwarded) => panic!("nobody opened the files"),
+            Err(error) => panic!("it was not replaced: {error:?}"),
+        }
     }
 
     #[test]

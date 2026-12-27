@@ -53,6 +53,7 @@ These are not run in CI. Build with `cargo build --release` first, and choose by
 | `python3 -I tools/smoke.py WORKDIR [GROUP...]` | The same, one after another on your own display. Takes the keyboard for about 5 minutes |
 | `tools/ime/run.sh` | Japanese input, in a private X server ([tools/ime/README.md](tools/ime/README.md)) |
 | `tools/prompts/run.sh` | Prompts opened again and again under OpenGL |
+| `tools/try-macos.sh [FILE...]` | On a Mac: builds the app and opens it, beside a real one ([docs/macos.md](docs/macos.md)) |
 
 ## The vendored crate
 

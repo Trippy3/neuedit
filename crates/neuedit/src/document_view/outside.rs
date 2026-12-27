@@ -125,7 +125,7 @@ impl DocumentView {
     }
 
     /// Whether the editor holds text still being composed in an input method.
-    pub(super) fn is_composing(&self, cx: &App) -> bool {
+    pub fn is_composing(&self, cx: &App) -> bool {
         self.editor
             .as_ref()
             .is_some_and(|editor| editor.read(cx).is_composing())

@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::edition;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeChoice {
@@ -87,7 +89,7 @@ fn path_from(xdg_config_home: Option<&str>, home: Option<&str>) -> Option<PathBu
         Some(xdg) => xdg.to_path_buf(),
         None => Path::new(home.filter(|home| !home.is_empty())?).join(".config"),
     };
-    Some(base.join("neuedit").join("config.toml"))
+    Some(base.join(edition::folder()).join("config.toml"))
 }
 
 /// The settings to start with, and a message for the user if the file was unusable.

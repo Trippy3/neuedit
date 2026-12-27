@@ -57,11 +57,19 @@ impl DocumentView {
             },
             _ => match &self.editor {
                 // The whole of the document, not a field in it: no frame.
-                Some(editor) => Editor::new(editor)
-                    .bordered(false)
-                    .rounded_none()
-                    .size_full()
-                    .into_any_element(),
+                Some(editor) => {
+                    let view = Editor::new(editor)
+                        .bordered(false)
+                        .rounded_none()
+                        .size_full();
+                    #[cfg(target_os = "macos")]
+                    let view = div()
+                        .relative()
+                        .size_full()
+                        .child(view)
+                        .children(self.clause_line(cx));
+                    view.into_any_element()
+                }
                 None => div().into_any_element(),
             },
         }
@@ -152,7 +160,12 @@ impl Render for DocumentView {
             .track_focus(&self.focus_handle)
             // A press anywhere in the document is the user taking over: stop placing.
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.spots.cancel()))
-            .on_action(cx.listener(Self::toggle_mode))
+            // Without one, the menu bar of macOS greys the item out. Elsewhere nothing would show
+            // that the key does nothing here.
+            .when(
+                cfg!(not(target_os = "macos")) || self.switches_mode(),
+                |this| this.on_action(cx.listener(Self::toggle_mode)),
+            )
             .on_action(cx.listener(Self::toggle_theme))
             .on_action(cx.listener(Self::save))
             .when(

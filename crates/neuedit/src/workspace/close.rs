@@ -9,6 +9,7 @@ use gpui_webview::WebView;
 use super::Workspace;
 use crate::actions::CloseTab;
 use crate::document_view::{DocumentView, LOST_UNLESS_SAVED};
+use crate::input_order;
 
 /// Where the window is in closing something. The window's close button, Ctrl+W and a
 /// tab's × share it, so a second request while one is being answered or carried out is
@@ -28,7 +29,7 @@ pub(super) enum CloseState {
 pub(super) fn watch_close_button(window: &mut Window, cx: &mut Context<Workspace>) {
     let this = cx.entity().downgrade();
     window.on_window_should_close(cx, move |window, cx| {
-        this.update(cx, |workspace, cx| workspace.request_close(window, cx))
+        this.update(cx, |workspace, cx| workspace.close_button(window, cx))
             .unwrap_or(true)
     });
 }
@@ -53,6 +54,12 @@ impl Workspace {
     pub(super) fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.active_item() {
             let document = tab.document.clone();
+            if !self.busy(window) && self.is_composing(cx) {
+                self.after_composition(window, cx, |this, window, cx| {
+                    this.close_document(document, window, cx);
+                });
+                return;
+            }
             self.close_document(document, window, cx);
         } else if self.blank && !self.busy(window) {
             self.close_window(window, cx);
@@ -109,9 +116,51 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The window's close button: ask about the tabs with unsaved edits (all of them in
-    /// one prompt when there are several, as Zed and VS Code do), then close. Returns
-    /// whether the window may close right away.
+    /// Whether text is being composed that closing would lose: it is no edit yet. On Linux
+    /// the patched GPUI ends a composition before closing (`vendor/README.md`).
+    pub(super) fn is_composing(&self, cx: &App) -> bool {
+        cfg!(target_os = "macos")
+            && self
+                .tabs
+                .active_item()
+                .is_some_and(|tab| tab.document.read(cx).is_composing(cx))
+    }
+
+    /// End the composition, which leaves its text in the document as an edit, and then do
+    /// `action`. Should it not end, nothing is done: the text stays.
+    fn after_composition(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let handle = window.window_handle();
+        cx.spawn_in(window, async move |this, cx| {
+            input_order::leave_composition(handle, cx);
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !this.is_composing(cx) {
+                    action(this, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The window's close button. Returns whether the window may close right away.
+    fn close_button(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.busy(window) || !self.is_composing(cx) {
+            return self.request_close(window, cx);
+        }
+        self.after_composition(window, cx, |this, window, cx| {
+            if this.request_close(window, cx) {
+                this.close_window(window, cx);
+            }
+        });
+        false
+    }
+
+    /// Ask about the tabs with unsaved edits (all of them in one prompt when there are several,
+    /// as Zed and VS Code do), then close. Returns whether the window may close right away.
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.busy(window) {
             return false;
@@ -129,41 +178,49 @@ impl Workspace {
             return true;
         }
         self.close_state = CloseState::Confirming;
-        if dirty.len() > 1 {
-            self.confirm_close_all(dirty, window, cx);
-            return false;
-        }
+        let answer = self.ask_about(dirty, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            for document in dirty {
-                let decision = this.update_in(cx, |this, window, cx| {
-                    if let Some(index) = this.tabs.position(|tab| tab.document == document) {
-                        this.select(index, window, cx);
-                    }
-                    document.update(cx, |document, cx| document.confirm_close(window, cx))
-                });
-                let close = match decision {
-                    Ok(decision) => decision.await == Ok(true),
-                    Err(_) => false,
-                };
-                if !close {
-                    let _ = this.update(cx, |this, _| this.close_state = CloseState::Idle);
-                    return;
+            let close = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if close {
+                    this.close_window(window, cx);
+                } else {
+                    this.close_state = CloseState::Idle;
                 }
-            }
-            let _ = this.update_in(cx, |this, window, cx| this.close_window(window, cx));
+                cx.notify();
+            });
         })
         .detach();
         false
     }
 
-    /// One prompt for several tabs with unsaved edits: save them all, drop them all, or
-    /// keep the window.
-    fn confirm_close_all(
+    /// Ask about the unsaved edits of `dirty`, and save those that are to be saved.
+    /// Resolves to whether all of them may close.
+    pub(super) fn ask_about(
         &mut self,
         dirty: Vec<Entity<DocumentView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Task<bool> {
+        if dirty.len() > 1 {
+            return self.ask_about_all(dirty, window, cx);
+        }
+        let Some(document) = dirty.into_iter().next() else {
+            return Task::ready(true);
+        };
+        self.show_document(&document, window, cx);
+        let decision = document.update(cx, |document, cx| document.confirm_close(window, cx));
+        cx.spawn(async move |_, _| decision.await == Ok(true))
+    }
+
+    /// One prompt for several tabs with unsaved edits: save them all, drop them all, or
+    /// keep the window.
+    fn ask_about_all(
+        &mut self,
+        dirty: Vec<Entity<DocumentView>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
         let paths: Vec<PathBuf> = dirty
             .iter()
             .map(|document| document.read(cx).path().to_path_buf())
@@ -184,21 +241,12 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await.ok();
             let _ = this.update(cx, |this, cx| this.prompt_shown(false, cx));
-            let close = match answer {
+            match answer {
                 Some(0) => Self::save_all(&this, &dirty, cx).await,
                 Some(1) => true,
                 _ => false,
-            };
-            let _ = this.update_in(cx, |this, window, cx| {
-                if close {
-                    this.close_window(window, cx);
-                } else {
-                    this.close_state = CloseState::Idle;
-                }
-                cx.notify();
-            });
+            }
         })
-        .detach();
     }
 
     /// Save each document in turn, as saving before closing one tab does (asking, if
@@ -251,7 +299,7 @@ impl Workspace {
     /// too, wait until they have been released, then remove the window (which does not
     /// ask the close button again). Fixed in GPUI Fast by longbridge/gpui-fast#277
     /// (approved, unreleased).
-    fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_state = CloseState::Releasing;
         let documents: Vec<_> = self.tabs.iter().map(|tab| tab.document.clone()).collect();
         let released: Vec<WeakEntity<WebView>> = documents

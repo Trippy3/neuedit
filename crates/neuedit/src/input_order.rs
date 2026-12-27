@@ -8,7 +8,8 @@
 //! keyboard focus without an event of its own goes through [`after_input`].
 //!
 //! Official GPUI has no such order, and neither have other systems: there the action
-//! runs at once.
+//! runs at once. On macOS keys are not late, but a composition has to be ended all the same
+//! ([`leave_composition`]).
 
 use futures::channel::oneshot;
 use gpui_kit::*;
@@ -51,5 +52,30 @@ pub fn leave_composition(window: AnyWindowHandle, cx: &mut AsyncApp) {
     }
 }
 
-#[cfg(not(all(target_os = "linux", feature = "gpui-fast")))]
+/// The same on macOS, the way GPUI does it for a click: the input method is told first, so
+/// that what it commits in response replaces the text it shows, and is not added to it.
+#[cfg(target_os = "macos")]
+pub fn leave_composition(window: AnyWindowHandle, cx: &mut AsyncApp) {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+
+    let view = window.update(cx, |_, window, _| crate::front::native_view(window));
+    let Ok(Some(view)) = view else {
+        return;
+    };
+    // SAFETY: The view takes text input (`NSTextInputClient`), and this is the main thread.
+    unsafe {
+        let composing: bool = msg_send![&*view, hasMarkedText];
+        if composing {
+            let context: Option<Retained<AnyObject>> = msg_send![&*view, inputContext];
+            if let Some(context) = context {
+                let _: () = msg_send![&*context, discardMarkedText];
+            }
+            let _: () = msg_send![&*view, unmarkText];
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", all(target_os = "linux", feature = "gpui-fast"))))]
 pub fn leave_composition(_: AnyWindowHandle, _: &mut AsyncApp) {}

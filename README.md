@@ -33,10 +33,12 @@ neuedit report.html notes.md .env
 
 ## Platforms
 
-Linux on X11, or on Wayland through XWayland. Developed on Ubuntu 22.04 with GNOME. The
-code builds and starts on macOS too, but macOS is not supported yet.
+- **Linux** on X11, or on Wayland through XWayland. Developed on Ubuntu 22.04 with GNOME.
+- **macOS** 15 or later, on Macs with Apple silicon.
 
 ## Install
+
+### Ubuntu
 
 For Ubuntu 22.04 and 24.04 on amd64 there is a `.deb` under
 [Releases](https://github.com/Trippy3/neuedit/releases). Each release has the commands to
@@ -50,10 +52,43 @@ sudo apt remove neuedit
 If you have built Neu Edit yourself before, `~/.cargo/bin/neuedit` is usually found first.
 `cargo uninstall neuedit` removes that one.
 
+### macOS
+
+Download `NeuEdit-<version>-macos-arm64.dmg` from
+[Releases](https://github.com/Trippy3/neuedit/releases), open it, and drag Neu Edit to
+Applications.
+
+Neu Edit is not notarized by Apple, so macOS warns you the first time. To allow it:
+
+1. Open Neu Edit in Applications. At the warning, click Done, not Move to Trash.
+2. In System Settings, open Privacy & Security, scroll down, and click Open Anyway.
+3. The warning comes back. Click Open Anyway or Open.
+
+Before you open it, the [GitHub CLI](https://cli.github.com) can tell whether GitHub Actions
+built the file:
+
+```bash
+gh attestation verify NeuEdit-<version>-macos-arm64.dmg --repo Trippy3/neuedit
+```
+
+To use `neuedit` in a terminal too, make a link. Finder and the Dock do not need it.
+
+```bash
+sudo mkdir -p /usr/local/bin
+sudo ln -s "/Applications/Neu Edit.app/Contents/MacOS/neuedit" /usr/local/bin/neuedit
+```
+
+To update, quit Neu Edit and drag the new one over it in the same way. The link and your
+settings stay as they are. macOS may ask you to allow Neu Edit again after an update. If it
+does, do the same as the first time.
+
+To remove it, move Neu Edit from Applications to the Trash, and delete
+`/usr/local/bin/neuedit` if you made the link. Settings are in `~/.config/neuedit`.
+
 ## Build
 
-You need [Rust](https://rustup.rs) (the right version is installed by itself) and, on
-Ubuntu 22.04 or 24.04:
+You need [Rust](https://rustup.rs) (the right version is installed by itself). On macOS, add
+only the Command Line Tools (`xcode-select --install`). On Ubuntu 22.04 or 24.04:
 
 ```bash
 sudo apt install build-essential pkg-config \
@@ -95,16 +130,20 @@ windows are closed.
 An agent whose sandbox ends everything a command has started ends Neu Edit too, once the
 command is done.
 
+On macOS, use `⌘` in place of `Ctrl`, except for `Ctrl+Tab`.
+
 | Key | Action |
 |---|---|
 | `Ctrl+O` | Choose files to open |
-| `Ctrl+B` | Show or hide the files of the folder |
+| `Ctrl+B` | Show or hide the sidebar, with the files of the folder |
 | `Ctrl+E` | Switch between the rendered view and the source |
 | `Ctrl+S` | Save |
 | `Ctrl+W` | Close the tab |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (also `Ctrl+PageDown`, `Ctrl+PageUp`) |
 | `Ctrl+Shift+N` | Move the tab to a window of its own (or drag it out) |
 | `Ctrl+Shift+T` | Switch between Solarized Light and Dark |
+
+On macOS, Neu Edit stays when its last window closes; `⌘Q` quits.
 
 The rendered view of Markdown shows your unsaved edits. The rendered view of HTML shows the
 file as last loaded or saved: press `Ctrl+S` to see your edits.

@@ -874,17 +874,248 @@ def giving_the_terminal_back(d, work):
     return results
 
 
+def quitting(d, work):
+    """Quitting (Cmd+Q, here Super+Q): all windows close, or none does."""
+    results = []
+    a, b, c = work / "quit-a.env", work / "quit-b.env", work / "quit-c.env"
+    title_a, title_b = "quit-a.env — Neu Edit", "quit-b.env — Neu Edit"
+
+    def two_windows(edit_a=False, edit_b=False):
+        """A window with each file; b's is the active one."""
+        a.write_bytes(b"A=1\n")
+        b.write_bytes(b"B=1\n")
+        app = App(d, a, b, title=title_b)
+        app.keys("Control_L", "Shift_L", "n")
+        second = new_window(d, app, title_b)
+        first = App.attach(d, app.proc, find_window(title_a))
+        if edit_a:
+            activate(d, first.win)
+            first.keys("x")
+        activate(d, second.win)
+        if edit_b:
+            second.keys("y")
+        return app, first, second
+
+    def quit_from(window):
+        window.keys("Super_L", "q")
+        time.sleep(0.5)
+
+    def answer(window, *keys):
+        """Answer the question `window` came to the front with."""
+        front = wait_for(lambda: active_window() == window.win, 3.0)
+        time.sleep(0.3)
+        if front:
+            for key in keys:
+                window.keys(key)
+            time.sleep(0.3)
+        return front
+
+    # The question opens on "save"; Tab goes to "cancel", and once more to "do not save".
+    SAVE, CANCEL, DROP = ("Return",), ("Escape",), ("Tab", "Tab", "Return")
+
+    # Without unsaved edits, a window with a page among them.
+    page = work / "quit.html"
+    page.write_text(GREEN_PAGE, encoding="utf-8")
+    a.write_bytes(b"A=1\n")
+    app = App(d, a, page, title="quit.html — Neu Edit")
+    app.keys("Control_L", "Shift_L", "n")
+    new_window(d, app, "quit.html — Neu Edit")
+    time.sleep(1.0)
+    window = App.attach(d, app.proc, find_window(title_a))
+    activate(d, window.win)
+    quit_from(window)
+    results.append(check("quitting closes every window and ends the app", app.wait(5) == 0))
+    app.stop()
+
+    # One question at a time, however often quitting is asked for; cancel keeps everything.
+    app, first, second = two_windows(edit_b=True)
+    quit_from(second)
+    second.keys("Super_L", "q")
+    stays = answer(second, *CANCEL) and app.wait(1) is None
+    results.append(check("cancel keeps every window", stays and first.title_has(title_a) and second.title_has("• quit-b.env")))
+    second.keys("z")
+    results.append(check("no other question was behind it, and the edits are still there",
+                         b.read_bytes() == b"B=1\n" and active_window() == second.win))
+    quit_from(second)
+    answer(second, *SAVE)
+    results.append(check("saving on the way out saves, and quits", app.wait(5) == 0 and b.read_bytes() == b"yzB=1\n",
+                         repr(b.read_bytes())))
+    app.stop()
+
+    # Cancelling at the second window gives back what was to be dropped in the first.
+    app, first, second = two_windows(edit_a=True, edit_b=True)
+    quit_from(second)
+    asked = answer(second, *DROP) and answer(first, *CANCEL)
+    stays = app.wait(1) is None and first.title_has("• quit-a.env") and second.title_has("• quit-b.env")
+    activate(d, second.win)
+    second.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("cancel at the second window keeps the edits dropped in the first",
+                         asked and stays and b.read_bytes() == b"yB=1\n", f"{asked} {stays} {b.read_bytes()!r}"))
+    app.stop()
+
+    # Each window's answer is for its own file.
+    app, first, second = two_windows(edit_a=True, edit_b=True)
+    quit_from(second)
+    asked = answer(second, *DROP) and answer(first, *SAVE)
+    results.append(check("each answer is for its own file", asked and app.wait(5) == 0
+                         and (a.read_bytes(), b.read_bytes()) == (b"xA=1\n", b"B=1\n"),
+                         f"{asked} {a.read_bytes()!r} {b.read_bytes()!r}"))
+    app.stop()
+
+    # What was typed after the answer was not part of it.
+    app, first, second = two_windows(edit_a=True, edit_b=True)
+    quit_from(second)
+    asked = answer(second, *DROP) and wait_for(lambda: active_window() == first.win, 3.0)
+    activate(d, second.win)
+    second.keys("w")
+    activate(d, first.win)
+    asked = asked and answer(first, *DROP)
+    again = answer(second) and app.wait(1) is None
+    if again:
+        answer(second, *SAVE)
+    results.append(check("edits made after the answer are asked about again", asked and again and app.wait(5) == 0
+                         and b.read_bytes() == b"ywB=1\n", f"{asked} {again} {b.read_bytes()!r}"))
+    app.stop()
+
+    # Files still come in while a window asks, and are not closed unasked.
+    c.write_bytes(b"C=1\n")
+    app, first, second = two_windows(edit_b=True)
+    quit_from(second)
+    came = subprocess.run([BINARY, str(c)], env=NE_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    third = wait_for(lambda: app.title_has("quit-c.env"), 3.0)
+    activate(d, second.win)
+    answer(second, *SAVE)
+    results.append(check("another neuedit is served while a window asks", came.returncode == 0 and third and app.wait(5) == 0,
+                         f"{came.returncode} {came.stderr!r} {third}"))
+    app.stop()
+
+    # What cannot be saved keeps all windows.
+    app, first, second = two_windows(edit_b=True)
+    b.unlink()
+    b.mkdir()
+    quit_from(second)
+    answer(second, *SAVE)
+    stays = app.wait(1.5) is None and first.title_has(title_a) and first.title_has("quit-b.env")
+    results.append(check("what cannot be saved keeps every window", stays))
+    app.stop()
+    b.rmdir()
+    return results
+
+
+def descendants(pid):
+    """The processes that `pid` started, and those they did, by name."""
+    parents, names = {}, {}
+    for entry in Path("/proc").iterdir():
+        try:
+            if entry.name.isdigit():
+                name, rest = (entry / "stat").read_text().split("(", 1)[1].rsplit(")", 1)
+                parents[int(entry.name)], names[int(entry.name)] = int(rest.split()[1]), name
+        except (OSError, IndexError):
+            pass  # it has ended
+    found = [pid]
+    for one in found:
+        found += [child for child, parent in parents.items() if parent == one]
+    return sorted(names[one] for one in found[1:])
+
+
+def held(pid):
+    """What `pid` holds: memory in MB, watched files and folders, threads, and its processes."""
+    status = Path(f"/proc/{pid}/status").read_text()
+    watches = 0
+    for info in Path(f"/proc/{pid}/fdinfo").iterdir():
+        try:
+            watches += info.read_text().count("inotify wd:")
+        except OSError:
+            pass  # closed meanwhile
+    number = lambda name: int(re.search(rf"^{name}:\s+(\d+)", status, re.M).group(1))
+    return {"MB": number("RssAnon") // 1024, "watches": watches, "threads": number("Threads"),
+            "processes": descendants(pid)}
+
+
+def staying(d, work):
+    """Neu Edit without a window, as it stays on macOS (`NE_STAYS` makes it do so here)."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    # With one pool, the memory that glibc keeps for later is small beside that of a document.
+    stays = {"NE_STAYS": "1", "MALLOC_ARENA_MAX": "1"}
+    folders = [work / f"stay-{name}" for name in ("text", "page", "big")]
+    for folder in folders:
+        folder.mkdir()  # one watch each
+    text, page, big = (folder / name for folder, name in zip(folders, ("stay.txt", "stay.html", "stay-big.md")))
+    text.write_text("A\n")
+    page.write_text(COLOR_PAGE)
+    big.write_text("".join(f"## 見出し {n}\n\n本文の **段落** {n}。\n\n```rust\nlet x = {n};\n```\n\n" for n in range(3000)),
+                   encoding="utf-8")
+
+    def close_all():
+        for name in (*(path.name for path in (text, page, big)), None):
+            win = find_window(title(name) if name else BLANK)
+            if win:
+                App.attach(d, None, win).request_close()
+        return wait_for(lambda: not window_titles())
+
+    code, _, output = command(text, env=stays)
+    pids = serving()
+    closed = close_all()
+    time.sleep(1)
+    results.append(check("it stays when the last window closes", code == 0 and closed and len(pids) == 1 and serving() == pids,
+                         f"exit {code}, {output!r}, {pids}, {serving()}"))
+    before = held(pids[0])
+    code, seconds, output = command(text)
+    results.append(check("a file then opens in a new window of the same Neu Edit", code == 0 and serving() == pids
+                         and wait_for(lambda: window_titles() == {title("stay.txt")}), f"exit {code}, {output!r}, {window_titles()}"))
+    close_all()
+    code, seconds, output = command()
+    results.append(check("without a file, a window without one opens", code == 0 and serving() == pids
+                         and wait_for(lambda: window_titles() == {BLANK}), f"exit {code}, {output!r}, {window_titles()}"))
+    close_all()
+
+    # What the windows held is let go. What the first round leaves is loaded once: the
+    # grammars of the colors, and a watch that GTK's input method keeps once there was a page.
+    rounds, full = [], None
+    for _ in range(5):
+        for path in (big, page, text):
+            command(path)
+        time.sleep(1.5)
+        full = held(pids[0])
+        close_all()
+        time.sleep(1.5)
+        rounds.append(held(pids[0]))
+    first, last = rounds[0], rounds[-1]
+    print(f"      after a small file: {before}\n      with three files: {full}")
+    for number, one in enumerate(rounds, 1):
+        print(f"      closed, round {number}: {one}")
+    results.append(check("no file is watched any more", last["watches"] == first["watches"] <= full["watches"] - 3))
+    pages = lambda one: sum("WebKitWebProces" in name for name in one["processes"])
+    results.append(check("no page's process is left", pages(full) > 0 and pages(last) == 0, f"{full}, {last}"))
+    results.append(check("no threads are gathered", last["threads"] <= first["threads"] + 2))
+    results.append(check("no document's memory is gathered", last["MB"] - first["MB"] < 30 * (len(rounds) - 1),
+                         [one["MB"] for one in rounds]))
+    results.append(check("it ends when told to", end_serving()))
+
+    # The caller in the foreground waits for the last window, and a start without one ends.
+    app = App(d, text, env=stays)
+    app.request_close()
+    results.append(check("in the foreground it ends with the last window", app.wait(5) == 0))
+    app.stop()
+    code, _, output = command(text, env=dict(stays, DISPLAY=":nobody"))
+    results.append(check("a start that gets no window ends", code == 1 and output and not serving(), f"exit {code}, {output!r}"))
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, folder_pane, giving_the_terminal_back, syntax_colors,
-        colors_by_size)}
+        colors_by_size, quitting, staying)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
     names = sys.argv[2:] or list(groups)
-    if len(sys.argv) < 2 or not groups.keys() >= set(names):
+    # `--help` is no folder: taking it for one would run everything on the desktop in use.
+    if len(sys.argv) < 2 or sys.argv[1].startswith("-") or not groups.keys() >= set(names):
         sys.exit(f"usage: python3 -I tools/smoke.py WORKDIR [GROUP...]\ngroups: {' '.join(groups)}")
     parent = Path(sys.argv[1]).resolve()
     parent.mkdir(parents=True, exist_ok=True)
