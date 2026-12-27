@@ -50,7 +50,7 @@ Publish a candidate only for others to try.
 ### 2. The version itself
 
 1. Look at everything that changed since what was tried, not only at this pull request: `git fetch origin && git diff v0.2.0-rc.1 origin/main`, or from the commit that the package tried was made of. Try again what the changes could have broken. After a candidate, that means another candidate.
-2. Open a pull request that sets the version to `0.2.0` and turns **Unreleased** into `## 0.2.0 - 2027-01-31`, with a new, empty **Unreleased** above it. It changes nothing else. Without a candidate, run all of `tools/smoke-parallel.sh` and `tools/ime/run.sh` first, unless that was done and nothing they test has changed.
+2. Open a pull request that sets the version to `0.2.0` and turns **Unreleased** into `## 0.2.0 - 2027-01-31`, with a new, empty **Unreleased** above it. It changes nothing else. As the version changes, GitHub tries this pull request on every version of macOS (the list is in `tools/release.py`), and other changes on one: wait for the macOS workflow too, which `main` does not ask for. Without a candidate, run all of `tools/smoke-parallel.sh` and `tools/ime/run.sh` first, unless that was done and nothing they test has changed.
 3. Merge it and wait for CI. Tag that commit, by its hash: `git tag v0.2.0 HASH && git push origin v0.2.0`. After a candidate, look once more first, `git diff --stat v0.2.0-rc.1 HASH`: only `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` may be there.
 4. Install the package from the draft over the one before, start it, open and save a file. Check the files by `SHA256SUMS` and `gh attestation verify`, and read the draft's text against the README. The disk image needs a Mac again only if something in it has changed that matters there since it was tried.
 5. Add a few lines in Japanese at the top of the draft's text, and publish it.
@@ -63,7 +63,7 @@ version.
 - The tag is `vX.Y.Z` or `vX.Y.Z-rc.N`, fits the version in `Cargo.toml`, and the changelog has something for it.
 - The tagged commit is on `main`, and CI passed for that very commit.
 - The package is built once. The files that were tried on Ubuntu 22.04 and 24.04 are the ones in the draft, by their checksums.
-- The disk image is built once, too. The one tried on macOS 15 and 26 is the one in the draft. What it holds, its ad hoc signature and how the app starts, saves and ends are checked there; the warning of macOS about a downloaded app is not.
+- The disk image is built once, too. The one tried on macOS 15, 26 and 27 is the one in the draft. What it holds, its ad hoc signature and how the app starts, saves and ends are checked there; the warning of macOS about a downloaded app is not.
 - A pull request leaves that disk image to download, once it was tried. It is what a release would hold, except for the version.
 - One `SHA256SUMS` lists all files, and GitHub attests where they come from.
 - The package installs on a clean system, and in another one it updates an older package: the newest candidate of the same version. A candidate, and a version that had none, updates the last version published.
@@ -76,7 +76,7 @@ delete `v*` tags, and published releases are immutable.
 
 ## If the workflow fails
 
-Before there is a draft, run its failed jobs again, or fix the cause and take the next
+Before there is a draft, run its failed jobs again (also those that were cancelled because GitHub had no Mac free), or fix the cause and take the next
 candidate or version. If the draft is incomplete, delete the draft, not the tag, and run the failed job
 again. The package of a candidate is kept with its run for 90 days, and its version cannot
 be made without it: after that, make another candidate.

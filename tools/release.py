@@ -5,6 +5,10 @@
     python3 -I tools/release.py check v0.1.0              fails unless the tag fits this commit
     python3 -I tools/release.py notes v0.1.0              what the release says
     python3 -I tools/release.py older v0.1.0 FOLDER       fetches the package it has to update, if any
+    python3 -I tools/release.py systems [BASE]            the versions of macOS to try, as JSON
+
+Every version of macOS is tried before a release: without BASE, and when the version in
+Cargo.toml is another than in the commit BASE. Any other change is tried on EVERYDAY alone.
 
 A version is X.Y.Z, or X.Y.Z-rc.N for a candidate. Nothing else is released.
 """
@@ -19,6 +23,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 NUMBER = r"(0|[1-9][0-9]*)"
+# The versions of macOS, and what GitHub calls its Macs with them.
+SYSTEMS = {"15": "macos-15", "26": "macos-26", "27": "xcode-27"}
+EVERYDAY = "26"
+OWN_VERSION = re.compile(r'^version = "(.*)"$', re.MULTILINE)
 VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-rc\.([1-9][0-9]*))?", re.ASCII)
 
 
@@ -72,6 +80,7 @@ def changes(changelog, version):
 
 def notes(changelog, version):
     text = changes(changelog, version)
+    *others, newest = SYSTEMS
     candidate = "This is a candidate to try, not the release itself.\n\n" if is_candidate(version) else ""
     return f"""{candidate}{text}
 
@@ -91,9 +100,9 @@ awk -v deb="$deb" '$2 == deb' SHA256SUMS | sha256sum --check --strict - &&
 
 ### macOS
 
-For Macs with Apple silicon, tested on macOS 15 and 26. Download `{dmg_file(version)}`, open it, and drag Neu Edit to Applications.
+For Macs with Apple silicon, tested on macOS {', '.join(others)} and {newest}. Download `{dmg_file(version)}`, open it, and drag Neu Edit to Applications.
 
-It is not notarized by Apple, so macOS warns you the first time. Click Done, not Move to Trash. Then open Privacy & Security in System Settings, scroll down, and click Open Anyway. After an update macOS may ask for this again.
+It is not notarized by Apple, so macOS warns you the first time. Click Done, not Move to Trash. Then open Privacy & Security in System Settings, scroll down, and click Open Anyway. After an update macOS may ask for this again. The [README](https://github.com/Trippy3/neuedit/blob/v{version}/README.md#macos) has the steps, and how to update and remove it.
 
 To check the file before you open it, download `SHA256SUMS` too and run this in their folder:
 
@@ -166,6 +175,15 @@ def check_package(folder, version):
         raise SystemExit(f"{name} holds {own}, not {wanted}")
 
 
+def systems(manifest, before=None):
+    """What to try the state with this Cargo.toml on, if it was the text `before`."""
+    own, former = (OWN_VERSION.findall(text) if text is not None else None for text in (manifest, before))
+    if len(own) != 1 or former is not None and len(former) != 1:
+        raise SystemExit("cannot tell the version in Cargo.toml")
+    names = [EVERYDAY] if own == former else SYSTEMS
+    return [{"macos": name, "runner": SYSTEMS[name], "everyday": name == EVERYDAY} for name in names]
+
+
 def crate_versions():
     metadata = json.loads(output("cargo", "metadata", "--format-version", "1", "--locked", "--no-deps"))
     return {package["name"]: package["version"] for package in metadata["packages"]}
@@ -189,6 +207,9 @@ def main(arguments):
         case ["older", tag, folder]:
             older = fetch_older(from_tag(tag), Path(folder).absolute())
             print(f"to update: {older}" if older else "::notice::no version was published before: no update to try")
+        case ["systems"] | ["systems", _]:
+            before = output("git", "show", f"{arguments[1]}:Cargo.toml") if arguments[1:] else None
+            print(json.dumps(systems((ROOT / "Cargo.toml").read_text(encoding="utf-8"), before)))
         case _:
             raise SystemExit(__doc__)
 
