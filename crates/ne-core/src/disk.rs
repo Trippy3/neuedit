@@ -111,6 +111,22 @@ pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// [`read_bytes`] of a file with at most `most` bytes. An error for a larger one, without
+/// reading it, and for one that grows past that meanwhile.
+pub fn read_at_most(path: &Path, most: u64) -> io::Result<Vec<u8>> {
+    let too_large = || io::Error::new(io::ErrorKind::InvalidData, "ファイルが大きすぎます");
+    let file = open(path)?;
+    if file.metadata()?.len() > most {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    file.take(most + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > most {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
 pub fn read(path: &Path) -> io::Result<Loaded> {
     let bytes = read_bytes(path)?;
     let stamp = Stamp::of(&bytes);
@@ -362,6 +378,17 @@ mod tests {
         assert_eq!(classify(0), OpenSize::Normal);
         assert_eq!(classify(LARGE_FILE_BYTES), OpenSize::Normal);
         assert_eq!(classify(LARGE_FILE_BYTES + 1), OpenSize::Large);
+    }
+
+    #[test]
+    fn a_file_over_the_given_size_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        fs::write(&path, b"12345").unwrap();
+        assert_eq!(read_at_most(&path, 5).unwrap(), b"12345");
+        let error = read_at_most(&path, 4).unwrap_err();
+        assert_eq!(why(&error), "ファイルが大きすぎます");
+        assert!(read_at_most(dir.path(), 5).is_err());
     }
 
     #[test]

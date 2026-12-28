@@ -44,9 +44,22 @@ gpui-kit = { version = "=1.0.0", features = [
 ] }
 gpui-webview = "=1.0.0"
 merman = "=0.12.4"
+# To check pictures before GPUI draws them (`picture`). Same as GPUI's and usvg's: a
+# different version would check something else than what is drawn.
+data-url = "0.3"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["gif", "webp"] }
+usvg = { version = "0.49", default-features = false, features = [
+    "memmap-fonts",
+    "system-fonts",
+    "text",
+] }
 # Already built for gpui-component; watches open files for outside changes.
 notify = "9.0.0"
 wry = "0.57.3"
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Same as GPUI's.

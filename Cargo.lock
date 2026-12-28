@@ -5231,7 +5231,7 @@ dependencies = [
 
 [[package]]
 name = "ne-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "libc",
  "serde",
@@ -5242,15 +5242,18 @@ dependencies = [
 
 [[package]]
 name = "neuedit"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
+ "data-url",
+ "flate2",
  "futures",
  "gdkx11",
  "gpui-fast-linux",
  "gpui-kit",
  "gpui-webview",
  "gtk",
+ "image",
  "javascriptcore-rs",
  "merman",
  "ne-core",
@@ -5261,6 +5264,8 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "tempfile",
+ "usvg",
  "webkit2gtk",
  "wry",
  "x11",

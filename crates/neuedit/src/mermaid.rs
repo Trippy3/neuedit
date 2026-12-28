@@ -4,17 +4,19 @@
 //! cannot draw, so the resvg-safe pipeline is required.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::{
-    AnyElement, App, Image, ImageFormat, IntoElement, ParentElement as _, Styled as _, Window, div,
-    img, px,
+    AnyElement, App, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
+    StyledImage as _, Window, div, img, px,
 };
 use merman::theme::Color;
 use merman::{MermaidEngine, SourcePresentationConfig};
+
+use crate::picture::Drawing;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MermaidNode {
@@ -23,7 +25,7 @@ struct MermaidNode {
 
 #[derive(Clone)]
 struct Rendered {
-    image: Arc<Image>,
+    drawing: Drawing,
     width: f32,
     height: f32,
 }
@@ -79,35 +81,55 @@ impl MarkdownPlugin for MermaidPlugin {
         let node = node.data::<MermaidNode>().expect("mermaid node data");
         let dark = cx.theme().mode.is_dark();
         let rendered = render_cached(&node.source, dark);
+        let undrawn = Undrawn {
+            source: node.source.clone().into(),
+            mono: cx.theme().mono_font_family.clone(),
+            border: cx.theme().border,
+            danger: cx.theme().danger,
+        };
         let body: AnyElement = match rendered {
-            Ok(rendered) => img(rendered.image)
+            Ok(rendered) => img(rendered.drawing)
                 .w(px(rendered.width))
                 .h(px(rendered.height))
                 .max_w_full()
+                .with_fallback(move || undrawn.element("図を描けません"))
                 .into_any_element(),
-            // A diagram that fails to render stays readable as its source.
-            Err(error) => div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_2()
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().danger)
-                        .child(format!("Mermaid: {error}")),
-                )
-                .child(
-                    div()
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .text_sm()
-                        .child(node.source.clone()),
-                )
-                .into_any_element(),
+            Err(error) => undrawn.element(&error),
         };
         div().w_full().flex().justify_center().py_2().child(body)
+    }
+}
+
+/// A diagram that fails to render stays readable as its source.
+struct Undrawn {
+    source: SharedString,
+    mono: SharedString,
+    border: Hsla,
+    danger: Hsla,
+}
+
+impl Undrawn {
+    fn element(&self, error: &str) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .border_1()
+            .border_color(self.border)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(self.danger)
+                    .child(format!("Mermaid: {error}")),
+            )
+            .child(
+                div()
+                    .font_family(self.mono.clone())
+                    .text_sm()
+                    .child(self.source.clone()),
+            )
+            .into_any_element()
     }
 }
 
@@ -124,7 +146,7 @@ fn render_cached(source: &str, dark: bool) -> Result<Rendered, String> {
     let result = render_svg(source, dark).map(|svg| {
         let (width, height) = svg_size(&svg).unwrap_or((480.0, 320.0));
         Rendered {
-            image: Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())),
+            drawing: Drawing::new(svg),
             width,
             height,
         }

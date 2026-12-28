@@ -18,6 +18,8 @@ IBus、fcitx5 と Mozc で、日本語入力の途中にクリックやタブの
 
 設計は [docs/ime.md](../docs/ime.md) にまとめた。
 
+また、コピーした文章をブラウザーなどに貼れなかった。`text/plain;charset=utf-8` で渡せると知らせながら、その名前で求められると断っていたため（[公式の GPUI への報告](https://github.com/zed-industries/gpui/issues/1061)）。
+
 ### 変更したところ
 
 | ファイル（`src/`） | 内容 |
@@ -27,6 +29,7 @@ IBus、fcitx5 と Mozc で、日本語入力の途中にクリックやタブの
 | `fast/left_composition.rs`（追加） | 離れた後に届く確定を、元の文書に残した文字と照合する |
 | `fast/input_order.rs`（追加） | アプリ向けの関数 `after_input` と `leave_composition` |
 | `linux/x11/{client,window,xim_handler}.rs`、`fast/mod.rs`、`gpui_platform_linux.rs` | 上の処理を呼び出す行 |
+| `linux/x11/clipboard.rs` | 知らせた名前のどれで求められても、コピーした文章を渡す |
 
 配布版との差分は `python3 tools/check_vendor.py --diff` で表示できる。
 
@@ -35,12 +38,14 @@ IBus、fcitx5 と Mozc で、日本語入力の途中にクリックやタブの
 - **差し替えが効いているか:** `python3 tools/check_vendor.py`。外れたときは `crates/neuedit/src/input_order.rs` もコンパイルできなくなる
 - **単体試験:** `tools/ime/unit.sh`
 - **日本語入力の動作:** `tools/ime/run.sh`（`tools/ime/README.md`）
+- **コピーした文章を渡せるか:** `tools/smoke-parallel.sh` の `copying_for_others`
 
 ### 外す条件
 
-次の両方を満たす GPUI Fast の版に上げるときに外す。
+次のすべてを満たす GPUI Fast の版に上げるときに外す。
 
 1. `tools/ime/run.sh` の場面が、その版で通る
 2. `after_input` と `leave_composition` に当たる機能がある。なければ、その部分の差分だけを残すか、`input_order.rs` を書き直す
+3. `copying_for_others` が、その版で通る
 
 GPUI Fast の版だけを上げると、Cargo は使われない差し替えを警告するだけなので、必ず `check_vendor.py` を動かす。

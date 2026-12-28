@@ -20,6 +20,7 @@ mod opener;
 #[cfg(target_os = "linux")]
 mod page_canvas;
 mod page_spot;
+mod picture;
 mod prompt;
 mod syntax_colors;
 mod theme;

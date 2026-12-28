@@ -1,3 +1,4 @@
+// Modified for Neu Edit: see vendor/README.md.
 /*
  * Copyright 2022 - 2025 Zed Industries, Inc.
  * License: Apache-2.0
@@ -669,6 +670,16 @@ impl Inner {
         Ok(false)
     }
 
+    /// The format that holds what is asked for as `target`. UTF-8 text is kept once, and
+    /// offered under the names that `handle_selection_request` adds to the targets.
+    fn stored_format(&self, target: Atom) -> Atom {
+        if target == self.atoms.UTF8_MIME_0 || target == self.atoms.UTF8_MIME_1 {
+            self.atoms.UTF8_STRING
+        } else {
+            target
+        }
+    }
+
     fn handle_selection_request(&self, event: SelectionRequestEvent) -> Result<()> {
         let selection = match self.kind_of(event.selection) {
             Some(kind) => kind,
@@ -719,7 +730,8 @@ impl Inner {
             log::trace!("Handling request for (probably) the clipboard contents.");
             let data = self.selection_of(selection).data.read();
             if let Some(data_list) = &*data {
-                success = match data_list.iter().find(|d| d.format == event.target) {
+                let format = self.stored_format(event.target);
+                success = match data_list.iter().find(|d| d.format == format) {
                     Some(data) => {
                         self.server
                             .conn
