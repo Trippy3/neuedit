@@ -89,8 +89,11 @@ def changes(changelog, version):
 def notes(changelog, version):
     text = changes(changelog, version)
     *others, newest = SYSTEMS
-    candidate = "This is a candidate to try, not the release itself.\n\n" if is_candidate(version) else ""
-    return f"""{candidate}{text}
+    if is_candidate(version):
+        text = f"This is a candidate to try, not the release itself.\n\n{text}"
+    else:  # `introduce` puts a text above that says the main ones already.
+        text = f"<details>\n<summary>All changes</summary>\n\n{text}\n\n</details>"
+    return f"""{text}
 
 ## Install
 

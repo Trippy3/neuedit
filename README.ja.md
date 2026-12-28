@@ -12,7 +12,7 @@ AIとの協働を進める中でHTMLやMarkdownなどのレポートファイル
 neuedit report.html notes.md .env
 ```
 
-<img src="docs/images/edit-ja.gif" width="1080" alt="HTML のレポートを閲覧し、Ctrl+E でソースに切り替えて数字を 1 つ書き換え、Ctrl+S で保存する。もう一度 Ctrl+E を押すと、新しい数字で表示される。">
+<img src="docs/images/overview-ja.gif" width="1080" alt="エージェントが作った Markdown のレポート、HTML のグラフ、設定画面の画像、SVG の構成図を、ターミナルから Neu Edit で開いて見ていく。レポートと設定画面は 5 回、構成図だけが 3 回になっている。Ctrl+E で構成図のソースを開いて 3 を 5 に直し、もう一度 Ctrl+E を押すと、直した図が表示される。">
 
 ## 特徴
 

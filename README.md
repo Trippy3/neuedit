@@ -14,7 +14,7 @@ does not try to replace your code editor.
 neuedit report.html notes.md .env
 ```
 
-<img src="docs/images/edit-en.gif" width="1080" alt="A report in HTML is read, switched to its source with Ctrl+E, changed in one number, saved with Ctrl+S, and read again with the new number.">
+<img src="docs/images/overview-en.gif" width="1080" alt="From the terminal, Neu Edit opens a Markdown report, an HTML dashboard, a screenshot and an SVG diagram that an agent made. The report and the screenshot say 5 attempts, the diagram says 3. Ctrl+E opens the source of the diagram, the 3 is changed to 5, and Ctrl+E shows the updated diagram.">
 
 - **Reads well.** Markdown with tables, code highlighting and a copy button, Mermaid diagrams and local images; HTML with its own styles and scripts. The source of code and settings files, from Python and Rust to TOML and `.env`, has colors too.
 - **Pictures too.** PNG, JPEG, WebP, GIF and SVG open in tabs of the same window, and can be zoomed. The source of an SVG can be edited, with the result a key away.
