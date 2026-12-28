@@ -312,14 +312,17 @@ def everything(trial: Trial, work: Path) -> None:
     trial.told("brew audit", code == 0, said)
     trial.must("developer", "off")
     if WITH_OLD[0] in trial.planned:
-        with_old_homebrew(trial)
+        with_old_homebrew(trial, work / "old-homebrew")
 
 
-def with_old_homebrew(trial: Trial) -> None:
+def with_old_homebrew(trial: Trial, work: Path) -> None:
     """What a user's Mac showed: the app was updated, and yet the command failed."""
+    work.mkdir()
     trial.must("uninstall", "--cask", "neuedit")
+    # By hand first: macOS asks a person before it opens one that Homebrew has downloaded.
+    install_by_hand(OLD, work)
     trial.offer(OLD)
-    trial.must("install", "--cask", CASK)
+    trial.must("install", "--cask", "--adopt", CASK)
     make_pkgconf_old(trial)
     repository = Path(trial.must("--repository").strip())
     for command in (["fetch", "--quiet", "--depth", "1", "origin", "tag", OLD_HOMEBREW], ["checkout", "--quiet", "--force", OLD_HOMEBREW]):
