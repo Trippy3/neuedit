@@ -11,7 +11,7 @@ use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
 use super::{DiskStatus, DocumentView, code_actions, typography};
-use crate::{mermaid::MermaidPlugin, theme, timing};
+use crate::{mermaid::MermaidPlugin, picture, theme, timing};
 
 /// The size of a tab's dot.
 pub const TAB_DOT: Pixels = px(6.);
@@ -128,13 +128,14 @@ pub fn name_label(
     label.tooltip(move |window, cx| Tooltip::new(told.clone()).build(window, cx))
 }
 
-/// Images resolve against the document's folder; remote and data URLs pass through.
+/// Images resolve against the document's folder. A remote or data URL is left to GPUI, which
+/// has no way to load it here: such a picture is not shown.
 fn resolve_image(base: &Path, uri: &SharedUri) -> ImageSource {
     let text = uri.as_ref();
     if text.contains("://") || text.starts_with("data:") {
         return ImageSource::Resource(Resource::Uri(uri.clone()));
     }
-    ImageSource::Resource(Resource::Path(base.join(text).into()))
+    picture::file(base.join(text))
 }
 
 impl Focusable for DocumentView {

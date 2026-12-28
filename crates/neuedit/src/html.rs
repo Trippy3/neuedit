@@ -227,6 +227,9 @@ pub fn catch_shortcuts(webview: &WebView, shortcuts: UnboundedSender<Shortcut>) 
 #[cfg(not(target_os = "linux"))]
 pub fn catch_shortcuts(_: &WebView, _: UnboundedSender<Shortcut>) {}
 
+/// The largest file a page gets. All of it is held in memory, by the page once more.
+const MOST_SERVED_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Answer a request from the page. The page itself (`page_name`, the name it was loaded
 /// as) comes from `page`; any other file is served only if `serve` allows it.
 fn respond_to(
@@ -244,7 +247,7 @@ fn respond_to(
             .and_then(|path| {
                 let mime = serve::mime(&path).unwrap_or("application/octet-stream");
                 // On the window's own thread: it must not wait for a pipe.
-                disk::read_bytes(&path)
+                disk::read_at_most(&path, MOST_SERVED_BYTES)
                     .map(|bytes| (mime, bytes))
                     .map_err(|error| (StatusCode::NOT_FOUND, error.to_string()))
             })
