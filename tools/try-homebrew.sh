@@ -64,6 +64,28 @@ run brew tap-new --no-git "$tap" || die "tap を作れませんでした。$log 
 casks=$(brew --repository "$tap")/Casks
 mkdir -p "$casks"
 
+running() { # Cask の中の判定。$(...) の中に書くと bash 3.2 が読み違える。
+    sed 's/^/      /' << 'CHECK'
+# Ends with 0 only if it is certain that Neu Edit is not running, wherever it was started from:
+# macOS can run a downloaded app from a place of its own.
+# /bin/ps is the one program that Homebrew's sandbox lets see everything; it names the
+# candidates. lsof tells which program each of them is.
+stop() { echo "$1" >&2; exit 1; }
+all=$(/bin/ps -axww -o pid=,comm=) && case "$all" in *launchd*) ;; *) false;; esac ||
+  stop "Cannot tell whether Neu Edit is running. Nothing was changed."
+for pid in $(printf '%s\n' "$all" | /usr/bin/awk '{ pid = $1; sub(/^ *[0-9]+ +/, ""); n = split($0, part, "/"); if (part[n] == "neuedit") print pid }'); do
+  files=$(/usr/sbin/lsof -a -p "$pid" -d txt -Fn 2>/dev/null)
+  if printf '%s\n' "$files" | /usr/bin/grep -q '^n/.*/Neu Edit\.app/Contents/MacOS/neuedit$'; then
+    stop "Neu Edit is running. Save your work, quit it (Command-Q), and run this again. Nothing was changed."
+  elif printf '%s\n' "$files" | /usr/bin/grep -q '^n/.*/neuedit$'; then
+    continue # a program of that name that is not the app, such as one just built
+  elif /bin/ps -p "$pid" >/dev/null; then
+    stop "Cannot tell whether Neu Edit is running (process $pid). Nothing was changed."
+  fi
+done
+CHECK
+}
+
 cask() { # cask VERSION: the cask as it would be given out
     local sum
     sum=$(awk -v f="NeuEdit-$1-macos-arm64.dmg" '$2 == f { print $1 }' "$work/$1.sums")
@@ -86,26 +108,9 @@ cask "neuedit" do
 
   uninstall_preflight_steps do
     run "/bin/sh", args: ["-c", <<~'SH']
-$(sed 's/^/      /' << 'CHECK'
-# Ends with 0 only if it is certain that Neu Edit is not running, wherever it was started from:
-# macOS can run a downloaded app from a place of its own.
-# /bin/ps is the one program that Homebrew's sandbox lets see everything; it names the
-# candidates. lsof tells which program each of them is.
-stop() { echo "$1" >&2; exit 1; }
-all=$(/bin/ps -axww -o pid=,comm=) && case "$all" in *launchd*) ;; *) false;; esac ||
-  stop "Cannot tell whether Neu Edit is running. Nothing was changed."
-for pid in $(printf '%s\n' "$all" | /usr/bin/awk '{ pid = $1; sub(/^ *[0-9]+ +/, ""); n = split($0, part, "/"); if (part[n] == "neuedit") print pid }'); do
-  files=$(/usr/sbin/lsof -a -p "$pid" -d txt -Fn 2>/dev/null)
-  if printf '%s\n' "$files" | /usr/bin/grep -q '^n/.*/Neu Edit\.app/Contents/MacOS/neuedit$'; then
-    stop "Neu Edit is running. Save your work, quit it (Command-Q), and run this again. Nothing was changed."
-  elif printf '%s\n' "$files" | /usr/bin/grep -q '^n/.*/neuedit$'; then
-    continue # a program of that name that is not the app, such as one just built
-  elif /bin/ps -p "$pid" >/dev/null; then
-    stop "Cannot tell whether Neu Edit is running (process $pid). Nothing was changed."
-  fi
-done
-CHECK
-)
+CASK
+    running >> "$casks/neuedit.rb"
+    cat >> "$casks/neuedit.rb" << 'CASK'
     SH
   end
 end
