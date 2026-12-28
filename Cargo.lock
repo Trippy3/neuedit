@@ -5233,6 +5233,7 @@ dependencies = [
 name = "ne-core"
 version = "0.3.2"
 dependencies = [
+ "image",
  "libc",
  "serde",
  "tempfile",

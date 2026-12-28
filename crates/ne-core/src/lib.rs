@@ -19,6 +19,7 @@ pub mod kind;
 pub mod launch;
 pub mod menu;
 pub mod outside;
+pub mod picture;
 pub mod serve;
 pub mod shortcut;
 pub mod status;

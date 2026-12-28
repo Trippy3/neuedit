@@ -9,7 +9,7 @@ use image::codecs::gif::GifDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, Frame, ImageDecoder as _, ImageReader, Limits};
 
-use super::ensure_pixels;
+use ne_core::picture::Size;
 
 /// The most that the frames of a moving picture take. One with more stands still.
 const MOST_FRAMES_BYTES: u64 = 256 * 1024 * 1024;
@@ -44,7 +44,7 @@ pub fn look(bytes: &[u8]) -> anyhow::Result<Option<Raster>> {
     let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
         .into_dimensions()
         .context("reading its size")?;
-    ensure_pixels(width, height)?;
+    Size { width, height }.check()?;
     Ok(Some(Raster {
         format,
         width,
@@ -156,7 +156,7 @@ mod tests {
             64_000_000
         );
         let error = look(&png_of(8001, 8000)).unwrap_err();
-        assert!(error.to_string().contains("too many"), "{error}");
+        assert!(error.to_string().contains("大きすぎます"), "{error}");
         assert!(look(b"<svg/>").unwrap().is_none());
     }
 

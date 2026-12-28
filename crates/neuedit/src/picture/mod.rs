@@ -14,15 +14,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context as _, anyhow, ensure};
+use anyhow::{Context as _, anyhow};
 use futures::lock::{Mutex, MutexGuard};
 use gpui_kit::{App, Asset, ImageCacheError, ImageSource, RenderImage, SvgRenderer};
+use ne_core::picture::MOST_BYTES;
 use ne_core::{disk, told};
 
-/// The largest file read as a picture, and the most an SVG may hold once unpacked.
-const MOST_FILE_BYTES: u64 = 64 * 1024 * 1024;
-/// The most pixels of a picture, also of one inside an SVG.
-const MOST_PIXELS: u64 = 64_000_000;
 /// Files and pictures over these are taken one at a time, whichever document they are in.
 const LARGE_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const LARGE_PIXELS: u64 = 4_000_000;
@@ -116,8 +113,7 @@ async fn load_file(path: &Path, renderer: SvgRenderer) -> anyhow::Result<Arc<Ren
     if std::fs::metadata(path).is_ok_and(|file| file.len() > LARGE_FILE_BYTES) {
         held = Some(turn().await);
     }
-    let bytes =
-        disk::read_at_most(path, MOST_FILE_BYTES).map_err(|error| anyhow!(disk::why(&error)))?;
+    let bytes = disk::read_at_most(path, MOST_BYTES).map_err(|error| anyhow!(disk::why(&error)))?;
     let raster = raster::look(&bytes)?;
     let large = raster.is_none_or(|raster| raster.pixels() > LARGE_PIXELS);
     if large && held.is_none() {
@@ -142,13 +138,4 @@ fn draw(bytes: &[u8], renderer: &SvgRenderer) -> anyhow::Result<Arc<RenderImage>
 /// What `work` gives, or an error if a library panics over a broken picture.
 fn guarded<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(anyhow!("it cannot be drawn")))
-}
-
-/// An error for a picture of more than [`MOST_PIXELS`].
-fn ensure_pixels(width: u32, height: u32) -> anyhow::Result<()> {
-    ensure!(
-        u64::from(width) * u64::from(height) <= MOST_PIXELS,
-        "{width}x{height} pixels are too many"
-    );
-    Ok(())
 }

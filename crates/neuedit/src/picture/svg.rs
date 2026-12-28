@@ -14,7 +14,9 @@ use data_url::DataUrl;
 use usvg::roxmltree::{Document, Node, ParsingOptions};
 use usvg::{FontResolver, ImageHrefResolver, Options, Tree, fontdb};
 
-use super::{MOST_FILE_BYTES, cost, expand, raster};
+use ne_core::picture::MOST_BYTES;
+
+use super::{cost, expand, raster};
 
 /// SVGs inside each other. Pictures of pictures are not found in practice.
 const MOST_NESTED: usize = 3;
@@ -53,11 +55,11 @@ fn unpack(bytes: &[u8]) -> anyhow::Result<Cow<'_, [u8]>> {
     }
     let mut unpacked = Vec::new();
     flate2::read::GzDecoder::new(bytes)
-        .take(MOST_FILE_BYTES + 1)
+        .take(MOST_BYTES + 1)
         .read_to_end(&mut unpacked)
         .context("unpacking it")?;
     ensure!(
-        unpacked.len() as u64 <= MOST_FILE_BYTES,
+        unpacked.len() as u64 <= MOST_BYTES,
         "it is too large once unpacked"
     );
     // GPUI would unpack it once more.
