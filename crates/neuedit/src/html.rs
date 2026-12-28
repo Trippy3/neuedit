@@ -193,16 +193,28 @@ fn fail_for_tests() -> anyhow::Result<()> {
 
 /// While the page has the keyboard focus, WebKitGTK gets every key, so GPUI never sees
 /// Neu Edit's shortcuts. Catch them on the page and send them to `shortcuts`; every other
-/// key, Ctrl+C included, stays with the page. (macOS: the menu bar's key equivalents
+/// key, Ctrl+C included, stays with the page. So does F10 while an input method composes in
+/// the page: Mozc makes half-width letters with it. (macOS: the menu bar's key equivalents
 /// reach the app whatever has the focus.)
 #[cfg(target_os = "linux")]
 pub fn catch_shortcuts(webview: &WebView, shortcuts: UnboundedSender<Shortcut>) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use gtk::gdk::ModifierType;
     use gtk::glib::Propagation;
     use gtk::prelude::*;
+    use webkit2gtk::{InputMethodContextExt as _, WebViewExt as _};
     use wry::WebViewExtUnix as _;
 
-    let page: gtk::Widget = webview.raw().webview().upcast();
+    let page = webview.raw().webview();
+    let composing = Rc::new(Cell::new(false));
+    if let Some(input) = page.input_method_context() {
+        let (started, finished) = (composing.clone(), composing.clone());
+        input.connect_preedit_started(move |_| started.set(true));
+        input.connect_preedit_finished(move |_| finished.set(false));
+    }
+    let page: gtk::Widget = page.upcast();
     page.connect_key_press_event(move |_, key| {
         let state = key.state();
         let name = key.keyval().name();
@@ -218,6 +230,7 @@ pub fn catch_shortcuts(webview: &WebView, shortcuts: UnboundedSender<Shortcut>) 
                 )
             });
         match shortcut {
+            Some(Shortcut::Menu) if composing.get() => Propagation::Proceed,
             Some(shortcut) if shortcuts.unbounded_send(shortcut).is_ok() => Propagation::Stop,
             _ => Propagation::Proceed,
         }

@@ -142,6 +142,8 @@ On macOS, use `⌘` in place of `Ctrl`, except for `Ctrl+Tab`.
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (also `Ctrl+PageDown`, `Ctrl+PageUp`) |
 | `Ctrl+Shift+N` | Move the tab to a window of its own (or drag it out) |
 | `Ctrl+Shift+T` | Switch between Solarized Light and Dark |
+| `Ctrl+Q` | Quit, closing every window (asks about unsaved edits first) |
+| `F10` | Open the menu (Linux only) |
 
 On macOS, Neu Edit stays when its last window closes; `⌘Q` quits.
 

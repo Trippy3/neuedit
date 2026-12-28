@@ -6,6 +6,8 @@ use std::cell::Cell;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, Search, SelectAll, Undo};
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::*;
+use ne_core::menu::{Command, State};
+use ne_core::shortcut::Shortcut;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{
@@ -23,25 +25,25 @@ actions!(macos, [About, HideApp, HideOthers, ShowAll, Minimize, Zoom]);
 /// The name macOS keeps its own list of windows under.
 const WINDOWS: &str = "ウインドウ";
 const VIEW: &str = "表示";
-/// What an item says as long as the other thing is shown, and what it says then.
-const MODE: [&str; 2] = ["ソースを表示", "閲覧に戻る"];
-const SIDEBAR: [&str; 2] = ["サイドバーを表示", "サイドバーを非表示"];
-const DARK: &str = "ダークモード";
+/// The items of `VIEW` whose words follow what the window in use shows.
+const FOLLOWING: [Command; 2] = [
+    Command::Own(Shortcut::ToggleMode),
+    Command::Own(Shortcut::ToggleFolders),
+];
+const DARK: Command = Command::Own(Shortcut::ToggleTheme);
 
-/// What the window in use shows, as far as the menu `VIEW` tells it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Shown {
-    /// The source of a file that can also be shown rendered.
-    pub source: bool,
-    pub sidebar: bool,
+/// What the item says as long as no window shows anything else.
+fn says(command: Command) -> &'static str {
+    command.label(State::default(), true)
 }
 
 thread_local! {
     /// What the menu says now: this is asked at every change in a window.
-    static TOLD: Cell<Shown> = const {
-        Cell::new(Shown {
+    static TOLD: Cell<State> = const {
+        Cell::new(State {
             source: false,
             sidebar: false,
+            dark: false,
         })
     };
 }
@@ -62,7 +64,7 @@ pub fn init(cx: &mut App) {
         .detach();
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
-            tell(Shown::default());
+            tell(State::default());
         }
     })
     .detach();
@@ -78,25 +80,34 @@ fn menu(title: &str) -> Option<Retained<NSMenu>> {
 }
 
 /// Say what the items of `VIEW` would do in the window in use.
-pub fn tell(shown: Shown) {
+pub fn tell(shown: State) {
     if TOLD.replace(shown) == shown {
         return;
     }
     let Some(menu) = menu(VIEW) else {
         return;
     };
-    for (titles, second) in [(MODE, shown.source), (SIDEBAR, shown.sidebar)] {
-        let item = titles
+    for command in FOLLOWING {
+        // Whatever it says now: one of the two.
+        let title = |source, sidebar| {
+            let shown = State {
+                source,
+                sidebar,
+                ..State::default()
+            };
+            NSString::from_str(command.label(shown, true))
+        };
+        let item = [title(false, false), title(true, true)]
             .iter()
-            .find_map(|title| menu.itemWithTitle(&NSString::from_str(title)));
+            .find_map(|title| menu.itemWithTitle(title));
         if let Some(item) = item {
-            item.setTitle(&NSString::from_str(titles[usize::from(second)]));
+            item.setTitle(&title(shown.source, shown.sidebar));
         }
     }
 }
 
 fn tell_dark(dark: bool) {
-    let item = menu(VIEW).and_then(|menu| menu.itemWithTitle(&NSString::from_str(DARK)));
+    let item = menu(VIEW).and_then(|menu| menu.itemWithTitle(&NSString::from_str(says(DARK))));
     if let Some(item) = item {
         item.setState(if dark {
             NSControlStateValueOn
@@ -143,45 +154,48 @@ pub fn window_actions<E: InteractiveElement>(element: E) -> E {
 fn menus(dark: bool) -> Vec<Menu> {
     vec![
         Menu::new("Neu Edit").items([
-            MenuItem::action("Neu Editについて", About),
+            MenuItem::action(says(Command::About), About),
             MenuItem::separator(),
             MenuItem::action("Neu Editを非表示", HideApp),
             MenuItem::action("ほかを非表示", HideOthers),
             MenuItem::action("すべてを表示", ShowAll),
             MenuItem::separator(),
-            MenuItem::action("Neu Editを終了", Quit),
+            MenuItem::action(says(Command::Own(Shortcut::Quit)), Quit),
         ]),
         Menu::new("ファイル").items([
-            MenuItem::action("開く…", OpenFiles),
+            MenuItem::action(says(Command::Own(Shortcut::OpenFiles)), OpenFiles),
             MenuItem::separator(),
-            MenuItem::action("タブを閉じる", CloseTab),
-            MenuItem::action("保存", Save),
+            MenuItem::action(says(Command::Own(Shortcut::CloseTab)), CloseTab),
+            MenuItem::action(says(Command::Own(Shortcut::Save)), Save),
         ]),
         Menu::new("編集").items([
-            MenuItem::os_action("取り消す", Undo, OsAction::Undo),
-            MenuItem::os_action("やり直す", Redo, OsAction::Redo),
+            MenuItem::os_action(says(Command::Undo), Undo, OsAction::Undo),
+            MenuItem::os_action(says(Command::Redo), Redo, OsAction::Redo),
             MenuItem::separator(),
             // The page of an HTML file answers these by itself.
-            MenuItem::os_action("カット", Cut, OsAction::Cut),
-            MenuItem::os_action("コピー", Copy, OsAction::Copy),
-            MenuItem::os_action("ペースト", Paste, OsAction::Paste),
-            MenuItem::os_action("すべてを選択", SelectAll, OsAction::SelectAll),
+            MenuItem::os_action(says(Command::Cut), Cut, OsAction::Cut),
+            MenuItem::os_action(says(Command::Copy), Copy, OsAction::Copy),
+            MenuItem::os_action(says(Command::Paste), Paste, OsAction::Paste),
+            MenuItem::os_action(says(Command::SelectAll), SelectAll, OsAction::SelectAll),
             MenuItem::separator(),
-            MenuItem::action("検索…", Search),
+            MenuItem::action(says(Command::Find), Search),
         ]),
         Menu::new(VIEW).items([
-            MenuItem::action(MODE[0], ToggleMode),
-            MenuItem::action(SIDEBAR[0], ToggleFolders),
+            MenuItem::action(says(Command::Own(Shortcut::ToggleMode)), ToggleMode),
+            MenuItem::action(says(Command::Own(Shortcut::ToggleFolders)), ToggleFolders),
             MenuItem::separator(),
-            MenuItem::action(DARK, ToggleTheme).checked(dark),
+            MenuItem::action(says(DARK), ToggleTheme).checked(dark),
         ]),
         Menu::new(WINDOWS).items([
             MenuItem::action("しまう", Minimize),
             MenuItem::action("拡大/縮小", Zoom),
             MenuItem::separator(),
-            MenuItem::action("次のタブ", NextTab),
-            MenuItem::action("前のタブ", PreviousTab),
-            MenuItem::action("タブを新規ウインドウに移動", MoveToNewWindow),
+            MenuItem::action(says(Command::Own(Shortcut::NextTab)), NextTab),
+            MenuItem::action(says(Command::Own(Shortcut::PreviousTab)), PreviousTab),
+            MenuItem::action(
+                says(Command::Own(Shortcut::MoveToNewWindow)),
+                MoveToNewWindow,
+            ),
         ]),
     ]
 }

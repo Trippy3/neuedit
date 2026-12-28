@@ -17,6 +17,7 @@ pub mod instance;
 pub mod kind;
 #[cfg(unix)]
 pub mod launch;
+pub mod menu;
 pub mod outside;
 pub mod serve;
 pub mod shortcut;

@@ -133,6 +133,7 @@ fn main() -> ExitCode {
         gpui_kit::init(cx);
         code_blocks::init();
         prompt::init(cx);
+        workspace::init(cx);
         theme::init(theme_choice, cx);
         actions::bind_keys(cx);
         // macOS has handed over the files the app was started for by now. Any that come later

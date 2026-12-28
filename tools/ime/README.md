@@ -4,7 +4,7 @@
 
 ```bash
 cargo build --release
-tools/ime/run.sh                   # ふだんの一式（106 場面、10 分ほど）
+tools/ime/run.sh                   # ふだんの一式（110 場面、10 分ほど）
 tools/ime/run.sh open o-delqL.s    # グループや場面を選ぶ
 tools/ime/unit.sh                  # vendor/gpui-fast-linux に加えた部品の単体試験
 ```
@@ -24,6 +24,7 @@ tools/ime/unit.sh                  # vendor/gpui-fast-linux に加えた部品�
 | グループ | 内容 |
 |---|---|
 | `same` | 1 つの文書の中 |
+| `menu` | `F10` とメニュー。変換中の `F10` は入力メソッドのもので、変換していないときはメニューが開く |
 | `fake` | リセットで何も確定しない、違う文字を確定する、遅れて確定する入力メソッド（`fakeim.py`） |
 | `stalled` | 入力メソッドの停止と終了 |
 | `tabs` | 別のタブのクリック、キーでの切り替え、タブを閉じる |

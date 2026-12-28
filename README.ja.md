@@ -143,6 +143,8 @@ macOS では `Ctrl` の代わりに `⌘` を使います。`Ctrl+Tab` は macOS
 | `Ctrl+Tab`、`Ctrl+Shift+Tab` | 次のタブ、前のタブ（`Ctrl+PageDown`、`Ctrl+PageUp` でも可） |
 | `Ctrl+Shift+N` | タブを新しいウィンドウに移す（ドラッグでも可） |
 | `Ctrl+Shift+T` | Solarized の Light と Dark を切り替える |
+| `Ctrl+Q` | すべてのウィンドウを閉じて終了する（未保存の編集は先に確認します） |
+| `F10` | メニューを開く（Linux のみ） |
 
 macOS では、最後のウィンドウを閉じてもアプリは終わりません。終了するには `⌘Q` を押します。
 

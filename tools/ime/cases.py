@@ -72,6 +72,15 @@ SAME = {
     "mode": one("Tab @end Control_L+e ~.6 Control_L+e ~.6", W + "ABCDE"),
 }
 
+# F10 is the input method's while it composes (Mozc makes half-width letters), and opens the
+# menu otherwise. With the mouse the menu opens at any time, and the word is not lost.
+MENU = {
+    "f10": one("F10 Return", "akasakaABCDE"),
+    "tabf10": one("Tab F10 Return x Return", "akasakaｘABCDE"),
+    "f10after": one("Tab Return F10 ~.3 Escape ~.2 x Return", W + "ｘABCDE"),
+    "menuclick": one("Tab @menu ~.3 Escape ~.2 x Return", W + "ｘABCDE"),
+}
+
 # Input methods that commit nothing on reset, another text, or late (fakeim.py).
 FAKE = {
     "none": one("Tab @end x Return", W + "ABCDEｘ", im="none"),
@@ -273,7 +282,7 @@ NOFOCUS = {
 GROUPS = {
     "same": SAME, "fake": FAKE, "stalled": STALL, "tabs": TABS, "held": HELD, "open": OPEN,
     "closing": CLOSE, "windows": WINDOWS, "detach": DETACH, "gap": GAP,
-    "nofocus": NOFOCUS,
+    "nofocus": NOFOCUS, "menu": MENU,
 }
 CASES = {name: case for group in GROUPS.values() for name, case in group.items()}
 assert not GROUPS.keys() & CASES.keys(), "a group is named like a case"

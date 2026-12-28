@@ -62,6 +62,7 @@ TABS = 69
 SPOTS = {
     "end": (380, 54), "far": (300, 54), "mid": (108, 54), "inside": (68, 54), "start": (53, 54),
     "line2": (380, 78), "tab1": (TABS + 46, 16), "tab2": (TABS + 168, 16), "close1": (TABS + 116, 16),
+    "menu": (1080, 16),
 }
 T0 = time.monotonic()
 marks = open("marks.log", "w", buffering=1)
