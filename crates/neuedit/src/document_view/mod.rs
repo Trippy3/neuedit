@@ -22,6 +22,7 @@ mod close;
 mod code_actions;
 mod outside;
 mod page_window;
+mod pictured;
 mod render;
 mod save;
 mod scroll;
@@ -35,6 +36,7 @@ pub use outside::DiskStatus;
 pub use render::{TAB_DOT, name_label, tab_dot};
 
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
+use crate::picture::shelf::Shelf;
 use crate::syntax_colors::SyntaxColors;
 use crate::{html, linux, theme, timing};
 
@@ -109,6 +111,26 @@ fn open(path: &Path) -> Result<Opened, String> {
     })
 }
 
+impl Opened {
+    /// For a picture, which is not text.
+    fn nothing() -> Self {
+        Self {
+            text: String::new(),
+            format: Format::default(),
+            stamp: Stamp::of(&[]),
+        }
+    }
+}
+
+/// What the file `identity`, opened as `path`, is. One that cannot be read is what its name
+/// says: opening it tells why.
+fn kind_of(path: &Path, identity: &Path) -> FileKind {
+    match disk::read_head(identity) {
+        Ok(head) => FileKind::of(path, &head.bytes, head.whole()),
+        Err(_) => FileKind::from_path(path),
+    }
+}
+
 pub struct DocumentView {
     path: PathBuf,
     /// `path` made absolute: the path the file was named by.
@@ -150,6 +172,10 @@ pub struct DocumentView {
     edits: u64,
     /// The width of the window's part that shows the document.
     width: Pixels,
+    /// For a picture, which has no text: `opened` holds none, and is never saved.
+    pictured: Option<pictured::Pictured>,
+    /// The pictures in rendered Markdown.
+    shelf: Option<Entity<Shelf>>,
     webview: Option<Entity<WebView>>,
     page_window: page_window::PageWindow,
     /// The window's X11 id, to give the keyboard back to when the page is hidden.
@@ -176,11 +202,14 @@ pub struct DocumentView {
 
 impl DocumentView {
     pub fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let kind = FileKind::from_path(&path);
         // Read by the file's own path, so what is read is the file it is known as. A link
         // that moves meanwhile is followed on the check that comes with watching.
         let identity = disk::identity(&path);
-        let opened = open(&identity);
+        let kind = kind_of(&path, &identity);
+        let opened = match kind {
+            FileKind::Picture => Ok(Opened::nothing()),
+            _ => open(&identity),
+        };
         timing::mark("file_read");
         let mut this = Self::empty(path, identity, kind, opened, cx);
         this.watch_keys(window, cx);
@@ -191,6 +220,7 @@ impl DocumentView {
                     let text_view =
                         cx.new(|cx| TextViewState::markdown(text.as_str(), cx).hit_testable(true));
                     this.set_text_view(Some(text_view), cx);
+                    this.show_pictures_of(cx.new(Shelf::new), cx);
                 }
                 FileKind::Html if !may_hold(kind, &this.identity) => {
                     let name = this
@@ -214,13 +244,14 @@ impl DocumentView {
                         Err(error) => this.opened = Err(format!("WebView を作れません: {error:#}")),
                     }
                 }
+                FileKind::Picture => this.show_picture(None, window, cx),
                 FileKind::Text => {
                     this.ensure_editor(window, cx);
                     this.focus_editor(window, cx);
                 }
             }
         }
-        if this.opened.is_ok() {
+        if this.opened.is_ok() && this.pictured.is_none() {
             this.refresh_counts(cx);
             this.follow_disk(window, cx);
         }
@@ -264,6 +295,8 @@ impl DocumentView {
             colors: None,
             selection_status: Default::default(),
             edits: 0,
+            pictured: None,
+            shelf: None,
             webview: None,
             width: px(0.),
             page_window: Default::default(),
@@ -320,6 +353,7 @@ impl DocumentView {
             self.spots.cancel();
         }
         self.refresh_webview(cx);
+        self.pictures_on_screen(cx);
         if active {
             self.focus(window, cx);
         }
@@ -509,6 +543,10 @@ impl DocumentView {
     }
 
     fn current_text(&self, cx: &App) -> Option<String> {
+        // So that a picture is never overwritten with what is no text of its.
+        if self.kind == FileKind::Picture {
+            return None;
+        }
         match (&self.editor, &self.opened) {
             (Some(editor), _) => Some(editor.read(cx).value().to_string()),
             (None, Ok(opened)) => Some(opened.text.clone()),
@@ -559,6 +597,7 @@ impl DocumentView {
                     let text_view =
                         cx.new(|cx| TextViewState::markdown(text.as_str(), cx).hit_testable(true));
                     self.set_text_view(Some(text_view), cx);
+                    self.shown_text_changed(cx);
                 }
                 self.refresh_webview(cx);
                 self.focus_handle.focus(window, cx);

@@ -111,6 +111,32 @@ pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// How much of a file tells what it is.
+pub(crate) const HEAD: usize = 8 * 1024;
+
+/// The first part of a file.
+#[derive(Debug)]
+pub struct Head {
+    pub bytes: Vec<u8>,
+    /// How long the whole file is.
+    pub len: u64,
+}
+
+impl Head {
+    pub fn whole(&self) -> bool {
+        self.len <= self.bytes.len() as u64
+    }
+}
+
+/// The first part of the file `path` ([`open`]), enough to tell what it is.
+pub fn read_head(path: &Path) -> io::Result<Head> {
+    let file = open(path)?;
+    let len = file.metadata()?.len();
+    let mut bytes = Vec::with_capacity(HEAD);
+    file.take(HEAD as u64).read_to_end(&mut bytes)?;
+    Ok(Head { bytes, len })
+}
+
 /// [`read_bytes`] of a file with at most `most` bytes. An error for a larger one, without
 /// reading it, and for one that grows past that meanwhile.
 pub fn read_at_most(path: &Path, most: u64) -> io::Result<Vec<u8>> {

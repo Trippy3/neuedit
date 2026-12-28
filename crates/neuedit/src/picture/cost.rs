@@ -5,6 +5,7 @@
 //! can take seconds for each: a file of 200 bytes can ask for gigabytes.
 
 use anyhow::ensure;
+use ne_core::picture::Refusal;
 use usvg::filter::{Filter, Kind};
 use usvg::{Group, Image, ImageKind, Node, Paint, Path, Transform, Tree};
 
@@ -58,7 +59,10 @@ impl Meter {
             pixels,
             held: canvas.held + pixels,
         };
-        ensure!(layer.held * 4.0 <= MOST_BYTES, "it takes too much memory");
+        ensure!(
+            layer.held * 4.0 <= MOST_BYTES,
+            Refusal::TooLarge("it takes too much memory".into())
+        );
         self.work(pixels * LAYER)?;
         Ok(layer)
     }
@@ -66,7 +70,10 @@ impl Meter {
     fn work(&mut self, nanoseconds: f64) -> anyhow::Result<()> {
         self.work += nanoseconds;
         // Also false if a size was not a number.
-        ensure!(self.work <= MOST_WORK, "it takes too long to draw");
+        ensure!(
+            self.work <= MOST_WORK,
+            Refusal::TooLarge("it takes too long to draw".into())
+        );
         Ok(())
     }
 

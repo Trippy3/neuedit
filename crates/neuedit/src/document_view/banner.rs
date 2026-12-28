@@ -41,6 +41,10 @@ impl DocumentView {
     }
 
     pub(super) fn disk_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // A picture has no edits at stake: its tab and the status line tell enough.
+        if self.pictured.is_some() {
+            return None;
+        }
         let note = self.disk.note()?;
         let reload = matches!(self.disk, DiskStatus::Changed).then(|| {
             Button::new("disk-banner-reload")

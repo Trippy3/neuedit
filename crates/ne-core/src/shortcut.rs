@@ -11,6 +11,11 @@ pub enum Shortcut {
     ToggleMode,
     Save,
     ToggleTheme,
+    /// The four for a picture.
+    ZoomIn,
+    ZoomOut,
+    ZoomToFit,
+    OwnSize,
     CloseTab,
     NextTab,
     PreviousTab,
@@ -35,7 +40,7 @@ pub enum Held {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
-    /// A letter, lowercase.
+    /// What the key types, lowercase.
     Char(char),
     Tab,
     PageUp,
@@ -66,6 +71,12 @@ pub const BINDINGS: &[Binding] = &[
     bind(Shortcut::ToggleMode, Key::Char('e'), false),
     bind(Shortcut::Save, Key::Char('s'), false),
     bind(Shortcut::ToggleTheme, Key::Char('t'), true),
+    bind(Shortcut::ZoomIn, Key::Char('+'), false),
+    // The same key without Shift, where `+` needs it.
+    bind(Shortcut::ZoomIn, Key::Char('='), false),
+    bind(Shortcut::ZoomOut, Key::Char('-'), false),
+    bind(Shortcut::ZoomToFit, Key::Char('0'), false),
+    bind(Shortcut::OwnSize, Key::Char('1'), false),
     bind(Shortcut::CloseTab, Key::Char('w'), false),
     bind(Shortcut::NextTab, Key::Tab, false),
     bind(Shortcut::PreviousTab, Key::Tab, true),

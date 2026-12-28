@@ -75,7 +75,7 @@ impl Syntax {
         match FileKind::from_path(path) {
             FileKind::Markdown => return Some(Syntax::Markdown),
             FileKind::Html => return Some(Syntax::Html),
-            FileKind::Text => {}
+            FileKind::Picture | FileKind::Text => {}
         }
         let name = path.file_name()?.to_str()?.to_ascii_lowercase();
         let extension = Path::new(&name).extension().and_then(|ext| ext.to_str());

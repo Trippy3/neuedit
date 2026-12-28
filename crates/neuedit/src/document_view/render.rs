@@ -11,7 +11,8 @@ use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
 use super::{DiskStatus, DocumentView, code_actions, typography};
-use crate::{mermaid::MermaidPlugin, picture, theme, timing};
+use crate::picture::shelf::{self, Shelf};
+use crate::{mermaid::MermaidPlugin, theme, timing};
 
 /// The size of a tab's dot.
 pub const TAB_DOT: Pixels = px(6.);
@@ -27,7 +28,7 @@ impl DocumentView {
         }
         match (self.mode, self.kind) {
             (Mode::View, FileKind::Markdown) => {
-                let Some(state) = &self.text_view else {
+                let (Some(state), Some(shelf)) = (&self.text_view, &self.shelf) else {
                     return div().into_any_element();
                 };
                 let base = self
@@ -37,11 +38,13 @@ impl DocumentView {
                     .unwrap_or_default();
                 // The view scrolls across the whole width, so its scrollbar sits at the
                 // window's edge; side padding keeps the text in a readable column.
+                let pictures = shelf.clone();
                 let side = typography::side_padding(self.width);
                 typography::styled(TextView::new(state))
-                    .plugin(MermaidPlugin)
+                    .plugin(MermaidPlugin(shelf.clone()))
+                    .plugin(shelf.read(cx).texts())
                     .code_block_actions(|block, _, cx| code_actions::code_actions(block, cx))
-                    .image_source(move |uri| resolve_image(&base, uri))
+                    .image_source(move |uri| resolve_image(&pictures, &base, uri))
                     .on_link_click(|url, _, _, cx| cx.open_url(url))
                     .selectable(true)
                     .scrollable(true)
@@ -49,6 +52,10 @@ impl DocumentView {
                     .px(side)
                     .into_any_element()
             }
+            (_, FileKind::Picture) => match &self.pictured {
+                Some(pictured) => pictured.view.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
             (Mode::View, FileKind::Html) => match &self.webview {
                 Some(webview) if self.page_window.in_place() => {
                     div().size_full().child(webview.clone()).into_any_element()
@@ -104,6 +111,7 @@ pub fn name_label(
     name: String,
     path: String,
     disk: &DiskStatus,
+    note: Option<String>,
     cx: &App,
 ) -> Stateful<Div> {
     // A tab's own line is lower than the Japanese font is tall, and the text is clipped to
@@ -121,7 +129,7 @@ pub fn name_label(
         DiskStatus::Deleted => label.line_through().text_color(cx.theme().muted_foreground),
         DiskStatus::InSync | DiskStatus::Changed | DiskStatus::Unreadable(_) => label,
     };
-    let told: SharedString = match disk.note() {
+    let told: SharedString = match note {
         Some(note) => format!("{path}\n{note}").into(),
         None => path.into(),
     };
@@ -130,12 +138,12 @@ pub fn name_label(
 
 /// Images resolve against the document's folder. A remote or data URL is left to GPUI, which
 /// has no way to load it here: such a picture is not shown.
-fn resolve_image(base: &Path, uri: &SharedUri) -> ImageSource {
+fn resolve_image(shelf: &Entity<Shelf>, base: &Path, uri: &SharedUri) -> ImageSource {
     let text = uri.as_ref();
     if text.contains("://") || text.starts_with("data:") {
         return ImageSource::Resource(Resource::Uri(uri.clone()));
     }
-    picture::file(base.join(text))
+    shelf::file(shelf, base.join(text), SharedString::from(text))
 }
 
 impl Focusable for DocumentView {
@@ -168,7 +176,11 @@ impl Render for DocumentView {
                 |this| this.on_action(cx.listener(Self::toggle_mode)),
             )
             .on_action(cx.listener(Self::toggle_theme))
-            .on_action(cx.listener(Self::save))
+            // Greyed out in the menu for a picture, which has nothing to save.
+            .when(self.kind != FileKind::Picture, |this| {
+                this.on_action(cx.listener(Self::save))
+            })
+            .map(|this| self.picture_actions(this, cx))
             .when(
                 self.mode == Mode::View && self.kind == FileKind::Markdown,
                 |this| this.on_key_down(cx.listener(Self::scroll_with_key)),

@@ -11,7 +11,6 @@
 
 use std::path::PathBuf;
 
-use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
@@ -21,7 +20,8 @@ use ne_core::outside::{self, Checked, Reaction};
 use ne_core::told;
 
 use super::{DocumentEvent, DocumentView, Opened, may_hold};
-use crate::{disk_watch, html};
+use crate::disk_watch::{self, next_ping};
+use crate::html;
 
 /// How many times dropping the edits reads a link that moves while it is read.
 const READ_TRIES: usize = 3;
@@ -78,10 +78,19 @@ impl DocumentView {
         &self.disk
     }
 
-    /// Watch the file and check it whenever the watcher pings. It is checked once
-    /// right away too: it may have changed between being read and being watched.
-    pub(super) fn follow_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (ping, mut pings) = mpsc::unbounded();
+    /// What to tell the user about the file on disk, if anything.
+    pub fn disk_note(&self) -> Option<String> {
+        match self.disk {
+            DiskStatus::Deleted if self.pictured.is_some() => {
+                Some("ほかのプログラムがこのファイルを削除しました。".into())
+            }
+            _ => self.disk.note(),
+        }
+    }
+
+    /// Watch the file. Whoever is pinged through what this gives is to check it.
+    pub(super) fn watch_file(&mut self, cx: &mut Context<Self>) -> mpsc::UnboundedReceiver<()> {
+        let (ping, pings) = mpsc::unbounded();
         self.watch = Some(disk_watch::watch(self.watched_paths(), ping.clone(), cx));
         self.ping = Some(ping);
         self.subscriptions.push(cx.on_release(|this, cx| {
@@ -89,10 +98,15 @@ impl DocumentView {
                 disk_watch::unwatch(watch, cx);
             }
         }));
+        pings
+    }
+
+    /// Watch the file and check it whenever the watcher pings. It is checked once
+    /// right away too: it may have changed between being read and being watched.
+    pub(super) fn follow_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut pings = self.watch_file(cx);
         self.tasks.push(cx.spawn_in(window, async move |this, cx| {
-            while pings.next().await.is_some() {
-                // Pings that came meanwhile are answered by this one check.
-                while pings.try_recv().is_ok() {}
+            while next_ping(&mut pings).await {
                 let Ok(asked) = this.update(cx, |this, cx| this.ask_disk(cx)) else {
                     break;
                 };
@@ -204,7 +218,7 @@ impl DocumentView {
     /// The opened path is a symbolic link that now leads to another file, or to where
     /// one is yet to be: the document is that file from now on, for finding it open and
     /// for watching. It is checked again, as it may have changed before it was watched.
-    fn follow_where_it_leads(&mut self, leads: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn follow_where_it_leads(&mut self, leads: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(leads) = leads.filter(|leads| *leads != self.identity) else {
             return;
         };
@@ -270,7 +284,7 @@ impl DocumentView {
         self.set_disk(DiskStatus::InSync, cx);
     }
 
-    fn set_disk(&mut self, status: DiskStatus, cx: &mut Context<Self>) {
+    pub(super) fn set_disk(&mut self, status: DiskStatus, cx: &mut Context<Self>) {
         if self.disk != status {
             self.disk = status;
             cx.emit(DocumentEvent::Changed);
@@ -321,6 +335,7 @@ impl DocumentView {
         if let Some(text_view) = &self.text_view {
             text_view.update(cx, |text_view, cx| text_view.set_text(&text, cx));
         }
+        self.shown_text_changed(cx);
         self.page_shows_disk(true, window, cx);
         cx.notify();
     }

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use anyhow::ensure;
 use data_url::DataUrl;
+use ne_core::picture::Refusal;
 use usvg::roxmltree::{Document, Node, NodeId};
 
 use super::svg::parse_xml;
@@ -72,7 +73,7 @@ fn measure(document: &Document, depth: usize) -> anyhow::Result<Size> {
     let rules: usize = sheets.iter().map(|sheet| sheet.matches('{').count()).sum();
     ensure!(
         size.elements.saturating_mul(rules as u64) <= MOST_RULES_TRIED,
-        "it has too many style rules"
+        Refusal::TooLarge("it has too many style rules".into())
     );
     Ok(size)
 }
@@ -185,9 +186,18 @@ impl Size {
     }
 
     fn ensure_bounded(self) -> anyhow::Result<()> {
-        ensure!(self.elements <= MOST_ELEMENTS, "it has too many elements");
-        ensure!(self.letters <= MOST_LETTERS, "it has too much text");
-        ensure!(self.bytes <= MOST_BYTES, "it repeats too much data");
+        ensure!(
+            self.elements <= MOST_ELEMENTS,
+            Refusal::TooLarge("it has too many elements".into())
+        );
+        ensure!(
+            self.letters <= MOST_LETTERS,
+            Refusal::TooLarge("it has too much text".into())
+        );
+        ensure!(
+            self.bytes <= MOST_BYTES,
+            Refusal::TooLarge("it repeats too much data".into())
+        );
         Ok(())
     }
 }
@@ -259,7 +269,8 @@ mod tests {
             let copies = format!("<use href='#g{}'/>", level - 1).repeat(10);
             format!("<g id='g{level}'>{copies}</g>")
         });
-        assert_eq!(ensure(&body).unwrap_err(), "it has too many elements");
+        let error = ensure(&body).unwrap_err();
+        assert!(error.ends_with("it has too many elements"), "{error}");
         assert!(ensure("<g id='a'><rect/></g><use href='#a'/><use href='#a'/>").is_ok());
     }
 
@@ -284,7 +295,7 @@ mod tests {
         let line = format!("<path id='p' d='M0 0{}'/>", "h1".repeat(100_000));
         assert!(ensure(&(line.clone() + &"<use href='#p'/>".repeat(100))).is_ok());
         let error = ensure(&(line + &"<use href='#p'/>".repeat(1000))).unwrap_err();
-        assert_eq!(error, "it repeats too much data");
+        assert!(error.ends_with("it repeats too much data"), "{error}");
     }
 
     #[test]
@@ -306,7 +317,8 @@ mod tests {
             ))
         };
         assert!(of(1000).is_ok());
-        assert_eq!(of(10_000).unwrap_err(), "it has too many style rules");
+        let error = of(10_000).unwrap_err();
+        assert!(error.ends_with("it has too many style rules"), "{error}");
     }
 
     #[test]

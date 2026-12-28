@@ -44,6 +44,10 @@ impl DocumentView {
 
     pub fn status_line(&self, cx: &App) -> StatusLine {
         let path = self.shown_path();
+        if let Some(pictured) = &self.pictured {
+            let items = pictured.view.read(cx).status();
+            return StatusLine { path, items };
+        }
         let mut items = Vec::new();
         if let Ok(opened) = &self.opened {
             match (self.mode, &self.editor) {
@@ -75,6 +79,11 @@ impl DocumentView {
                     if self.kind == FileKind::Markdown
                         && let Some(text_view) = &self.text_view
                     {
+                        items.extend(
+                            self.shelf
+                                .as_ref()
+                                .and_then(|shelf| shelf.read(cx).status()),
+                        );
                         items.extend(status::selection_label(
                             &text_view.read(cx).selected_text(),
                             opened.format.line_ending,

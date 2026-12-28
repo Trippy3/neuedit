@@ -17,7 +17,7 @@ use crate::actions::{OpenFiles, ToggleFolders};
 use crate::theme;
 
 /// An icon button's tooltip: what it is, and its shortcut as the platform writes it.
-pub(super) fn tip(name: &str, shortcut: Shortcut) -> String {
+pub fn tip(name: &str, shortcut: Shortcut) -> String {
     match shortcut::label(shortcut, cfg!(target_os = "macos")) {
         Some(keys) => format!("{name}（{keys}）"),
         None => name.into(),

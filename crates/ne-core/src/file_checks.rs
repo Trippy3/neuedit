@@ -4,31 +4,24 @@
 //! to open one looks again ([`FileChecks::look_now`]).
 
 use std::collections::HashMap;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use crate::disk::{self, OpenSize, classify};
-
-/// How much of a file is read to see whether it is text.
-const HEAD: usize = 8 * 1024;
+use crate::kind::{is_picture, is_text};
+use crate::picture::{self, Refusal};
 
 /// Whether Neu Edit can open `path`: a file that is not too large and, by its first part,
-/// UTF-8. It may still turn out not to be, further on.
+/// UTF-8 or a picture. It may still turn out not to be, further on.
 pub fn can_open(path: &Path) -> bool {
-    let mut head = Vec::with_capacity(HEAD);
-    let read = disk::open(path).and_then(|file| {
-        let size = classify(file.metadata()?.len());
-        file.take(HEAD as u64).read_to_end(&mut head)?;
-        Ok(size)
-    });
-    if !matches!(read, Ok(OpenSize::Normal)) {
+    let Ok(head) = disk::read_head(path) else {
         return false;
+    };
+    if is_picture(&head.bytes, head.whole()) {
+        // What tells its size may come later in the file: only a size that is seen counts.
+        let too_large = matches!(picture::look(&head.bytes), Err(Refusal::TooLarge(_)));
+        return head.len <= picture::MOST_BYTES && !too_large;
     }
-    match std::str::from_utf8(&head) {
-        Ok(_) => true,
-        // Cut off within a character: only where the part ends, not the file.
-        Err(error) => error.error_len().is_none() && head.len() == HEAD,
-    }
+    classify(head.len) == OpenSize::Normal && is_text(&head.bytes, head.whole())
 }
 
 /// Files to look into. Handed back with what was found.
@@ -123,7 +116,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::disk::LARGE_FILE_BYTES;
+    use crate::disk::{HEAD, LARGE_FILE_BYTES};
 
     fn ask(checks: &mut FileChecks, file: &str) -> Option<Asked> {
         checks.ask([Path::new(file)].into_iter())
@@ -211,5 +204,27 @@ mod tests {
         assert!(!can_open(&large));
         assert!(!can_open(folder.path()));
         assert!(!can_open(&folder.path().join("nothing")));
+    }
+
+    #[test]
+    fn pictures_that_are_not_too_large_can_be_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = |width: u32| {
+            let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            bytes.extend(width.to_be_bytes());
+            bytes.extend([0, 0, 0x1f, 0x40, 8, 6, 0, 0, 0]);
+            // Where its sum belongs, which the look at a file does not need.
+            bytes.extend([0; 4]);
+            bytes
+        };
+        let path = dir.path().join("a.png");
+        fs::write(&path, png(8000)).unwrap();
+        assert!(can_open(&path));
+        // Longer than text may be, and longer than a picture may be.
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(LARGE_FILE_BYTES + 1).unwrap();
+        assert!(can_open(&path));
+        file.set_len(picture::MOST_BYTES + 1).unwrap();
+        assert!(!can_open(&path));
     }
 }

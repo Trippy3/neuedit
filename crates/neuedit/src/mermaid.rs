@@ -10,13 +10,14 @@ use std::time::Instant;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::{
-    AnyElement, App, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
+    AnyElement, App, Entity, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
     StyledImage as _, Window, div, img, px,
 };
 use merman::theme::Color;
 use merman::{MermaidEngine, SourcePresentationConfig};
 
 use crate::picture::Drawing;
+use crate::picture::shelf::{self, Shelf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MermaidNode {
@@ -37,8 +38,9 @@ fn cache() -> &'static Cache {
     CACHE.get_or_init(Default::default)
 }
 
+/// Draws the diagrams of a document, and keeps them with its other pictures.
 #[derive(Clone)]
-pub struct MermaidPlugin;
+pub struct MermaidPlugin(pub Entity<Shelf>);
 
 impl MarkdownPlugin for MermaidPlugin {
     fn is_block(&self) -> bool {
@@ -88,7 +90,7 @@ impl MarkdownPlugin for MermaidPlugin {
             danger: cx.theme().danger,
         };
         let body: AnyElement = match rendered {
-            Ok(rendered) => img(rendered.drawing)
+            Ok(rendered) => img(shelf::drawing(&self.0, rendered.drawing))
                 .w(px(rendered.width))
                 .h(px(rendered.height))
                 .max_w_full()

@@ -7,7 +7,8 @@
 //! - kept as they are: the paths, the file as read (text, format, stamp), the unsaved
 //!   mark, the disk status, the page's bytes (`html::PageBytes`) and the file the page
 //!   was made from, the mode;
-//! - moved whole: the Markdown view, which belongs to no window, with its scroll;
+//! - moved whole: the Markdown view, which belongs to no window, with its scroll and the
+//!   pictures in it, and a picture, with its place;
 //! - made again: the editor, holding the unsaved text, with its cursor and scroll (not
 //!   its undo history, which the editor keeps to itself); the WebView, from the page's
 //!   bytes, scrolled where it was. The WebView is made first ([`NewPage`]), before the
@@ -24,9 +25,11 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
+use super::pictured::Pictured;
 use super::{DiskStatus, DocumentView, Opened};
 use crate::html::{self, PageScroll};
 use crate::page_spot;
+use crate::picture::shelf::Shelf;
 
 /// A document's state, on its way to another window.
 pub struct Carried {
@@ -40,6 +43,8 @@ pub struct Carried {
     disk: DiskStatus,
     editor: Option<EditorPlace>,
     text_view: Option<Entity<TextViewState>>,
+    pictured: Option<Pictured>,
+    shelf: Option<Entity<Shelf>>,
     page: Option<html::PageBytes>,
     preview_from: Option<PathBuf>,
     page_scroll: Option<PageScroll>,
@@ -176,6 +181,8 @@ impl DocumentView {
             disk: self.disk.clone(),
             editor,
             text_view: self.text_view.clone(),
+            pictured: self.pictured.clone(),
+            shelf: self.shelf.clone(),
             page: self.page.clone(),
             preview_from: self.preview_from.clone(),
             page_scroll,
@@ -197,6 +204,8 @@ impl DocumentView {
             disk,
             editor,
             text_view,
+            pictured,
+            shelf,
             page,
             preview_from,
             page_scroll,
@@ -209,6 +218,9 @@ impl DocumentView {
         this.dirty = dirty;
         this.disk = disk;
         this.set_text_view(text_view, cx);
+        if let Some(shelf) = shelf {
+            this.show_pictures_of(shelf, cx);
+        }
         if let Some(place) = editor {
             this.make_editor(place.text, window, cx);
             if let Some(editor) = &this.editor {
@@ -227,7 +239,9 @@ impl DocumentView {
             this.preview_from = Some(file);
             this.page = Some(page);
         }
-        if this.opened.is_ok() {
+        if pictured.is_some() {
+            this.show_picture(pictured, window, cx);
+        } else if this.opened.is_ok() {
             this.refresh_counts(cx);
             this.follow_disk(window, cx);
         }

@@ -9,7 +9,7 @@ use image::codecs::gif::GifDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, Frame, ImageDecoder as _, ImageReader, Limits};
 
-use super::ensure_pixels;
+use ne_core::picture::{Looks, Refusal, Size};
 
 /// The most that the frames of a moving picture take. One with more stands still.
 const MOST_FRAMES_BYTES: u64 = 256 * 1024 * 1024;
@@ -44,7 +44,7 @@ pub fn look(bytes: &[u8]) -> anyhow::Result<Option<Raster>> {
     let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
         .into_dimensions()
         .context("reading its size")?;
-    ensure_pixels(width, height)?;
+    Size { width, height }.check()?;
     Ok(Some(Raster {
         format,
         width,
@@ -52,13 +52,30 @@ pub fn look(bytes: &[u8]) -> anyhow::Result<Option<Raster>> {
     }))
 }
 
+/// The frames of a moving picture, in GPUI's order of colors.
+pub struct Moving {
+    pub frames: Vec<Frame>,
+    /// It has more, which would take too much: it stands still.
+    pub cut: bool,
+}
+
+/// The frames of the picture in `bytes`, if it is of a kind that can move.
+pub fn frames_of(bytes: &[u8], looks: Looks) -> anyhow::Result<Option<Moving>> {
+    let raster = Raster {
+        format: looks.format.library(),
+        width: looks.size.width,
+        height: looks.size.height,
+    };
+    moving(bytes, raster)
+}
+
 pub fn decode(
     bytes: Vec<u8>,
     raster: Raster,
     renderer: SvgRenderer,
 ) -> anyhow::Result<Arc<RenderImage>> {
-    if let Some(frames) = moving(&bytes, raster)? {
-        return Ok(Arc::new(RenderImage::new(frames)));
+    if let Some(moving) = moving(&bytes, raster)? {
+        return Ok(Arc::new(RenderImage::new(moving.frames)));
     }
     let mime = raster.format.to_mime_type();
     let format = ImageFormat::from_mime_type(mime)
@@ -68,7 +85,7 @@ pub fn decode(
 }
 
 /// The frames of a GIF or a moving WebP; `None` for other pictures.
-fn moving(bytes: &[u8], raster: Raster) -> anyhow::Result<Option<Vec<Frame>>> {
+fn moving(bytes: &[u8], raster: Raster) -> anyhow::Result<Option<Moving>> {
     let frames = match raster.format {
         image::ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
@@ -93,18 +110,20 @@ fn moving(bytes: &[u8], raster: Raster) -> anyhow::Result<Option<Vec<Frame>>> {
 }
 
 /// All frames, in GPUI's order of colors, or only the first if they take too much.
-fn frames<'a>(decoder: impl AnimationDecoder<'a>, raster: Raster) -> anyhow::Result<Vec<Frame>> {
+fn frames<'a>(decoder: impl AnimationDecoder<'a>, raster: Raster) -> anyhow::Result<Moving> {
     ensure!(
         raster.bytes() <= MOST_FRAME_BYTES,
-        "its frames are too large"
+        Refusal::TooLarge("its frames are too large".into())
     );
     let most = MOST_FRAMES_BYTES / raster.bytes().max(1);
     let mut frames = Vec::new();
+    let mut cut = false;
     for frame in decoder.into_frames() {
         // What follows a broken frame is drawn over it, so it ends there.
         let Ok(mut frame) = frame else { break };
         if frames.len() as u64 == most {
             frames.truncate(1);
+            cut = true;
             break;
         }
         for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
@@ -115,11 +134,11 @@ fn frames<'a>(decoder: impl AnimationDecoder<'a>, raster: Raster) -> anyhow::Res
     if frames.is_empty() {
         return Err(anyhow!("it has no frame that can be read"));
     }
-    Ok(frames)
+    Ok(Moving { frames, cut })
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use image::codecs::gif::GifEncoder;
     use image::{Rgba, RgbaImage};
 
@@ -156,7 +175,7 @@ mod tests {
             64_000_000
         );
         let error = look(&png_of(8001, 8000)).unwrap_err();
-        assert!(error.to_string().contains("too many"), "{error}");
+        assert!(error.to_string().contains("大きすぎます"), "{error}");
         assert!(look(b"<svg/>").unwrap().is_none());
     }
 
@@ -164,8 +183,8 @@ mod tests {
     fn a_gif_moves_and_its_colors_are_in_gpuis_order() {
         let bytes = gif(4, 4, 3);
         let raster = look(&bytes).unwrap().unwrap();
-        let frames = moving(&bytes, raster).unwrap().unwrap();
-        assert_eq!(frames.len(), 3);
+        let Moving { frames, cut } = moving(&bytes, raster).unwrap().unwrap();
+        assert_eq!((frames.len(), cut), (3, false));
         assert_eq!(frames[0].buffer().get_pixel(0, 0).0, [0, 0, 255, 255]);
     }
 
@@ -178,8 +197,8 @@ mod tests {
             height: 5000,
             ..look(&bytes).unwrap().unwrap()
         };
-        let frames = moving(&bytes, raster).unwrap().unwrap();
-        assert_eq!(frames.len(), 1);
+        let Moving { frames, cut } = moving(&bytes, raster).unwrap().unwrap();
+        assert_eq!((frames.len(), cut), (1, true));
     }
 
     #[test]
