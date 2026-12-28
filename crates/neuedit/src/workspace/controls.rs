@@ -121,5 +121,10 @@ impl Workspace {
                     .tooltip(tip("テーマを切り替える", Shortcut::ToggleTheme))
                     .on_click(|_, window, cx| theme::toggle(window, cx)),
             )
+            .map(|this| {
+                #[cfg(not(target_os = "macos"))]
+                let this = this.child(self.menu_button(cx));
+                this
+            })
     }
 }

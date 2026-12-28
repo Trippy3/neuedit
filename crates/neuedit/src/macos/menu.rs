@@ -32,25 +32,6 @@ const FOLLOWING: [Command; 2] = [
 ];
 const DARK: Command = Command::Own(Shortcut::ToggleTheme);
 
-/// What the window in use shows, as far as the menu `VIEW` tells it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Shown {
-    /// The source of a file that can also be shown rendered.
-    pub source: bool,
-    pub sidebar: bool,
-}
-
-impl Shown {
-    fn state(self) -> State {
-        State {
-            source: self.source,
-            sidebar: self.sidebar,
-            // The words do not follow it, and the check mark is `tell_dark`'s.
-            dark: false,
-        }
-    }
-}
-
 /// What the item says as long as no window shows anything else.
 fn says(command: Command) -> &'static str {
     command.label(State::default(), true)
@@ -58,10 +39,11 @@ fn says(command: Command) -> &'static str {
 
 thread_local! {
     /// What the menu says now: this is asked at every change in a window.
-    static TOLD: Cell<Shown> = const {
-        Cell::new(Shown {
+    static TOLD: Cell<State> = const {
+        Cell::new(State {
             source: false,
             sidebar: false,
+            dark: false,
         })
     };
 }
@@ -82,7 +64,7 @@ pub fn init(cx: &mut App) {
         .detach();
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
-            tell(Shown::default());
+            tell(State::default());
         }
     })
     .detach();
@@ -98,7 +80,7 @@ fn menu(title: &str) -> Option<Retained<NSMenu>> {
 }
 
 /// Say what the items of `VIEW` would do in the window in use.
-pub fn tell(shown: Shown) {
+pub fn tell(shown: State) {
     if TOLD.replace(shown) == shown {
         return;
     }
@@ -108,8 +90,12 @@ pub fn tell(shown: Shown) {
     for command in FOLLOWING {
         // Whatever it says now: one of the two.
         let title = |source, sidebar| {
-            let shown = Shown { source, sidebar };
-            NSString::from_str(command.label(shown.state(), true))
+            let shown = State {
+                source,
+                sidebar,
+                ..State::default()
+            };
+            NSString::from_str(command.label(shown, true))
         };
         let item = [title(false, false), title(true, true)]
             .iter()

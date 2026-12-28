@@ -3,6 +3,8 @@
 use gpui_kit::*;
 use ne_core::shortcut::{BINDINGS, Key, Shortcut};
 
+const MAC: bool = cfg!(target_os = "macos");
+
 actions!(
     neuedit,
     [
@@ -15,7 +17,8 @@ actions!(
         NextTab,
         PreviousTab,
         MoveToNewWindow,
-        Quit
+        Quit,
+        OpenMenu
     ]
 );
 
@@ -31,30 +34,63 @@ pub fn action_for(shortcut: Shortcut) -> Box<dyn Action> {
         Shortcut::PreviousTab => Box::new(PreviousTab),
         Shortcut::MoveToNewWindow => Box::new(MoveToNewWindow),
         Shortcut::Quit => Box::new(Quit),
+        Shortcut::Menu => Box::new(OpenMenu),
     }
+}
+
+/// The keys in the order to bind them. A menu shows one key for each action: the menu bar of
+/// macOS the first that was bound, and GPUI Kit's menus the last.
+fn keys(mac: bool) -> Vec<(String, Shortcut)> {
+    let mut keys = Vec::new();
+    for binding in BINDINGS {
+        let mut keystrokes = binding.keystrokes(mac);
+        // ⌘Tab is the system's own.
+        if mac && binding.key != Key::Tab {
+            keystrokes.reverse();
+        }
+        keys.extend(keystrokes.into_iter().map(|keys| (keys, binding.shortcut)));
+    }
+    if !mac {
+        keys.reverse();
+    }
+    keys
 }
 
 pub fn bind_keys(cx: &mut App) {
     let mut bindings = Vec::new();
-    for binding in BINDINGS {
-        let mut keystrokes = binding.keystrokes();
-        // The menu bar of macOS shows the first. ⌘Tab is the system's own.
-        if cfg!(target_os = "macos") && binding.key != Key::Tab {
-            keystrokes.reverse();
-        }
-        for keystrokes in keystrokes {
-            match KeyBinding::load(
-                &keystrokes,
-                action_for(binding.shortcut),
-                None,
-                false,
-                None,
-                cx,
-            ) {
-                Ok(binding) => bindings.push(binding),
-                Err(error) => eprintln!("invalid key binding {keystrokes}: {error}"),
-            }
+    for (keystrokes, shortcut) in keys(MAC) {
+        match KeyBinding::load(&keystrokes, action_for(shortcut), None, false, None, cx) {
+            Ok(binding) => bindings.push(binding),
+            Err(error) => eprintln!("invalid key binding {keystrokes}: {error}"),
         }
     }
     cx.bind_keys(bindings);
+}
+
+#[cfg(test)]
+mod tests {
+    // Not all: GPUI has a `test` of its own.
+    use super::{Shortcut, keys};
+
+    fn of(shortcut: Shortcut, mac: bool) -> Vec<String> {
+        let keys = keys(mac).into_iter();
+        keys.filter(|(_, of)| *of == shortcut)
+            .map(|(keys, _)| keys)
+            .collect()
+    }
+
+    #[test]
+    fn menus_show_the_keys_people_know() {
+        for (shortcut, elsewhere, mac) in [
+            (Shortcut::OpenFiles, "ctrl-o", "cmd-o"),
+            (Shortcut::Quit, "ctrl-q", "cmd-q"),
+            (Shortcut::NextTab, "ctrl-tab", "ctrl-tab"),
+            (Shortcut::MoveToNewWindow, "ctrl-shift-n", "cmd-shift-n"),
+        ] {
+            assert_eq!(of(shortcut, false).last().unwrap(), elsewhere);
+            assert_eq!(of(shortcut, true).first().unwrap(), mac);
+        }
+        assert_eq!(of(Shortcut::Menu, false), ["f10"]);
+        assert!(of(Shortcut::Menu, true).is_empty());
+    }
 }

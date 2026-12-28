@@ -393,6 +393,16 @@ impl DocumentView {
         self.host = linux::window_id(window);
     }
 
+    /// Give the HTML page the keyboard, as a click in it does.
+    #[cfg(not(target_os = "macos"))]
+    pub fn give_page_keyboard(&self, cx: &App) {
+        if let Some(webview) = self.webview.as_ref().filter(|_| self.shows_page())
+            && let Err(error) = webview.read(cx).focus()
+        {
+            eprintln!("the page did not get the keyboard: {error}");
+        }
+    }
+
     /// A shortcut caught in the page goes the way a key press would: from the focused
     /// element up, so tab shortcuts reach the window's workspace.
     fn run_shortcut(&mut self, shortcut: Shortcut, window: &mut Window, cx: &mut Context<Self>) {

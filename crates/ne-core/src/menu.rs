@@ -110,6 +110,7 @@ impl Command {
                 }
                 Shortcut::CloseTab => "タブを閉じる",
                 Shortcut::Quit => words("Neu Editを終了", "終了"),
+                Shortcut::Menu => "メニュー",
             },
         }
     }
@@ -152,7 +153,8 @@ mod tests {
     #[test]
     fn everything_with_a_shortcut_is_in_the_menu_once() {
         let found = commands(WINDOW, "");
-        for binding in BINDINGS {
+        // What opens the menu is not in it.
+        for binding in BINDINGS.iter().filter(|b| b.shortcut != Shortcut::Menu) {
             let wanted = Command::Own(binding.shortcut);
             let times = found.iter().filter(|(_, command)| *command == wanted);
             assert_eq!(times.count(), 1, "{wanted:?}");

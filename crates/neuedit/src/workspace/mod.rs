@@ -1,12 +1,13 @@
 //! A window and its tabs.
 
+#[cfg(not(target_os = "macos"))]
+mod app_menu;
 mod blank;
 mod choose;
 mod close;
 mod controls;
 mod detach;
 mod folder_pane;
-#[cfg(target_os = "macos")]
 mod menus;
 mod notice;
 mod open;
@@ -34,6 +35,14 @@ use crate::document_view::{
 use crate::theme;
 use close::CloseState;
 use detach::DraggedTab;
+
+/// After `gpui_kit::init`.
+pub fn init(cx: &mut App) {
+    #[cfg(not(target_os = "macos"))]
+    app_menu::init(cx);
+    #[cfg(target_os = "macos")]
+    let _ = cx;
+}
 
 /// "• name（外部で変更）— Neu Edit": the dot for unsaved edits, the word for a file
 /// another program changed or deleted.
@@ -78,6 +87,8 @@ pub struct Workspace {
     pane: pane::Pane,
     /// What is told for a moment under the tabs.
     notice: Option<notice::Notice>,
+    #[cfg(not(target_os = "macos"))]
+    app_menu: app_menu::AppMenu,
 }
 
 impl Workspace {
@@ -100,6 +111,8 @@ impl Workspace {
             tab_scroll: ScrollHandle::new(),
             notice: None,
             pane: pane::Pane::default(),
+            #[cfg(not(target_os = "macos"))]
+            app_menu: Default::default(),
         }
     }
 
@@ -399,6 +412,8 @@ impl Render for Workspace {
             .map(|this| {
                 #[cfg(target_os = "macos")]
                 let this = crate::macos::window_actions(this);
+                #[cfg(not(target_os = "macos"))]
+                let this = Self::menu_actions(this, cx);
                 this
             })
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up_outside))

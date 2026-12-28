@@ -18,9 +18,21 @@ pub enum Shortcut {
     MoveToNewWindow,
     /// Close every window, asking about all unsaved edits first.
     Quit,
+    /// Open the menu at the end of the tab bar, which macOS has no need for.
+    Menu,
 }
 
-/// A key pressed together with Ctrl (Cmd on macOS).
+/// What a key is pressed together with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// Ctrl, or Cmd: both work on every system.
+    CtrlOrCmd,
+    /// The same, but on macOS Cmd alone: Ctrl and this key are left to the system there.
+    CmdOnMac,
+    /// Nothing, and not on macOS.
+    Nothing,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     /// A letter, lowercase.
@@ -28,6 +40,7 @@ pub enum Key {
     Tab,
     PageUp,
     PageDown,
+    F10,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,8 +48,7 @@ pub struct Binding {
     pub shortcut: Shortcut,
     pub key: Key,
     pub shift: bool,
-    /// With Cmd alone: Ctrl and this key are left to the system and to HTML pages.
-    pub cmd_only: bool,
+    pub held: Held,
 }
 
 const fn bind(shortcut: Shortcut, key: Key, shift: bool) -> Binding {
@@ -44,7 +56,7 @@ const fn bind(shortcut: Shortcut, key: Key, shift: bool) -> Binding {
         shortcut,
         key,
         shift,
-        cmd_only: false,
+        held: Held::CtrlOrCmd,
     }
 }
 
@@ -61,29 +73,36 @@ pub const BINDINGS: &[Binding] = &[
     bind(Shortcut::PreviousTab, Key::PageUp, false),
     bind(Shortcut::MoveToNewWindow, Key::Char('n'), true),
     Binding {
-        cmd_only: true,
+        held: Held::CmdOnMac,
         ..bind(Shortcut::Quit, Key::Char('q'), false)
+    },
+    // As GNOME's apps have it.
+    Binding {
+        held: Held::Nothing,
+        ..bind(Shortcut::Menu, Key::F10, false)
     },
 ];
 
 impl Binding {
-    /// GPUI keystrokes for this binding: Ctrl, and Cmd for macOS.
-    pub fn keystrokes(&self) -> Vec<String> {
+    /// GPUI keystrokes for this binding, on macOS (`mac`) or elsewhere: Ctrl, then Cmd.
+    pub fn keystrokes(&self, mac: bool) -> Vec<String> {
         let shift = if self.shift { "shift-" } else { "" };
         let key = match self.key {
             Key::Char(character) => character.to_string(),
             Key::Tab => "tab".into(),
             Key::PageUp => "pageup".into(),
             Key::PageDown => "pagedown".into(),
+            Key::F10 => "f10".into(),
         };
-        let modifiers: &[&str] = if self.cmd_only {
-            &["cmd"]
-        } else {
-            &["ctrl", "cmd"]
+        let modifiers: &[&str] = match (self.held, mac) {
+            (Held::CmdOnMac, true) => &["cmd-"],
+            (Held::CtrlOrCmd | Held::CmdOnMac, _) => &["ctrl-", "cmd-"],
+            (Held::Nothing, false) => &[""],
+            (Held::Nothing, true) => &[],
         };
         modifiers
             .iter()
-            .map(|modifier| format!("{modifier}-{shift}{key}"))
+            .map(|modifier| format!("{modifier}{shift}{key}"))
             .collect()
     }
 }
@@ -96,6 +115,7 @@ impl Key {
             "Tab" | "ISO_Left_Tab" => Some(Key::Tab),
             "Page_Up" => Some(Key::PageUp),
             "Page_Down" => Some(Key::PageDown),
+            "F10" => Some(Key::F10),
             _ => {
                 let mut chars = name.chars();
                 match (chars.next(), chars.next()) {
@@ -114,12 +134,16 @@ impl Key {
 pub fn label(shortcut: Shortcut, mac: bool) -> Option<String> {
     let binding = BINDINGS
         .iter()
-        .find(|binding| binding.shortcut == shortcut && (mac || !binding.cmd_only))?;
+        .find(|binding| binding.shortcut == shortcut)?;
+    if binding.held == Held::Nothing {
+        return (!mac).then(|| "F10".into());
+    }
     let key = match binding.key {
         Key::Char(character) => character.to_ascii_uppercase().to_string(),
         Key::Tab => "Tab".into(),
         Key::PageUp => if mac { "PgUp" } else { "PageUp" }.into(),
         Key::PageDown => if mac { "PgDn" } else { "PageDown" }.into(),
+        Key::F10 => "F10".into(),
     };
     // ⌘Tab switches between apps.
     if mac && binding.key == Key::Tab {
@@ -133,15 +157,17 @@ pub fn label(shortcut: Shortcut, mac: bool) -> Option<String> {
     })
 }
 
-/// The shortcut for a key press, if it is one of Neu Edit's. Alt and Super make
+/// The shortcut for a key press on Linux, if it is one of Neu Edit's. Alt and Super make
 /// it someone else's shortcut.
 pub fn lookup(key: Key, ctrl: bool, shift: bool, alt: bool) -> Option<Shortcut> {
-    if !ctrl || alt {
+    if alt {
         return None;
     }
     BINDINGS
         .iter()
-        .find(|binding| binding.key == key && binding.shift == shift && !binding.cmd_only)
+        .find(|binding| {
+            binding.key == key && binding.shift == shift && (binding.held != Held::Nothing) == ctrl
+        })
         .map(|binding| binding.shortcut)
 }
 
@@ -204,15 +230,35 @@ mod tests {
         assert_eq!(lookup(Key::Char('n'), true, false, false), None);
     }
 
+    /// On macOS, Ctrl+Q is not the key for it.
     #[test]
-    fn quitting_is_for_cmd_alone() {
-        assert_eq!(lookup(Key::Char('q'), true, false, false), None);
+    fn quitting_is_for_cmd_alone_on_macos() {
+        assert_eq!(
+            lookup(Key::Char('q'), true, false, false),
+            Some(Shortcut::Quit)
+        );
         assert_eq!(label(Shortcut::Quit, true).as_deref(), Some("⌘Q"));
-        assert_eq!(label(Shortcut::Quit, false), None);
+        assert_eq!(label(Shortcut::Quit, false).as_deref(), Some("Ctrl+Q"));
         let quit = BINDINGS
             .iter()
             .find(|binding| binding.shortcut == Shortcut::Quit);
-        assert_eq!(quit.unwrap().keystrokes(), ["cmd-q"]);
+        assert_eq!(quit.unwrap().keystrokes(true), ["cmd-q"]);
+        assert_eq!(quit.unwrap().keystrokes(false), ["ctrl-q", "cmd-q"]);
+    }
+
+    #[test]
+    fn f10_alone_opens_the_menu_but_not_on_macos() {
+        assert_eq!(lookup(Key::F10, false, false, false), Some(Shortcut::Menu));
+        assert_eq!(lookup(Key::F10, true, false, false), None);
+        assert_eq!(lookup(Key::F10, false, true, false), None);
+        assert_eq!(lookup(Key::F10, false, false, true), None);
+        assert_eq!(label(Shortcut::Menu, false).as_deref(), Some("F10"));
+        assert_eq!(label(Shortcut::Menu, true), None);
+        let menu = BINDINGS
+            .iter()
+            .find(|binding| binding.shortcut == Shortcut::Menu);
+        assert_eq!(menu.unwrap().keystrokes(false), ["f10"]);
+        assert!(menu.unwrap().keystrokes(true).is_empty());
     }
 
     #[test]
@@ -223,6 +269,7 @@ mod tests {
         assert_eq!(Key::from_gtk_name("ISO_Left_Tab"), Some(Key::Tab));
         assert_eq!(Key::from_gtk_name("Page_Up"), Some(Key::PageUp));
         assert_eq!(Key::from_gtk_name("Page_Down"), Some(Key::PageDown));
+        assert_eq!(Key::from_gtk_name("F10"), Some(Key::F10));
         assert_eq!(Key::from_gtk_name("Return"), None);
         assert_eq!(Key::from_gtk_name("eacute"), None);
     }
@@ -255,7 +302,7 @@ mod tests {
                 .iter()
                 .find(|b| b.shortcut == shortcut && b.shift == shift)
                 .unwrap()
-                .keystrokes()
+                .keystrokes(false)
         };
         assert_eq!(
             keystrokes(Shortcut::ToggleMode, false),
@@ -271,7 +318,7 @@ mod tests {
         );
         let page = BINDINGS.iter().find(|b| b.key == Key::PageUp).unwrap();
         assert_eq!(
-            page.keystrokes(),
+            page.keystrokes(true),
             ["ctrl-pageup".to_string(), "cmd-pageup".to_string()]
         );
     }

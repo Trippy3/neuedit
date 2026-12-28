@@ -886,7 +886,7 @@ def giving_the_terminal_back(d, work):
 
 
 def quitting(d, work):
-    """Quitting (Cmd+Q, here Super+Q): all windows close, or none does."""
+    """Quitting (Ctrl+Q, Cmd+Q on macOS): all windows close, or none does."""
     results = []
     a, b, c = work / "quit-a.env", work / "quit-b.env", work / "quit-c.env"
     title_a, title_b = "quit-a.env — Neu Edit", "quit-b.env — Neu Edit"
@@ -908,7 +908,7 @@ def quitting(d, work):
         return app, first, second
 
     def quit_from(window):
-        window.keys("Super_L", "q")
+        window.keys("Control_L", "q")
         time.sleep(0.5)
 
     def answer(window, *keys):
@@ -941,7 +941,7 @@ def quitting(d, work):
     # One question at a time, however often quitting is asked for; cancel keeps everything.
     app, first, second = two_windows(edit_b=True)
     quit_from(second)
-    second.keys("Super_L", "q")
+    second.keys("Control_L", "q")
     stays = answer(second, *CANCEL) and app.wait(1) is None
     results.append(check("cancel keeps every window", stays and first.title_has(title_a) and second.title_has("• quit-b.env")))
     second.keys("z")
@@ -1171,12 +1171,117 @@ def copying_for_others(d, work):
     return results
 
 
+# A field that takes the keyboard. The page is red, and green once `ab` was typed there.
+FIELD_PAGE = """<!doctype html><meta charset="utf-8"><style>
+html, body { margin: 0; height: 100%; background: #ff0000; } textarea { margin: 100px 40px; width: 300px; height: 60px; }
+</style><textarea oninput="if (this.value == 'ab') document.body.style.background = '#00ff00'"></textarea>"""
+# Where the menu's button is, from the right end of the window.
+MENU_BUTTON = 20
+
+
+def app_menu(d, work):
+    """The menu at the end of the tab bar, by keys and by mouse, over text and over a page."""
+    results = []
+    text = work / "menu.env"
+
+    def saved(app):
+        app.keys("Control_L", "s")
+        time.sleep(0.4)
+        return text.read_bytes()
+
+    def press(app, *keys):
+        for key in keys:
+            app.keys(key)
+        time.sleep(0.3)
+
+    def button(app):
+        app.click(app.size()[0] - MENU_BUTTON, 17)
+
+    # Its items: open, save, edit >, view >, tabs >, about, quit.
+    edit, view = ("Down",) * 3, ("Down",) * 4
+    text.write_bytes(b"A=1\n")
+    app = App(d, text)
+    app.keys("x")
+    press(app, "F10", *edit, "Right", "Return")
+    results.append(check("undo from the menu, by keys alone", saved(app) == b"A=1\n", text.read_bytes()))
+    app.keys("y")
+    results.append(check("the text has the keyboard again", saved(app) == b"yA=1\n", text.read_bytes()))
+    press(app, "F10", "Escape", "1", "F10", "F10", "2")
+    results.append(check("Escape and F10 close it, and nothing typed is lost", saved(app) == b"y12A=1\n", text.read_bytes()))
+    press(app, "F10", *edit, "Left", "Return")
+    results.append(check("the left key goes into a menu that opens to the left, too", saved(app) != b"y12A=1\n", text.read_bytes()))
+
+    text.write_bytes(b"A=1\n")
+    time.sleep(1.0)
+    app.keys("Control_L", "Home")
+    app.keys("x")
+    button(app)
+    press(app, *edit, "Right", "Return")
+    results.append(check("opened with the mouse, it is for the text too", saved(app) == b"A=1\n", text.read_bytes()))
+    button(app)
+    button(app)
+    app.keys("z")
+    results.append(check("a second click closes it", saved(app) == b"zA=1\n", text.read_bytes()))
+    button(app)
+    app.click(400, 400)
+    app.keys("Control_L", "Home")
+    app.keys("w")
+    results.append(check("a click elsewhere closes it", saved(app) == b"wzA=1\n", text.read_bytes()))
+
+    press(app, "F10", "Up", "Up", "Return")
+    app.keys("q")
+    press(app, "F10", "Return")
+    app.keys("v")
+    results.append(check("what this Neu Edit is, is shown, and closed by Enter", saved(app) == b"wvzA=1\n", text.read_bytes()))
+    app.keys("u")
+    app.keys("Control_L", "w")
+    time.sleep(0.5)
+    press(app, "F10", "Escape")
+    app.keys("t")
+    results.append(check("it does not open over a question", saved(app) == b"wvutzA=1\n", text.read_bytes()))
+    app.stop()
+
+    app = App(d, text)
+    press(app, "F10", "Up", "Return")
+    results.append(check("quitting is the last item", app.wait(5) == 0, app.proc.returncode))
+    app.stop()
+
+    note = work / "menu.md"
+    note.write_text("note\n")
+    app = App(d, note)
+    press(app, "F10", *view, "Right", "Return")
+    app.keys("s")
+    app.keys("Control_L", "s")
+    time.sleep(0.4)
+    results.append(check("the source is shown from the menu", note.read_text() == "snote\n", note.read_text()))
+    app.stop()
+
+    page = work / "menu.html"
+    page.write_text(FIELD_PAGE)
+    app = App(d, page)
+    red = wait_for(lambda: app.pixel(500, 600) == RED)
+    app.click(150, 160)
+    app.keys("a")
+    app.keys("F10")
+    still = app.pixel(500, 600)
+    app.keys("Escape")
+    app.keys("b")
+    results.append(check("over a page it leaves the page on the screen, and gives its field the keyboard back",
+                         red and still == RED and wait_for(lambda: app.pixel(500, 600) == GREEN),
+                         f"{red} {still} {app.pixel(500, 600)}"))
+    app.click(150, 160)
+    app.keys("Control_L", "q")
+    results.append(check("Ctrl+Q quits from a page", app.wait(5) == 0, app.proc.returncode))
+    app.stop()
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
-        code_block_colors, colors_by_size, quitting, staying)}
+        code_block_colors, colors_by_size, quitting, staying, app_menu)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
