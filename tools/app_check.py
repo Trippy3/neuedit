@@ -22,10 +22,12 @@ import os
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 PATIENCE = 60
@@ -64,6 +66,7 @@ VIEWING = [
     "it says how to go back from the source",
     "it says how to hide the sidebar",
     "dark colors have a check mark",
+    "a picture can be zoomed, and has no source",
     "a file with a source only has nothing to switch to",
     "back at the first tab, it says what that one shows",
     "another window has its own",
@@ -72,6 +75,8 @@ VIEWING = [
     "without a window, only the check mark is left",
     "the windows are listed after all that",
 ]
+# The names in the menu for the view, between two lines.
+ZOOMING = ["拡大", "縮小", "実際のサイズ", "ウインドウに合わせる"]
 QUITTING = [
     "with two windows, cancelling at the last keeps both",
     "the edit that was to be dropped is still there",
@@ -121,6 +126,14 @@ def wait_for(condition, seconds: float = 15) -> bool:
             return True
         time.sleep(0.2)
     return bool(condition())
+
+
+def png(width: int, height: int) -> bytes:
+    """A picture in stripes."""
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + (b"\x20\x80\xc0" if y // 40 % 2 else b"\xf0\xc0\x40") * width for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 def footprint(pid: int) -> int:
@@ -318,13 +331,15 @@ class Check:
         """What the menu for the view says, what of it can be used, and whether dark colors
         have a check mark. Read without opening it, so it has to be right at any time."""
         items = 'of menu items of menu 1 of menu bar item "表示" of menu bar 1'
-        names = (self.tell(f"get name {items}") or "").split(", ")[:4]
-        enabled = (self.tell(f"get enabled {items}") or "").split(", ")[:4]
-        dark = (self.tell(f'get value of attribute "AXMenuItemMarkChar" {items}') or "").split(", ")[3:4]
+        # What macOS adds of its own comes after these.
+        names = (self.tell(f"get name {items}") or "").split(", ")[:len(ZOOMING) + 5]
+        enabled = (self.tell(f"get enabled {items}") or "").split(", ")
+        marks = (self.tell(f'get value of attribute "AXMenuItemMarkChar" {items}') or "").split(", ")
+        dark = [mark for name, mark in zip(names, marks) if name == "ダークモード"]
         return names, [name for name, can in zip(names, enabled) if can == "true"], dark == ["✓"]
 
     def shows(self, name: str, mode: str, sidebar: str, dark: bool, can: tuple[str, ...]) -> None:
-        wanted = [mode, sidebar, "missing value", "ダークモード"], list(can), dark
+        wanted = [mode, sidebar, "missing value", *ZOOMING, "missing value", "ダークモード"], list(can), dark
         self.told(name, wait_for(lambda: self.view() == wanted, 5), self.view())
 
     def viewing(self) -> None:
@@ -346,6 +361,14 @@ class Check:
         self.tell('click menu bar item "表示" of menu bar 1')
         self.picture("view-menu")
         self.tell(CANCEL)
+
+        shown = self.folder / "g.png"
+        shown.write_bytes(png(1200, 800))
+        self.open(shown)
+        self.shows("a picture can be zoomed, and has no source", source, hide, True, (hide, *ZOOMING, colors))
+        self.tell('click menu item "拡大" of menu 1 of menu bar item "表示" of menu bar 1')
+        self.picture("zoomed")
+        self.tell('keystroke "w" using command down')
 
         self.open(self.file("f.toml", "a = 1\n"))
         self.shows("a file with a source only has nothing to switch to", source, hide, True, (hide, colors))
