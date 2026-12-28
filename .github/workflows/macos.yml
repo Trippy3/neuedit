@@ -170,6 +170,18 @@ jobs:
           python3 -I tools/app_check.py "$RUNNER_TEMP/unpacked/Neu Edit Dev.app" "$RUNNER_TEMP/pictures" || code=$?
           case $code in 0|3) echo "usable=yes" >> "$GITHUB_OUTPUT" ;; esac
           exit "$code"
+      # After the app was packed: this makes another, which Finder offers for files.
+      - name: tools/try-files.sh
+        if: ${{ !cancelled() }}
+        env:
+          LANG: ja_JP.UTF-8
+          LC_ALL: ja_JP.UTF-8
+        run: |
+          code=0
+          /bin/bash tools/try-files.sh || code=$?
+          cat target/trial/defaults target/trial/offered || true
+          pkill -x neuedit-dev || true
+          exit "$code"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.check.outputs.usable == 'yes' }}
         with:
