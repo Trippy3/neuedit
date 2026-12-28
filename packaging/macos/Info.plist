@@ -41,7 +41,10 @@
 	<string>Apache License 2.0</string>
 	<!-- Offered for these files, and the default for none. macOS prefers the app that names a kind
 	     of file most exactly, also one that is only an `Alternate`: so all text goes by its general
-	     type, and no other app loses a kind of file to this one. tools/default_apps.py asks macOS. -->
+	     type, and no other app loses a kind of file to this one. Files that macOS has no type for,
+	     such as .conf, and before macOS 26 also .md, are offered only once another app declares one.
+	     Not declared here: macOS would then forget which app someone chose for them.
+	     tools/default_apps.py asks macOS. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -70,50 +73,6 @@
 				<string>org.webmproject.webp</string>
 				<string>com.compuserve.gif</string>
 			</array>
-		</dict>
-	</array>
-	<!-- That these are text, for a macOS that does not know it. -->
-	<key>UTImportedTypeDeclarations</key>
-	<array>
-		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>net.daringfireball.markdown</string>
-			<key>UTTypeDescription</key>
-			<string>Markdown</string>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>public.text</string>
-			</array>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>md</string>
-					<string>markdown</string>
-				</array>
-			</dict>
-		</dict>
-		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>io.github.Trippy3.neuedit.settings</string>
-			<key>UTTypeDescription</key>
-			<string>Settings</string>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>public.text</string>
-			</array>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>toml</string>
-					<string>env</string>
-					<string>ini</string>
-					<string>cfg</string>
-					<string>conf</string>
-					<string>lock</string>
-				</array>
-			</dict>
 		</dict>
 	</array>
 </dict>

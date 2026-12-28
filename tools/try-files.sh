@@ -18,7 +18,7 @@ python3 -I tools/default_apps.py "target/app/Neu Edit Dev.app" || wrong=" 上の
 
 cat << END
 
-自動の確認:${wrong:- OK}（候補に加わり、既定のアプリにはならないこと）
+自動の確認:${wrong:- OK}（候補に加わり、既定のアプリが変わらないこと）
 
 残りは目と手で確かめてください。
  1. 写真      photo.jpg：トラックパッドのピンチか「⌘ + ホイール」で拡大し、ドラッグで動かせる
