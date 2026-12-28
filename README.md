@@ -54,19 +54,35 @@ If you have built Neu Edit yourself before, `~/.cargo/bin/neuedit` is usually fo
 
 ### macOS
 
-With [Homebrew](https://brew.sh), which also sets up the `neuedit` command:
+#### With Homebrew
 
 ```bash
 brew install trippy3/tap/neuedit
 ```
 
-The first start has to be [allowed](#allowing-it-to-start). To update, run
-`brew upgrade --cask neuedit`, and to remove it, `brew uninstall --cask neuedit`. Quit Neu
-Edit before either: while it runs, they stop, and the app stays as it was. If Homebrew then
-says that the cask is not trusted, run `brew trust --cask trippy3/tap/neuedit`.
+[Homebrew](https://brew.sh) installs the app and the `neuedit` command.
 
-If you installed Neu Edit from the disk image, Homebrew can take it over: update it to the
-newest version, quit it, and run `brew install --cask --adopt trippy3/tap/neuedit`.
+| To | Run |
+|---|---|
+| Update | `brew upgrade --cask neuedit` |
+| Remove | `brew uninstall --cask neuedit` |
+
+Quit Neu Edit before either. While it runs, they stop, and the app stays as it was. If
+Homebrew then says that the cask is not trusted, run `brew trust --cask trippy3/tap/neuedit`.
+
+The first start has to be [allowed](#allowing-it-to-start). macOS may ask for that again
+after an update.
+
+Homebrew can take over a Neu Edit that you installed from the disk image, if it is the same
+version as the one Homebrew offers. Just after a release, that may still be the version
+before. Quit Neu Edit, then run:
+
+```bash
+brew install --cask --adopt trippy3/tap/neuedit
+```
+
+If you once made a link to `neuedit` yourself, that one may be found first. `which -a neuedit`
+shows them all; delete the link if you do not need it.
 
 #### From the disk image
 

@@ -48,15 +48,30 @@ sudo apt remove neuedit
 
 ### macOS
 
-[Homebrew](https://brew.sh/ja) を使っている場合は、次のコマンドで入ります。`neuedit` コマンドも使えるようになります。
+#### Homebrew から入れる
 
 ```bash
 brew install trippy3/tap/neuedit
 ```
 
-最初に開くときは、下の「起動の許可」が必要です。更新は `brew upgrade --cask neuedit`、削除は `brew uninstall --cask neuedit` で、どちらも Neu Edit を終了してから実行します。起動中は途中で止まり、アプリは元のまま残ります。その後に「信頼されていない」と断られたら、`brew trust --cask trippy3/tap/neuedit` を実行してください。
+[Homebrew](https://brew.sh/ja) で、アプリと `neuedit` コマンドが入ります。
 
-すでに DMG で入れてある場合は、Neu Edit を終了し、`brew install --cask --adopt trippy3/tap/neuedit` で引き継げます。最新版に更新してから実行してください。
+| 操作 | コマンド |
+|---|---|
+| 更新 | `brew upgrade --cask neuedit` |
+| 削除 | `brew uninstall --cask neuedit` |
+
+どちらも Neu Edit を終了してから実行してください。起動中は途中で止まり、アプリは元のまま残ります。その後に「信頼されていない」と断られたら、`brew trust --cask trippy3/tap/neuedit` を実行してください。
+
+最初に開くときは、[起動の許可](#起動の許可)が必要です。更新後にも、もう一度求められることがあります。
+
+DMG で入れた Neu Edit は、Homebrew が提供している版と同じバージョンなら、そのまま引き継げます。新しい版が出た直後は、Homebrew の版がまだ古いことがあります。Neu Edit を終了してから、次のコマンドを実行してください。
+
+```bash
+brew install --cask --adopt trippy3/tap/neuedit
+```
+
+以前に自分で `neuedit` へのリンクを作った場合は、そちらが先に見つかることがあります。`which -a neuedit` で確かめ、不要なら消してください。
 
 #### DMG から入れる
 
