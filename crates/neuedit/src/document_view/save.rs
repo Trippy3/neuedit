@@ -118,7 +118,10 @@ impl DocumentView {
         let kind = self.kind;
         opened.stamp = disk::save_if(&self.path, &bytes, expected, |file| may_hold(kind, file))?;
         opened.text = text;
-        if let Some(page) = &self.page {
+        if self.kind == FileKind::Svg {
+            let text = opened.text.clone();
+            self.draw_svg_of(&text);
+        } else if let Some(page) = &self.page {
             page.set(bytes);
         }
         self.refresh_counts(cx);

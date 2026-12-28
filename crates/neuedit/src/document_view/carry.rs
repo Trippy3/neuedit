@@ -20,16 +20,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
 use super::pictured::Pictured;
+use super::svg::Drawing;
 use super::{DiskStatus, DocumentView, Opened};
 use crate::html::{self, PageScroll};
 use crate::page_spot;
 use crate::picture::shelf::Shelf;
+use crate::svg_page::{self, Told};
 
 /// A document's state, on its way to another window.
 pub struct Carried {
@@ -45,11 +48,14 @@ pub struct Carried {
     text_view: Option<Entity<TextViewState>>,
     pictured: Option<Pictured>,
     shelf: Option<Entity<Shelf>>,
+    drawing: Option<Drawing>,
     page: Option<html::PageBytes>,
     preview_from: Option<PathBuf>,
     page_scroll: Option<PageScroll>,
     /// The page made in the new window ([`Carried::take_page`]).
     preview: Option<html::Preview>,
+    /// What that page tells, if it is one of an SVG.
+    told: Option<UnboundedReceiver<Told>>,
 }
 
 impl Carried {
@@ -61,12 +67,15 @@ impl Carried {
         window: &mut Window,
         cx: &mut App,
     ) -> anyhow::Result<()> {
-        let source = page_source(&self.opened, &self.page, &self.preview_from);
+        let source = page_source(&self.opened, &self.page, &self.preview_from, &self.drawing);
         let made = match (made, source) {
             (Some(made), Some(source)) if made.shows(&source) => Some(made),
             (_, source) => NewPage::make(source, window, cx)?,
         };
-        self.preview = made.map(|made| made.preview);
+        if let Some(made) = made {
+            self.preview = Some(made.preview);
+            self.told = made.told;
+        }
         Ok(())
     }
 }
@@ -75,11 +84,13 @@ impl Carried {
 pub struct PageSource {
     file: PathBuf,
     page: html::PageBytes,
+    drawing: Option<Drawing>,
 }
 
 /// A document's page, made in the window the document is about to move into.
 pub struct NewPage {
     preview: html::Preview,
+    told: Option<UnboundedReceiver<Told>>,
     file: PathBuf,
     bytes: Arc<[u8]>,
 }
@@ -91,14 +102,26 @@ impl NewPage {
         window: &mut Window,
         cx: &mut App,
     ) -> anyhow::Result<Option<Self>> {
-        let Some(PageSource { file, page }) = source else {
+        let Some(PageSource {
+            file,
+            page,
+            drawing,
+        }) = source
+        else {
             return Ok(None);
         };
         let bytes = page.get();
         let dark = cx.theme().mode.is_dark();
-        let preview = html::build(&file, page, dark, window, cx)?;
+        let (preview, told) = match drawing {
+            Some(Drawing { checked, place, .. }) => {
+                let (preview, told) = svg_page::build(page, &checked, place, dark, window, cx)?;
+                (preview, Some(told))
+            }
+            None => (html::build(&file, page, dark, window, cx)?, None),
+        };
         Ok(Some(Self {
             preview,
+            told,
             file,
             bytes,
         }))
@@ -114,11 +137,13 @@ fn page_source(
     opened: &Result<Opened, String>,
     page: &Option<html::PageBytes>,
     file: &Option<PathBuf>,
+    drawing: &Option<Drawing>,
 ) -> Option<PageSource> {
     match (opened, page, file) {
         (Ok(_), Some(page), Some(file)) => Some(PageSource {
             file: file.clone(),
             page: page.clone(),
+            drawing: drawing.clone(),
         }),
         _ => None,
     }
@@ -147,7 +172,7 @@ impl DocumentView {
 
     /// What the document's page is to be made from in another window, if it shows one.
     pub fn page_source(&self) -> Option<PageSource> {
-        page_source(&self.opened, &self.page, &self.preview_from)
+        page_source(&self.opened, &self.page, &self.preview_from, &self.drawing)
     }
 
     /// Whether the document may move into another window now: not while text is being
@@ -183,10 +208,12 @@ impl DocumentView {
             text_view: self.text_view.clone(),
             pictured: self.pictured.clone(),
             shelf: self.shelf.clone(),
+            drawing: self.drawing.clone(),
             page: self.page.clone(),
             preview_from: self.preview_from.clone(),
             page_scroll,
             preview: None,
+            told: None,
         })
     }
 
@@ -206,10 +233,12 @@ impl DocumentView {
             text_view,
             pictured,
             shelf,
+            drawing,
             page,
             preview_from,
             page_scroll,
             preview,
+            told,
         } = carried;
         let mut this = Self::empty(path, identity, kind, opened, cx);
         this.watch_keys(window, cx);
@@ -233,6 +262,10 @@ impl DocumentView {
         if let (Some(mut preview), Some(page), Some(file)) = (preview, page, preview_from) {
             let loaded = preview.loaded.take();
             this.show_preview(preview, window, cx);
+            this.drawing = drawing;
+            if let Some(told) = told {
+                this.follow_svg_page(told, window, cx);
+            }
             if let (Some(scroll), Some(loaded)) = (page_scroll, loaded) {
                 this.scroll_when_loaded(loaded, scroll, window, cx);
             }

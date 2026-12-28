@@ -9,6 +9,8 @@ use crate::picture::Format;
 pub enum FileKind {
     Markdown,
     Html,
+    /// A picture written as text.
+    Svg,
     /// Pixels, only to be looked at: it has no text, and is never saved.
     Picture,
     Text,
@@ -65,6 +67,7 @@ impl FileKind {
         match extension(path).as_deref() {
             Some("md" | "markdown") => FileKind::Markdown,
             Some("html" | "htm") => FileKind::Html,
+            Some("svg") => FileKind::Svg,
             _ => FileKind::Text,
         }
     }
@@ -73,13 +76,13 @@ impl FileKind {
     pub fn initial_mode(self) -> Mode {
         match self {
             FileKind::Text => Mode::Source,
-            FileKind::Markdown | FileKind::Html | FileKind::Picture => Mode::View,
+            FileKind::Markdown | FileKind::Html | FileKind::Svg | FileKind::Picture => Mode::View,
         }
     }
 
     /// Whether the file has both a source and a rendered view, to switch between.
     pub fn renderable(self) -> bool {
-        matches!(self, FileKind::Markdown | FileKind::Html)
+        matches!(self, FileKind::Markdown | FileKind::Html | FileKind::Svg)
     }
 }
 
@@ -156,6 +159,9 @@ mod tests {
         assert_eq!(FileKind::Text.initial_mode(), Mode::Source);
         assert!(FileKind::Html.renderable());
         assert!(!FileKind::Text.renderable());
+        assert_eq!(FileKind::from_path(Path::new("a.SVG")), FileKind::Svg);
+        assert_eq!(FileKind::Svg.initial_mode(), Mode::View);
+        assert!(FileKind::Svg.renderable());
         // Only to be looked at.
         assert_eq!(FileKind::Picture.initial_mode(), Mode::View);
         assert!(!FileKind::Picture.renderable());

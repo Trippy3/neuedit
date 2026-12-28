@@ -159,13 +159,7 @@ pub fn build(
                 }
             }
         });
-    let mut webview = WebView::build(builder, window, cx)?;
-    #[cfg(target_os = "linux")]
-    crate::page_canvas::fill(webview.raw());
-    // Fonts must be set before the first load, so the URL is loaded only now.
-    set_default_fonts(&webview);
-    linux::silence_gtk();
-    set_color_scheme(dark);
+    let mut webview = make(builder, dark, window, cx)?;
     let url = serve::url_for(&name);
     webview.load_url(&url);
     Ok(Preview {
@@ -174,6 +168,23 @@ pub fn build(
         loaded: Some(loaded),
         loads,
     })
+}
+
+/// Make the WebView of `builder`. Its page is to be loaded only after this: fonts must be set
+/// before the first load.
+pub fn make(
+    builder: wry::WebViewBuilder,
+    dark: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> anyhow::Result<WebView> {
+    let webview = WebView::build(builder, window, cx)?;
+    #[cfg(target_os = "linux")]
+    crate::page_canvas::fill(webview.raw());
+    set_default_fonts(&webview);
+    linux::silence_gtk();
+    set_color_scheme(dark);
+    Ok(webview)
 }
 
 /// For `tools/smoke.py`: with `NE_TEST_FAIL_WEBVIEW_AFTER=<n>`, every page after the
