@@ -1458,6 +1458,167 @@ def many_pictures(d, work):
     return results
 
 
+def svg(body, width=600, height=400):
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{body}</svg>\n'
+
+
+def drawings(d, work):
+    """SVGs: shown by WebKit, zoomed, edited in their source, and kept from everything else."""
+    results = []
+    path = work / "drawing.svg"
+    plain = lambda color, more="": svg(f'<rect width="600" height="400" fill="#{color:06x}"/>{more}')
+    middle, edge = (450, 420), (170, 420)
+    shows = lambda app, at, color: wait_for(lambda: app.pixel(*at) == color)
+
+    # The second rule is for no element there is, until its first letter is deleted.
+    styled = svg('<rect width="600" height="400"/><style>rect { fill: #ff0000 }\nx rect { fill: #0000ff }</style>')
+    edited = styled.replace("\nx rect", "\n rect")
+    path.write_text(styled)
+    app = App(d, path)
+    results.append(check("an SVG is shown", shows(app, middle, RED)))
+    room = app.pixel(20, 420)
+    results.append(check("with room around it", room != RED, hex(room)))
+    for _ in range(4):
+        app.keys("Control_L", "plus")
+    results.append(check("Ctrl++ makes it larger", shows(app, (20, 420), RED)))
+
+    # Its source, and what was changed there but not saved. The zoom stays.
+    app.keys("Control_L", "e")
+    source = wait_for(lambda: app.pixel(450, 420) != RED)
+    app.keys("Down")
+    app.keys("Home")
+    app.keys("Delete")
+    app.keys("Control_L", "e")
+    results.append(check("what is not saved yet is shown", source and shows(app, middle, BLUE)))
+    results.append(check("the zoom is kept meanwhile", shows(app, (20, 420), BLUE)))
+    results.append(check("and the file is as it was", path.read_text() == styled))
+    app.keys("Control_L", "0")
+    results.append(check("Ctrl+0 fits it again", shows(app, (20, 420), room)))
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "z")
+    app.keys("Control_L", "e")
+    undone = shows(app, middle, RED)
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "y")
+    app.keys("Control_L", "e")
+    results.append(check("undoing and redoing an edit show", undone and shows(app, middle, BLUE), undone))
+    app.keys("Control_L", "s")
+    results.append(check("it is saved from the view", wait_for(lambda: path.read_text() == edited)))
+
+    # Another program writes it.
+    path.write_text(plain(GREEN))
+    results.append(check("a change by another program is shown", shows(app, middle, GREEN)))
+    path.write_text(plain(RED)[:-20])
+    time.sleep(1.0)
+    results.append(check("with a mistake in it, the one before stays", app.pixel(*middle) == GREEN))
+    app.keys("Control_L", "e")
+    results.append(check("and its source can be edited", wait_for(lambda: app.pixel(*middle) != GREEN)))
+    app.keys("Control_L", "e")
+    path.write_text(plain(RED))
+    results.append(check("mended, it is shown", shows(app, middle, RED)))
+    app.stop()
+
+    # Another program changes it under unsaved edits: they are still shown, and saving asks.
+    path.write_text(styled)
+    app = App(d, path)
+    app.keys("Control_L", "e")
+    app.keys("Down")
+    app.keys("Home")
+    app.keys("Delete")
+    path.write_text(plain(GREEN))
+    marked = wait_for(lambda: app.title_has("外部で変更"))
+    app.keys("Control_L", "e")
+    results.append(check("edits under an outside change are kept, shown and marked",
+                         marked and shows(app, middle, BLUE)))
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    app.keys("Tab")  # from "cancel" to "discard edits"
+    app.keys("Return")
+    results.append(check("dropping them shows the file", shows(app, middle, GREEN)
+                         and wait_for(lambda: not app.title_has("外部")) and path.read_text() == plain(GREEN)))
+    app.stop()
+
+    # What nothing is drawn on is white, in both themes.
+    path.write_text(svg('<rect width="100" height="400" fill="#ff0000"/>'))
+    for theme in ("--light", "--dark"):
+        app = App(d, path, theme, title="drawing.svg — Neu Edit")
+        results.append(check(f"what can be seen through is white ({theme[2:]})", shows(app, middle, 0xFFFFFF)))
+        app.stop()
+
+    # Opened and closed again and again: the processes that drew it end.
+    note = work / "stays.txt"
+    note.write_text("note\n")
+    app = App(d, note)
+    processes = lambda: len(subprocess.run(["pgrep", "-P", str(app.proc.pid), "WebKitWebProces"],
+                                           capture_output=True, text=True).stdout.split())
+    taken = lambda: int(re.search(r"RssAnon:\s+(\d+)", Path(f"/proc/{app.proc.pid}/status").read_text())[1]) // 1024
+    series = []
+    for _ in range(8):
+        run_ne(path)
+        shown = shows(app, middle, 0xFFFFFF) and processes() > 0
+        app.keys("Control_L", "w")
+        ended = wait_for(lambda: processes() == 0)
+        series.append((shown and ended, taken()))
+    results.append(check("closed ones take no memory", all(fine for fine, _ in series)
+                         and series[-1][1] - series[1][1] < 15, series))
+    app.stop()
+
+    # The room around it has the app's colors, and in another window it is as large as it was.
+    path.write_text(plain(RED))
+    note = work / "beside.txt"
+    note.write_text("note\n")
+    app = App(d, note, path, title="drawing.svg — Neu Edit")
+    light = shows(app, middle, RED) and LIGHT(app.pixel(20, 420))
+    app.keys("Control_L", "Shift_L", "t")
+    results.append(check("the room around it follows the colors of the app",
+                         light and wait_for(lambda: DARK(app.pixel(20, 420)))))
+    for _ in range(4):
+        app.keys("Control_L", "plus")
+    large = shows(app, (20, 420), RED)
+    app.keys("Control_L", "Shift_L", "n")
+    moved = new_window(d, app, "drawing.svg — Neu Edit")
+    results.append(check("in another window it is as large as it was",
+                         large and moved is not None and shows(moved, (20, 420), RED)))
+    if moved:
+        moved.keys("Control_L", "0")
+    results.append(check("and can be zoomed there",
+                         moved is not None and wait_for(lambda: DARK(moved.pixel(20, 420)))))
+    app.stop()
+
+    # An image runs nothing and reads nothing. Each of these would turn it red.
+    red = work / "red.svg"
+    red.write_text(plain(RED))
+    (work / "red.css").write_text("rect { fill: #ff0000 !important }")
+    everything = 'width="600" height="400"'
+    for name, body in {
+        "a script": '<script>document.querySelector("rect").setAttribute("fill", "#ff0000")</script>',
+        "an event": f'<image href="data:," onerror="document.querySelector(\'rect\').setAttribute(\'fill\', \'#ff0000\')"/>',
+        "a file beside it": f'<image href="red.svg" {everything}/>',
+        "a file by its path": f'<image href="file://{red}" {everything}/>',
+        "a file through the page": f'<image href="neuedit://localhost/red.svg" {everything}/>',
+        "a style sheet": '<style>@import url("red.css");</style>',
+        "a page inside": f'<foreignObject {everything}><iframe xmlns="http://www.w3.org/1999/xhtml" src="red.svg" {everything}/></foreignObject>',
+    }.items():
+        path.write_text(plain(GREEN, body))
+        app = App(d, path)
+        green = shows(app, middle, GREEN)
+        time.sleep(0.5)
+        results.append(check(f"{name} in an SVG does nothing", green and app.pixel(*middle) == GREEN,
+                             hex(app.pixel(*middle))))
+        app.stop()
+
+    # Broken from the start.
+    path.write_text(plain(RED)[:-20])
+    app = App(d, path)
+    time.sleep(1.0)
+    empty = app.pixel(*edge)
+    path.write_text(plain(RED))
+    results.append(check("one that was broken when it was opened is shown once it is mended",
+                         empty != RED and shows(app, middle, RED)))
+    app.stop()
+    return results
+
+
 def pictures_in_markdown(d, work):
     """Pictures in the text: they follow their files, and go when the document is closed."""
     results = []
@@ -1566,7 +1727,7 @@ def main():
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
-        code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, pictures_in_markdown)}
+        code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return

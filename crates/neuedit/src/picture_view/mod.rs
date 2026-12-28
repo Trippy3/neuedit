@@ -18,6 +18,7 @@ use ne_core::picture::{Refusal, Size};
 use ne_core::placement::{self, Area, Placement, Shown};
 use ne_core::status;
 
+pub use controls::fit_name;
 pub use file::{Checked, Found, Read, check, is_gone};
 use tiles::Unpacked;
 

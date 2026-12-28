@@ -56,7 +56,7 @@ impl DocumentView {
                 Some(pictured) => pictured.view.clone().into_any_element(),
                 None => div().into_any_element(),
             },
-            (Mode::View, FileKind::Html) => match &self.webview {
+            (Mode::View, FileKind::Html | FileKind::Svg) => match &self.webview {
                 Some(webview) if self.page_window.in_place() => {
                     div().size_full().child(webview.clone()).into_any_element()
                 }
@@ -159,7 +159,7 @@ impl Render for DocumentView {
             let kind = self.kind;
             window.on_next_frame(move |_, _| {
                 timing::mark("first_frame");
-                if kind != FileKind::Html {
+                if !matches!(kind, FileKind::Html | FileKind::Svg) {
                     timing::exit_if_requested();
                 }
             });
@@ -181,6 +181,7 @@ impl Render for DocumentView {
                 this.on_action(cx.listener(Self::save))
             })
             .map(|this| self.picture_actions(this, cx))
+            .map(|this| self.svg_actions(this, cx))
             .when(
                 self.mode == Mode::View && self.kind == FileKind::Markdown,
                 |this| this.on_key_down(cx.listener(Self::scroll_with_key)),

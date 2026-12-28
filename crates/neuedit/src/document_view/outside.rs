@@ -16,6 +16,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use ne_core::disk::Stamp;
 use ne_core::document::{self, Decoded};
+use ne_core::kind::FileKind;
 use ne_core::outside::{self, Checked, Reaction};
 use ne_core::told;
 
@@ -254,7 +255,8 @@ impl DocumentView {
         let (Some(_), Some(page)) = (&self.webview, self.page.clone()) else {
             return;
         };
-        if self.preview_from.as_ref() != Some(&self.identity) {
+        // The page of an SVG is given nothing but its text, whatever file that is from.
+        if self.kind == FileKind::Html && self.preview_from.as_ref() != Some(&self.identity) {
             let file = self.identity.clone();
             match html::build(&file, page, cx.theme().mode.is_dark(), window, cx) {
                 Ok(preview) => {
@@ -300,7 +302,7 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) {
         let text = decoded.text;
-        if let Some(page) = &self.page {
+        if let Some(page) = self.page.as_ref().filter(|_| self.kind != FileKind::Svg) {
             page.set(document::encode(&text, decoded.format));
         }
         self.opened = Ok(Opened {
@@ -336,6 +338,7 @@ impl DocumentView {
             text_view.update(cx, |text_view, cx| text_view.set_text(&text, cx));
         }
         self.shown_text_changed(cx);
+        self.draw_svg_of(&text);
         self.page_shows_disk(true, window, cx);
         cx.notify();
     }
