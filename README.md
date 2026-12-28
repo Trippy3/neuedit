@@ -16,8 +16,8 @@ neuedit report.html notes.md .env
 
 <img src="docs/images/edit-en.gif" width="1080" alt="A report in HTML is read, switched to its source with Ctrl+E, changed in one number, saved with Ctrl+S, and read again with the new number.">
 
-- **Reads well.** Markdown with tables, code highlighting and a copy button, Mermaid diagrams and local images; HTML with its own styles and scripts; PNG, JPEG, WebP, GIF and SVG pictures. The source of code and settings files, from Python and Rust to TOML and `.env`, has colors too.
-- **Pictures too.** PNG, JPEG, WebP and GIF open in tabs of the same window, to be zoomed and looked at. Neu Edit never writes to them.
+- **Reads well.** Markdown with tables, code highlighting and a copy button, Mermaid diagrams and local images; HTML with its own styles and scripts. The source of code and settings files, from Python and Rust to TOML and `.env`, has colors too.
+- **Pictures too.** PNG, JPEG, WebP, GIF and SVG open in tabs of the same window, and can be zoomed. The source of an SVG can be edited, with the result a key away.
 - **One key to the source.** `Ctrl+E` switches between the rendered view and the source, and scrolls to what you were reading, so there is less to search for.
 - **Made for Japanese.** Text layout and input were built and tested with Japanese, using IBus and fcitx5 with Mozc.
 - **Restricted HTML.** A page's JavaScript runs, but requests to the network are blocked, and it can load only files used for display, such as images and styles, from its own folder and below. External links you click open in your default browser.
@@ -166,12 +166,13 @@ A picture opens fitted to the window, and a very tall one at its top, as wide as
 Move the mouse over it for the buttons that zoom, or turn the wheel with `Ctrl` held. Drag
 it, or turn the wheel, to see the parts outside the window.
 
-When the file of a picture changes, it is shown anew, in Markdown too. A picture may have
-64 MB and 64 megapixels. GIF and WebP pictures that move are played; of one that is too large
-for that, only the first frame is shown.
+When the file of a picture changes, it is shown anew, in Markdown too. PNG, JPEG, WebP and
+GIF pictures open up to 64 MiB and 64 megapixels, and Neu Edit never writes to them. GIF and
+WebP pictures that move are played; of one that is too large for that, only the first frame
+is shown.
 
-An SVG opens as a picture too, and `Ctrl+E` switches to its source. The zoom and the place are
-the same when you come back. With a mistake in the source, the picture before stays, and the
+An SVG opens as a picture too, up to 10 MiB like any other document, and `Ctrl+E` switches to
+its source. The zoom and the place are the same when you come back. With a mistake in the source, the picture before stays, and the
 status line tells the line. Scripts in an SVG do not run, and no file or web address it names
 is loaded.
 
@@ -192,7 +193,7 @@ edited and saved as any other. This limit is not for Markdown, HTML and SVG.
 ## Limits
 
 - UTF-8 only. Other encodings are refused rather than damaged. Byte order marks and line endings are kept as they were.
-- Files over 10 MB do not open yet, except PNG, JPEG, WebP and GIF pictures.
+- Files over 10 MiB do not open yet, except PNG, JPEG, WebP and GIF pictures, which open up to 64 MiB.
 - An SVG that adapts to dark colors is shown in its light ones.
 - Images from the web are not loaded in Markdown.
 - With fcitx5, a tab moved to a new window starts with Japanese input turned off.
