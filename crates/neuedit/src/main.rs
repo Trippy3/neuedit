@@ -6,6 +6,7 @@ extern crate gpui_kit as gpui;
 
 mod actions;
 mod assets;
+mod code_blocks;
 mod disk_watch;
 mod document_view;
 mod fonts;
@@ -130,6 +131,7 @@ fn main() -> ExitCode {
     app.run(move |cx| {
         timing::mark("app_ready");
         gpui_kit::init(cx);
+        code_blocks::init();
         prompt::init(cx);
         theme::init(theme_choice, cx);
         actions::bind_keys(cx);

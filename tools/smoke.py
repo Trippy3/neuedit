@@ -1176,7 +1176,7 @@ def main():
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
-        colors_by_size, quitting, staying)}
+        code_block_colors, colors_by_size, quitting, staying)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -2080,6 +2080,7 @@ def copying_code(d, work):
     cases = {
         "a block in a language, with its indents, empty lines and long line":
             ("```python\n", f"def f(x):\n    if x:\n\treturn 1\n\n\n    # {long}\n    return '日本語'\n\n", "```"),
+        "a block whose language has another name": ("```Shell\n", "echo \"a\" # b\n", "```"),
         "a block without a language": ("```\n", "cargo run --  --light\n", "```"),
         "a block that ends in empty lines, without those":
             ("```sh\n", "\n  echo abc  \n\n\n", "```"),
@@ -2187,6 +2188,62 @@ def syntax_colors(d, work):
     expect("a file of an unknown format has none", app, light, set())
     app.stop()
     wait_for(lambda: not window_titles())
+    return results
+
+
+def code_block_colors(d, work):
+    """Code blocks in Markdown have colors, by the names people write, in the view and in the source."""
+    results = []
+    light, dark = theme_colors()
+    # All in the first two lines: in the view the next ones are below the part that is read.
+    code = "# 集計\ndef total(x=45):\n    return x\n"
+    python = {"comment", "function", "keyword", "number"}
+    document = work / "blocks.md"
+
+    def expect(*args):
+        results.append(shows_colors(*args))
+
+    def replace_name(app, old, new):
+        """In the source: the name after the fence, in the first line."""
+        app.keys("Control_L", "Home")
+        app.keys("End")
+        for _ in old:
+            app.keys("BackSpace")
+        for letter in new:
+            app.keys(letter)
+
+    text = f"```PYTHON\n{code}```\n"
+    document.write_text(text)
+    app = App(d, document)
+    expect("a code block in PYTHON has colors", app, light, python)
+    app.keys("Control_L", "Shift_L", "t")
+    expect("they follow the theme", app, dark, python)
+    app.keys("Control_L", "e")
+    expect("the source has them too", app, dark, python)
+    app.keys("Control_L", "Shift_L", "t")
+    expect("…and follows the theme", app, light, python)
+    replace_name(app, "PYTHON", "nosuch")
+    expect("a name nobody knows takes them away", app, light, set())
+    app.keys("Control_L", "e")
+    expect("…in the view too", app, light, set())
+    app.keys("Control_L", "e")
+    replace_name(app, "nosuch", "python3")
+    expect("another name brings them back", app, light, python)
+    app.keys("Control_L", "e")
+    expect("…in the view too", app, light, python)
+    app.keys("Control_L", "s")
+    results.append(check("only the name that was typed is saved",
+                         wait_for(lambda: document.read_text() == text.replace("PYTHON", "python3")),
+                         repr(document.read_text())))
+    app.stop()
+    wait_for(lambda: not window_titles())
+
+    for name in ("", "console"):
+        document.write_text(f"```{name}\n{code}```\n")
+        app = App(d, document)
+        expect(f"a code block in {name or 'no language'} has none", app, light, set())
+        app.stop()
+        wait_for(lambda: not window_titles())
     return results
 
 

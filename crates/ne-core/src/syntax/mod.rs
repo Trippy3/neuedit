@@ -15,6 +15,7 @@ use crate::kind::FileKind;
 
 mod dockerfile;
 mod env;
+pub mod fence;
 mod ini;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

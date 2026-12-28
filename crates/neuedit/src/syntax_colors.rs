@@ -96,7 +96,7 @@ fn fits(syntax: Syntax, bytes: usize) -> bool {
 }
 
 /// The grammar for `syntax`. `None`: `ne-core` reads it.
-fn language(syntax: Syntax) -> Option<Language> {
+pub fn language(syntax: Syntax) -> Option<Language> {
     Some(match syntax {
         Syntax::Bash => Language::Bash,
         Syntax::C => Language::C,
