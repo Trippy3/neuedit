@@ -12,13 +12,20 @@ for sample in photo.jpg photo.png photo.webp moving.gif chart.svg pictures.md re
 done
 sed "s#OTHER#$files/red.png#" tools/fixtures/pictures/names-full.svg.in > "$files/names-full.svg"
 
-NE_TRY_OFFERED=1 tools/try-macos.sh "$files/photo.jpg" "$files/moving.gif" "$files/chart.svg" "$files/pictures.md"
+# Compared before it is opened: macOS does not forget an app that runs.
+if pgrep -x neuedit-dev > /dev/null; then
+    echo "Neu Edit Dev が動いています。Cmd+Q で終了してください。終わるまで待ちます。"
+    while pgrep -x neuedit-dev > /dev/null; do sleep 1; done
+fi
+export NE_TRY_OFFERED=1
+NE_TRY_BUILD=1 tools/try-macos.sh
 wrong=""
 python3 -I tools/default_apps.py "target/app/Neu Edit Dev.app" || wrong=" 上の FAIL の行を見てください。"
+tools/try-macos.sh "$files/photo.jpg" "$files/moving.gif" "$files/chart.svg" "$files/pictures.md"
 
 cat << END
 
-自動の確認:${wrong:- OK}（候補に加わり、既定のアプリが変わらないこと）
+自動の確認:${wrong:- OK}（画像などの候補に加わり、既定のアプリが変わらないこと）
 
 残りは目と手で確かめてください。
  1. 写真      photo.jpg：トラックパッドのピンチか「⌘ + ホイール」で拡大し、ドラッグで動かせる
