@@ -1458,6 +1458,28 @@ def many_pictures(d, work):
     return results
 
 
+def closing_long_texts(d, work):
+    """Long Markdown files, opened and closed again and again."""
+    note, long = work / "note.txt", work / "long.md"
+    note.write_text("note\n")
+    long.write_text("".join(f"## 見出し {n}\n\n本文の **段落** {n}。\n\n" for n in range(3000)))
+    app = App(d, note)
+    taken = lambda: int(re.search(r"RssAnon:\s+(\d+)", Path(f"/proc/{app.proc.pid}/status").read_text())[1]) // 1024
+    series = [taken()]
+    for _ in range(8):
+        run_ne(long)
+        opened = wait_for(lambda: app.title_has("long.md"))
+        time.sleep(0.8)
+        app.keys("Control_L", "w")
+        closed = wait_for(lambda: app.title_has("note.txt"))
+        series.append(taken() if opened and closed else None)
+    # A second later it is given back: some 120 MB stay, where it used to be over 300.
+    settled = None not in series and wait_for(lambda: taken() < 200, 5)
+    series.append(taken())
+    app.stop()
+    return [check("closed long texts do not add up in memory", settled, series)]
+
+
 def pictures_in_markdown(d, work):
     """Pictures in the text: they follow their files, and go when the document is closed."""
     results = []
@@ -1566,7 +1588,8 @@ def main():
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
-        code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, pictures_in_markdown)}
+        code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, pictures_in_markdown,
+        closing_long_texts)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return

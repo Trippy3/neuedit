@@ -16,6 +16,37 @@ pub fn give_back_memory() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 pub fn give_back_memory() {}
 
+/// A document was closed: soon have the memory it leaves given back to the system.
+///
+/// glibc keeps small pieces in areas, one for nearly every thread, and seldom gives any of
+/// them back: a long Markdown file, opened and closed 16 times, left 470 MB. Fewer areas would
+/// keep less, too, but have the threads wait for each other: opening six such files at once
+/// took twice as long. No bug, so this one stays.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn give_back_after_closing(cx: &gpui_kit::App) {
+    use gpui_kit::AppContext as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    /// Until what the document used is free, and others closed with it are gone, too.
+    const LATER: Duration = Duration::from_secs(1);
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    if WAITING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let executor = cx.background_executor().clone();
+    cx.background_spawn(async move {
+        executor.timer(LATER).await;
+        WAITING.store(false, Ordering::Relaxed);
+        // SAFETY: it takes a number, and may be called at any time, on any thread.
+        unsafe { libc::malloc_trim(0) };
+    })
+    .detach();
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn give_back_after_closing(_: &gpui_kit::App) {}
+
 /// GNOME loads libcanberra-gtk-module into every GTK process. When a WebView's GTK window
 /// is destroyed, the module reads X11 properties of that window to play a sound after the
 /// window is gone, and GDK aborts on the BadWindow error. Turn GTK's event sounds off for

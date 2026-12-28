@@ -97,6 +97,7 @@ impl DocumentView {
             if let Some(watch) = this.watch {
                 disk_watch::unwatch(watch, cx);
             }
+            crate::linux::give_back_after_closing(cx);
         }));
         pings
     }
