@@ -105,6 +105,10 @@ sudo ln -s "/Applications/Neu Edit.app/Contents/MacOS/neuedit" /usr/local/bin/ne
 
 削除するときは、Applications の Neu Edit をゴミ箱に入れます。リンクを作った場合は `/usr/local/bin/neuedit` も消してください。設定は `~/.config/neuedit` にあります。
 
+#### Finder から開くとき
+
+macOS のバージョンや、ほかに入っているアプリによっては、Markdown や一部の設定ファイルで、Finder の「このアプリケーションで開く」に Neu Edit が出ないことがあります。その場合は、Neu Edit の「開く…」（`⌘O`）かターミナルから開いてください。
+
 ## ビルド
 
 [Rust](https://rustup.rs) が必要です（合った版は自動で入ります）。macOS では、ほかに Command Line Tools（`xcode-select --install`）だけが要ります。Ubuntu 22.04 と 24.04 では、次のライブラリも入れてください。

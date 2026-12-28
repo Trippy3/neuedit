@@ -28,8 +28,11 @@ is no terminal to give back, and the desktop keeps the messages in its journal.
 terminal. Nothing puts it on the `PATH`; whoever wants that makes a link,
 as [README.md](../README.md) says.
 
-`Info.plist` offers Neu Edit for text files as an alternative (`LSHandlerRank`), so it does
-not become the default for any.
+`Info.plist` offers Neu Edit for text in general and for pictures, and names no single kind of
+text: macOS prefers the app that names a kind most exactly, also as an alternative
+(`LSHandlerRank`). It declares no type for Markdown and settings files either, as macOS would
+then forget which app someone chose for them. Finder therefore offers Neu Edit for such a file
+only where macOS knows it as text. `tools/default_apps.py` checks both on a Mac.
 
 The app is signed ad hoc, which macOS on Apple silicon needs to run it at all. That does not
 say who made it. The disk image is not signed. Its background is drawn on Linux and kept as

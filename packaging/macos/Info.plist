@@ -39,12 +39,12 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Apache License 2.0</string>
-	<!-- Offered for these files, and the default for none. macOS prefers the app that names a kind
-	     of file most exactly, also one that is only an `Alternate`: so all text goes by its general
-	     type, and no other app loses a kind of file to this one. Files that macOS has no type for,
-	     such as .conf, and before macOS 26 also .md, are offered only once another app declares one.
-	     Not declared here: macOS would then forget which app someone chose for them.
-	     tools/default_apps.py asks macOS. -->
+	<!-- macOS prefers the app that names a kind of file most exactly, and `Alternate` does not
+	     prevent that: so all text goes by its general type. Which app opens a file is up to macOS;
+	     tools/default_apps.py asks it, before and after it knows this app.
+	     Files that macOS has no type for, such as .conf, and before macOS 26 also .md, are offered
+	     only once another app declares one. Not declared here: macOS would then forget which app
+	     someone chose for them. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

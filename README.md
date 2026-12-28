@@ -122,6 +122,12 @@ does, do the same as the first time.
 To remove it, move Neu Edit from Applications to the Trash, and delete
 `/usr/local/bin/neuedit` if you made the link. Settings are in `~/.config/neuedit`.
 
+#### Opening files from Finder
+
+Depending on the version of macOS and the other apps installed, "Open With" in Finder may not
+list Neu Edit for Markdown and some settings files. Open them with `⌘O` in Neu Edit or from
+a terminal.
+
 ## Build
 
 You need [Rust](https://rustup.rs) (the right version is installed by itself). On macOS, add
