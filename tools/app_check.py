@@ -448,9 +448,10 @@ class Check:
         first = shows("red")
         self.tell('keystroke "e" using command down')
         time.sleep(1)
-        for key in ("key code 125", "key code 123 using command down", "key code 117"):  # down, to the left end, delete
+        # To the empty last line, however the first one is wrapped; up to that letter; delete.
+        for key in (*["key code 125"] * 8, "key code 126", "key code 117"):
             self.tell(key)
-            time.sleep(0.3)
+            time.sleep(0.2)
         self.tell('keystroke "e" using command down')
         self.told("its source shows before it is saved, and the file is left alone",
                   first and shows("blue") and path.read_text() == text, first)
