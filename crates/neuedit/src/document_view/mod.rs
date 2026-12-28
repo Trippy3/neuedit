@@ -28,6 +28,7 @@ mod save;
 mod scroll;
 mod spot;
 mod status;
+mod svg;
 mod typography;
 
 pub use carry::{Carried, NewPage};
@@ -174,6 +175,8 @@ pub struct DocumentView {
     width: Pixels,
     /// For a picture, which has no text: `opened` holds none, and is never saved.
     pictured: Option<pictured::Pictured>,
+    /// For an SVG: what its page (`webview`) shows.
+    drawing: Option<svg::Drawing>,
     /// The pictures in rendered Markdown.
     shelf: Option<Entity<Shelf>>,
     webview: Option<Entity<WebView>>,
@@ -244,6 +247,7 @@ impl DocumentView {
                         Err(error) => this.opened = Err(format!("WebView を作れません: {error:#}")),
                     }
                 }
+                FileKind::Svg => this.open_svg(window, cx),
                 FileKind::Picture => this.show_picture(None, window, cx),
                 FileKind::Text => {
                     this.ensure_editor(window, cx);
@@ -296,6 +300,7 @@ impl DocumentView {
             selection_status: Default::default(),
             edits: 0,
             pictured: None,
+            drawing: None,
             shelf: None,
             webview: None,
             width: px(0.),
@@ -599,6 +604,11 @@ impl DocumentView {
                     self.set_text_view(Some(text_view), cx);
                     self.shown_text_changed(cx);
                 }
+                if self.kind == FileKind::Svg
+                    && let Some(text) = self.current_text(cx)
+                {
+                    self.draw_svg_of(&text);
+                }
                 self.refresh_webview(cx);
                 self.focus_handle.focus(window, cx);
             }
@@ -616,7 +626,10 @@ impl DocumentView {
         let visible = self.active && self.mode == Mode::View && !self.covered;
         let reload = visible && std::mem::take(&mut self.html_stale);
         let loads = self.page_loads();
-        if reload && let Some(webview) = &self.webview {
+        if reload && self.kind == FileKind::Svg {
+            // One that is not there yet is told once it is.
+            self.html_stale = !self.redraw_svg(cx);
+        } else if reload && let Some(webview) = &self.webview {
             // Reloading, unlike loading the URL again, keeps the scroll position.
             if let Err(error) = webview.read(cx).raw().reload() {
                 eprintln!("failed to reload the page: {error}");

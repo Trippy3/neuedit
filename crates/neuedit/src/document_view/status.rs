@@ -89,7 +89,9 @@ impl DocumentView {
                             opened.format.line_ending,
                         ));
                     }
-                    if let Some(counts) = self.counts {
+                    if self.kind == FileKind::Svg {
+                        items.extend(self.svg_status());
+                    } else if let Some(counts) = self.counts {
                         items.push(status::counts_label(counts));
                     }
                 }

@@ -11,6 +11,7 @@ pub mod notice;
 pub mod raster;
 pub mod shelf;
 mod svg;
+pub mod written;
 
 use std::cmp::Ordering;
 use std::fmt;

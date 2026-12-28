@@ -127,7 +127,7 @@ impl PictureView {
 }
 
 /// As the menus of the system write it.
-fn fit_name() -> &'static str {
+pub fn fit_name() -> &'static str {
     if cfg!(target_os = "macos") {
         "ウインドウに合わせる"
     } else {

@@ -7,6 +7,7 @@ that means before 1.0.
 ## Unreleased
 
 - PNG, JPEG, WebP and GIF pictures open in tabs. They can be zoomed with `Ctrl` (`⌘` on macOS) and the wheel, `+`, `-`, `0` to fit the window and `1` for their own size, and are shown anew when their file changes. Buttons over the picture do the same with the mouse, and go when the pointer rests. Animated GIF and WebP pictures play; of one too large for that, the first frame is shown, and the status line says so. Neu Edit never writes to pictures
+- SVG files open as the picture, drawn as a browser draws them, and zoom like the other pictures. `Ctrl+E` (`⌘E` on macOS) switches to their source. The picture shows what is in the editor, saved or not. With a mistake in the source, the picture before stays, and the status line tells the line. Scripts in an SVG do not run, and no file or address it names is loaded
 - Pictures in Markdown are shown anew when their files change, and once a missing or broken one is mended. Why one is not shown stands in its place, and in the status line. Closing a document frees the memory of its pictures. Those out of sight are freed, too, once all open pictures take more than 256 MB; it is no limit for the whole app
 - Reduced memory retained on Linux after repeatedly opening and closing large Markdown files
 - On Linux, a menu at the right end of the tab bar has every command, with its shortcut, and tells the version. `F10` opens it, unless an input method is converting text

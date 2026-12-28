@@ -74,7 +74,8 @@ impl Syntax {
     pub fn from_path(path: &Path) -> Option<Self> {
         match FileKind::from_path(path) {
             FileKind::Markdown => return Some(Syntax::Markdown),
-            FileKind::Html => return Some(Syntax::Html),
+            // Tags and attributes look the same.
+            FileKind::Html | FileKind::Svg => return Some(Syntax::Html),
             FileKind::Picture | FileKind::Text => {}
         }
         let name = path.file_name()?.to_str()?.to_ascii_lowercase();

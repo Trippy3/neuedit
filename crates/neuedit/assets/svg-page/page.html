@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>SVG</title>
+<style nonce="NONCE">
+:root {
+  color-scheme: light dark;
+  --room: #eee8d5; --dim: #5f747b; --bar: #fdf6e3; --ink: #073642; --line: #dcd4bc; --over: #eee8d5;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --room: #073642; --dim: #839496; --bar: #002b36; --ink: #fdf6e3; --line: #103a44; --over: #073642; }
+}
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--room); }
+body { font: 14px sans-serif; color: var(--ink); user-select: none; -webkit-user-select: none; }
+#room { position: absolute; inset: 0; overflow: hidden; }
+#room.moves { cursor: grab; }
+#room.held { cursor: grabbing; }
+/* Diagrams are mostly drawn for paper: squares behind thin lines would hide them. */
+#picture { position: absolute; background: #fff; }
+#picture img { display: block; width: 100%; height: 100%; -webkit-user-drag: none; pointer-events: none; }
+#message { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--dim); }
+#bar {
+  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; align-items: center;
+  padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); box-shadow: 0 2px 6px #0003;
+}
+#bar button { display: grid; place-content: center; min-width: 28px; height: 24px; padding: 0 5px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; }
+#bar button:hover, #bar button.on { background: var(--over); }
+#bar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#bar output { width: 52px; text-align: center; }
+#bar i { width: 1px; height: 16px; background: var(--line); }
+#room.held + #bar { visibility: hidden; }
+[hidden] { display: none !important; }
+</style>
+<div id="room"><div id="picture" hidden></div><div id="message" hidden></div></div>
+<div id="bar" hidden>
+  <button id="smaller" tabindex="-1"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35M8 11h6"/></svg></button>
+  <output id="zoom"></output>
+  <button id="larger" tabindex="-1"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35M11 8v6M8 11h6"/></svg></button>
+  <i></i>
+  <button id="own" tabindex="-1">1:1</button>
+  <button id="fit" tabindex="-1"><svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+</div>
+<script nonce="NONCE">
+SCRIPT
+svgPage.start(START);
+</script>

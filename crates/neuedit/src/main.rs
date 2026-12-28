@@ -24,6 +24,7 @@ mod page_spot;
 mod picture;
 mod picture_view;
 mod prompt;
+mod svg_page;
 mod syntax_colors;
 mod theme;
 mod timing;
