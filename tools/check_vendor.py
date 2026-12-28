@@ -22,7 +22,7 @@ PUBLISHED = f"https://static.crates.io/crates/{NAME}/{NAME}-{VERSION}.crate"
 VENDORED = ROOT / "vendor" / NAME
 CHANGED = {
     "src/gpui_platform_linux.rs", "src/fast/mod.rs", "src/fast/xim.rs", "src/linux/x11/client.rs",
-    "src/linux/x11/window.rs", "src/linux/x11/xim_handler.rs",
+    "src/linux/x11/clipboard.rs", "src/linux/x11/window.rs", "src/linux/x11/xim_handler.rs",
 }
 ADDED = {"src/fast/input_order.rs", "src/fast/left_composition.rs", "src/fast/xim_order.rs"}
 

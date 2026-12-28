@@ -40,6 +40,17 @@ xlib.XGetImage.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes
 xlib.XGetPixel.restype = ctypes.c_ulong
 xlib.XGetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
 xlib.XDestroyImage.argtypes = [ctypes.c_void_p]
+xlib.XCreateSimpleWindow.restype = ctypes.c_ulong
+xlib.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+                                     ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_ulong]
+xlib.XDestroyWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+xlib.XConvertSelection.argtypes = [ctypes.c_void_p] + [ctypes.c_ulong] * 5
+xlib.XCheckTypedWindowEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_void_p]
+xlib.XGetWindowProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long,
+                                    ctypes.c_int, ctypes.c_ulong] + [ctypes.c_void_p] * 5
+xlib.XGetAtomName.restype = ctypes.c_void_p
+xlib.XGetAtomName.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+xlib.XFree.argtypes = [ctypes.c_void_p]
 
 # Xlib's default error handler exits the process; a window that went away mid-check
 # (e.g. reading its pixels) should fail that check instead.
@@ -1104,11 +1115,67 @@ def staying(d, work):
     return results
 
 
+class SelectionEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p), ("requestor", ctypes.c_ulong), ("selection", ctypes.c_ulong),
+                ("target", ctypes.c_ulong), ("property", ctypes.c_ulong), ("time", ctypes.c_ulong)]
+
+
+def clipboard(d, target):
+    """What another program gets that asks for the clipboard as `target`: the names of the
+    formats for TARGETS, else bytes. None if it is refused."""
+    atom = lambda name: xlib.XInternAtom(d, name.encode(), 0)
+    win = xlib.XCreateSimpleWindow(d, xlib.XDefaultRootWindow(d), 0, 0, 1, 1, 0, 0, 0)
+    event = (ctypes.c_long * 24)()
+    kind, size, count, left, data = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+    try:
+        xlib.XConvertSelection(d, atom("CLIPBOARD"), atom(target), atom("NE_SMOKE"), win, 0)
+        xlib.XFlush(d)
+        if not wait_for(lambda: xlib.XCheckTypedWindowEvent(d, win, 31, event), 2.0):  # SelectionNotify
+            return None
+        if not SelectionEvent.from_buffer(event).property:
+            return None
+        xlib.XGetWindowProperty(d, win, atom("NE_SMOKE"), 0, 1 << 16, 0, 0, *map(
+            ctypes.byref, (kind, size, count, left, data)))
+        if size.value == 8:
+            return ctypes.string_at(data, count.value)
+        names = []
+        for one in (ctypes.c_ulong * count.value).from_address(data.value):
+            name = xlib.XGetAtomName(d, one)
+            names.append(ctypes.string_at(name).decode())
+            xlib.XFree(name)
+        return names
+    finally:
+        if data.value:
+            xlib.XFree(data)
+        xlib.XDestroyWindow(d, win)
+
+
+def copying_for_others(d, work):
+    """Copied text comes in every format that Neu Edit offers it in: browsers do not take the
+    one that most editors do."""
+    text = "日本語 and text\n\tindented\n"
+    document = work / "copied.txt"
+    document.write_text(text)
+    app = App(d, document)
+    app.keys("Control_L", "a")
+    app.keys("Control_L", "c")
+    wait_for(lambda: clipboard(d, "TARGETS"))
+    offered = clipboard(d, "TARGETS") or []
+    results = [check("copied text is offered as UTF-8 text", {"UTF8_STRING", "text/plain;charset=utf-8"} <= set(offered), offered)]
+    for name in offered:
+        if name not in ("TARGETS", "SAVE_TARGETS"):
+            got = clipboard(d, name)
+            results.append(check(f"copied text comes as {name}", got == text.encode(), repr(got)))
+    app.stop()
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
-        copying_code, folder_pane, giving_the_terminal_back, syntax_colors,
+        copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
         colors_by_size, quitting, staying)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")

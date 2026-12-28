@@ -9,6 +9,7 @@ that means before 1.0.
 - Improved the safety of displaying local images and SVGs in Markdown
 - Added size and rendering limits for images in Markdown, including animated GIF and WebP
 - Limited individual local files loaded by HTML pages to 256 MB
+- On Linux, text copied in Neu Edit can be pasted into web browsers
 
 ## 0.3.1 - 2026-12-28
 
