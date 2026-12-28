@@ -6,6 +6,8 @@ that means before 1.0.
 
 ## Unreleased
 
+## 0.3.2 - 2026-12-28
+
 - Improved the safety of displaying local images and SVGs in Markdown
 - Added size and rendering limits for images in Markdown, including animated GIF and WebP
 - Limited individual local files loaded by HTML pages to 256 MB
