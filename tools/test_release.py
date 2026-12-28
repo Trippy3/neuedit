@@ -314,6 +314,46 @@ class Drafts(unittest.TestCase):
         release.publish("v0.1.0")
         self.assertEqual((self.draft["tag_name"], self.draft["draft"]), ("v0.1.0", False))
 
+    def sign(self, tag, spoil=None):
+        """`sign_apt` with a package and files that are made up; `spoil` changes the draft meanwhile."""
+        def upload(_, paths):
+            files = [{"name": path.name, "digest": f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"}
+                     for path in paths]
+            kept = [file for file in self.draft["assets"] if file["name"] not in release.apt_index.FILES]
+            self.releases[1] = {**self.draft, "assets": kept + files, **(spoil or {})}
+
+        def write(deb, version, folder):
+            for name in release.apt_index.FILES:
+                (folder / name).write_text(f"{name} of {version}")
+            return [folder / name for name in release.apt_index.FILES]
+
+        with (mock.patch.object(release, "fetch_draft", lambda tag, folder: folder / "deb"),
+              mock.patch.object(release, "upload", upload), mock.patch.object(release.apt_index, "write", write)):
+            return release.sign_apt(tag)
+
+    def test_the_index_is_added_and_may_be_made_again(self):
+        for _ in range(2):
+            self.sign("v0.1.0")
+            self.assertEqual([file["name"] for file in self.draft["assets"]], ["SHA256SUMS", "InRelease", "Packages"])
+        self.assertTrue(self.draft["draft"])
+
+    def test_an_index_is_only_for_a_draft_in_order(self):
+        with self.assertRaisesRegex(SystemExit, "candidate"):
+            self.sign("v0.1.0-rc.1")
+        for spoil in [{"tag_name": "untagged-1"}, {"assets": []}]:
+            kept = self.draft
+            with self.subTest(spoil), self.assertRaises(SystemExit):
+                self.sign("v0.1.0", spoil=spoil)
+            self.releases[1] = kept
+
+    def test_once_there_is_a_key_nothing_is_published_without_an_index(self):
+        with mock.patch.object(release.apt_index, "KEY", Path(__file__)):
+            with self.assertRaisesRegex(SystemExit, "sign-apt"):
+                release.publish("v0.1.0")
+            self.sign("v0.1.0")
+            release.publish("v0.1.0")
+        self.assertFalse(self.draft["draft"])
+
     def test_what_is_not_published(self):
         for what, change in {
             "a candidate's draft": {"prerelease": True},

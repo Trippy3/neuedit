@@ -19,6 +19,7 @@ on:
       - tools/try-dmg.sh
       - tools/licenses.py
       - tools/release.py
+      - tools/apt_index.py
       - LICENSE
       - NOTICE
       - THIRD_PARTY.md
@@ -57,7 +58,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Rules for versions
-        run: python3 -I tools/test_release.py
+        run: |
+          python3 -I tools/test_release.py
+          python3 -I tools/test_apt_index.py
       # For a tag, a run by hand and the pull request that prepares a release: all of them.
       - name: The versions of macOS to try
         id: systems

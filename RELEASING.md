@@ -53,10 +53,19 @@ Publish a candidate only for others to try.
 2. Open a pull request that sets the version to `0.2.0` and turns **Unreleased** into `## 0.2.0 - 2027-01-31`, with a new, empty **Unreleased** above it. It changes nothing else. As the version changes, GitHub tries this pull request on every version of macOS (the list is in `tools/release.py`), and other changes on one: wait for the macOS workflow too, which `main` does not ask for. Without a candidate, run all of `tools/smoke-parallel.sh` and `tools/ime/run.sh` first, unless that was done and nothing they test has changed.
 3. Merge it and wait for CI. Tag that commit, by its hash: `git tag v0.2.0 HASH && git push origin v0.2.0`. After a candidate, look once more first, `git diff --stat v0.2.0-rc.1 HASH`: only `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` may be there.
 4. Install the package from the draft over the one before, start it, open and save a file. Check the files by `SHA256SUMS` and `gh attestation verify`, and read the draft's text against the README. The disk image needs a Mac again only if something in it has changed that matters there since it was tried.
-5. Write a few lines in Japanese to a file and put them at the top of the draft's text: `python3 -I tools/release.py introduce v0.2.0 FILE`. Then publish it: `python3 -I tools/release.py publish v0.2.0`. Do not edit the draft in another way. GitHub can replace its tag by `untagged-...` then, and would publish it so; these two name the tag with each change, and look at it before and after.
+5. Write a few lines in Japanese to a file and put them at the top of the draft's text: `python3 -I tools/release.py introduce v0.2.0 FILE`. Once there is a key for apt (below), sign the index: `python3 -I tools/release.py sign-apt v0.2.0`. Then publish it: `python3 -I tools/release.py publish v0.2.0`. Do not edit the draft in another way. GitHub can replace its tag by `untagged-...` then, and would publish it so; these two name the tag with each change, and look at it before and after.
 
 Once published, neither files nor tags are replaced. What is wrong is fixed in the next
 version.
+
+## The index for apt
+
+There is no key yet, so nothing of this is offered to users, and releases go without it.
+
+apt can install Neu Edit from the releases themselves: `releases/latest/download/` is the repository, and holds `InRelease` and `Packages` beside the package. `sign-apt` fetches the package from the draft, checks it by `SHA256SUMS` and its attestation, describes it in `Packages`, signs that, and adds both files to the draft. It takes a `gh` that knows `gh attestation`, and may be run again until the draft is published. From the first key on, `publish` refuses a version without the two files: apt looks into the newest one alone.
+
+- The key signs what runs as root on the computers of users. Its secret half stays with the maintainer, not on GitHub, and never in this repository. The public half is `packaging/linux/neuedit-archive-keyring.gpg`.
+- `python3 -I tools/try_apt.py` tries installing, updating and what has to be refused, in containers and with a key that is thrown away.
 
 ## What the workflow makes sure of
 

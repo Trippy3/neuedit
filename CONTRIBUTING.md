@@ -21,6 +21,7 @@ them lightly; language servers, completion and the like are out of scope.
    cargo build -p neuedit --no-default-features --locked
    python3 tools/check_vendor.py
    python3 -I tools/test_release.py
+   python3 -I tools/test_apt_index.py
    python3 -I tools/licenses.py target/licenses
    tools/ime/unit.sh
    cargo deny check    # cargo install cargo-deny
@@ -67,6 +68,7 @@ These are not run in CI. Build with `cargo build --release` first, and choose by
 | `tools/smoke-parallel.sh WORKDIR [GROUP...]` | Opening, saving, tabs, prompts, HTML, in about a minute. Works in new folders inside `WORKDIR`, on hidden displays. Needs `xvfb`, `python3-gi` and `fluxbox` (or another window manager, named in `NE_TEST_WM`) |
 | `python3 -I tools/smoke.py WORKDIR [GROUP...]` | The same, one after another on your own display. Takes the keyboard for about 5 minutes |
 | `tools/ime/run.sh` | Japanese input, in a private X server ([tools/ime/README.md](tools/ime/README.md)) |
+| `python3 -I tools/try_apt.py [IMAGE...]` | Installing and updating with apt, in containers. Needs `docker` |
 | `tools/prompts/run.sh` | Prompts opened again and again under OpenGL |
 | `tools/try-macos.sh [FILE...]` | On a Mac: builds the app and opens it, beside a real one ([docs/macos.md](docs/macos.md)) |
 
