@@ -1444,11 +1444,11 @@ def many_pictures(d, work):
             if index == 0:  # the note is between the last picture and the first
                 app.keys("Control_L", "Tab")
         seen += wait_for(lambda: app.pixel(300, 420) == 0x100000 * (index + 1))
-    time.sleep(0.5)
+    settled = wait_for(lambda: taken() - before < 450)
     all_open = taken()
     results.append(check("each of many large pictures is shown when its tab is selected", seen == 9, seen))
     # 8 would take over 500 MB. What the hidden display draws with counts too.
-    results.append(check("together they stay within a limit", all_open - before < 450, f"{before} -> {all_open} MB"))
+    results.append(check("together they stay within a limit", settled, f"{before} -> {all_open} MB"))
     for _ in names:
         app.keys("Control_L", "w")
     left = wait_for(lambda: app.title_has(title("note.txt")))
@@ -1549,11 +1549,10 @@ def many_pictures_in_markdown(d, work):
     again = wait_for(lambda: app.pixel(300, 300) == colors[0])
     results.append(check("of many large pictures in a text, those looked at are shown", first and last and again,
                          f"{first} {last} {again}"))
-    time.sleep(1.0)
+    # 256 MB, and what the hidden display draws with. Those just passed go within 2 seconds.
+    settled = wait_for(lambda: taken() - before < 420)
     shown = taken()
-    # 256 MB, and what the hidden display draws with: 3 near the screen, 64 MB of others.
-    results.append(check("those in a text stay within the limit together", shown - before < 500,
-                         f"{before} -> {shown} MB"))
+    results.append(check("those in a text stay within the limit together", settled, f"{before} -> {shown} MB"))
     app.keys("Control_L", "w")
     left = wait_for(lambda: app.title_has(title("note-too.txt")))
     results.append(check("a closed text lets go of its pictures", left and wait_for(lambda: taken() - before < 60),
