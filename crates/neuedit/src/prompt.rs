@@ -12,7 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::theme;
+use crate::{assets, theme};
 
 actions!(prompt, [SelectNextAnswer, SelectPreviousAnswer]);
 
@@ -20,6 +20,8 @@ actions!(prompt, [SelectNextAnswer, SelectPreviousAnswer]);
 /// moves keyboard focus), so it moves the selection like the arrow keys, and focus never
 /// leaves the prompt for the window behind it.
 const CONTEXT: &str = "NePrompt";
+/// The size of the app's icon beside what is told about the app.
+const ICON: Pixels = px(64.);
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -30,7 +32,7 @@ pub fn init(cx: &mut App) {
 }
 
 fn build(
-    _level: PromptLevel,
+    level: PromptLevel,
     message: &str,
     detail: Option<&str>,
     actions: &[PromptButton],
@@ -44,6 +46,7 @@ fn build(
         selected: default_index(actions),
         actions: actions.to_vec(),
         focus: cx.focus_handle(),
+        about_app: matches!(level, PromptLevel::Info),
     });
     handle.with_view(view, window, cx)
 }
@@ -55,6 +58,8 @@ struct Prompt {
     /// The button Enter presses.
     selected: usize,
     focus: FocusHandle,
+    /// It asks nothing and tells about Neu Edit itself, so the app's icon is shown.
+    about_app: bool,
 }
 
 /// The `Ok` button, or the cancel button if there is none.
@@ -192,6 +197,23 @@ impl Render for Prompt {
             .rev()
             .map(|index| self.answer(index, cx))
             .collect();
+        let text = v_flex()
+            .min_w_0()
+            .gap_3()
+            .child(
+                div()
+                    .text_base()
+                    .font_weight(FontWeight::BOLD)
+                    .child(self.message.clone()),
+            )
+            .when_some(self.detail.clone(), |this, detail| {
+                this.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(detail),
+                )
+            });
         let card = v_flex()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
@@ -208,19 +230,13 @@ impl Render for Prompt {
             .bg(cx.theme().popover)
             .text_color(cx.theme().popover_foreground)
             .shadow_lg()
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::BOLD)
-                    .child(self.message.clone()),
-            )
-            .when_some(self.detail.clone(), |this, detail| {
-                this.child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(detail),
-                )
+            .map(|this| {
+                if self.about_app {
+                    let icon = img(assets::ICON).size(ICON).flex_none();
+                    this.child(h_flex().gap_4().items_center().child(icon).child(text))
+                } else {
+                    this.child(text)
+                }
             })
             .child(h_flex().mt_2().justify_end().gap_2().children(answers));
         div()

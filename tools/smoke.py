@@ -1229,6 +1229,8 @@ def app_menu(d, work):
     results.append(check("a click elsewhere closes it", saved(app) == b"wzA=1\n", text.read_bytes()))
 
     press(app, "F10", "Up", "Up", "Return")
+    ground = lambda: any(0x41325D in app.row(y) for y in range(200, app.size()[1] - 200, 8))
+    results.append(check("it has the app's icon", wait_for(ground, 3.0)))
     app.keys("q")
     press(app, "F10", "Return")
     app.keys("v")
