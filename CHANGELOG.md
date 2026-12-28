@@ -6,6 +6,8 @@ that means before 1.0.
 
 ## Unreleased
 
+- Code blocks in Markdown have colors by more names of their language, in the view and in the source: `Python` and `JSON` as well as `python` and `json`, and `shell`, `zsh`, `jsx`, `jsonl`, `python3`, `golang` and `patch`
+
 ## 0.3.2 - 2026-12-28
 
 - Improved the safety of displaying local images and SVGs in Markdown
