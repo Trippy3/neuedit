@@ -6,15 +6,17 @@ that means before 1.0.
 
 ## Unreleased
 
-- PNG, JPEG, WebP and GIF pictures open in tabs. They can be zoomed with `Ctrl` (`⌘` on macOS) and the wheel, `+`, `-`, `0` to fit the window and `1` for their own size, and are shown anew when their file changes. Buttons over the picture do the same with the mouse, and go when the pointer rests. Animated GIF and WebP pictures play; of one too large for that, the first frame is shown, and the status line says so. Neu Edit never writes to pictures
-- SVG files open as the picture, drawn as a browser draws them, and zoom like the other pictures. `Ctrl+E` (`⌘E` on macOS) switches to their source. The picture shows what is in the editor, saved or not. With a mistake in the source, the picture before stays, and the status line tells the line. Scripts in an SVG do not run, and no file or address it names is loaded
-- Neu Edit is offered for pictures and SVGs by the file manager on Linux and by Finder, without becoming their default
-- Pictures in Markdown are shown anew when their files change, and once a missing or broken one is mended. Why one is not shown stands in its place, and in the status line. Closing a document frees the memory of its pictures. Those out of sight are freed, too, once all open pictures take more than 256 MB; it is no limit for the whole app
+- Open PNG, JPEG, WebP and GIF images in tabs. Zoom with `Ctrl` (`⌘` on macOS) and the mouse wheel, `+` or `-`; `0` fits the image to the window and `1` shows it at its actual size. The same controls appear over the image when the mouse moves. Neu Edit never modifies these files
+- Play animated GIF and WebP images. If an animation is too large, only the first frame is shown, and the status line says so
+- View and edit SVG files. `Ctrl+E` (`⌘E` on macOS) switches between the image and its source, and the image includes unsaved changes. If the source has an error, the last valid image stays and the status line shows the line number. Scripts in an SVG do not run, and external files are not loaded
+- Reload images when their files change, including images embedded in Markdown. An image that cannot be shown is replaced by the reason
+- Release the memory used by images when their document is closed, and unload images that are out of view when all of them together exceed 256 MB
 - Reduced memory retained on Linux after repeatedly opening and closing large Markdown files
-- On Linux, a menu at the right end of the tab bar has every command, with its shortcut, and tells the version. `F10` opens it, unless an input method is converting text
-- On Linux, `Ctrl+Q` quits, after asking about the unsaved edits of every window. If one of them is to stay, nothing closes
-- Code blocks in Markdown have colors by more names of their language, in the view and in the source: `Python` and `JSON` as well as `python` and `json`, and `shell`, `zsh`, `jsx`, `jsonl`, `python3`, `golang` and `patch`
-- On Linux, the other version of the D-Bus library, which accessibility and other parts use, is updated to one with the fix for [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724), too
+- Offer Neu Edit as an app for images and SVGs in Finder and Linux file managers, without making it the default
+- Add an application menu on Linux with every command, its shortcut and the version. `F10` opens it, except while an input method is composing text
+- Add `Ctrl+Q` on Linux to quit after asking about unsaved changes in every window
+- Recognize more language names in Markdown code blocks for syntax highlighting: `Python` and `JSON` as well as `python` and `json`, and `shell`, `zsh`, `jsx`, `jsonl`, `python3`, `golang` and `patch`
+- Complete the fix for [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724) on Linux by updating zbus 5, which accessibility and other parts use, to 5.19.1
 
 ## 0.3.2 - 2026-12-28
 
