@@ -4,13 +4,10 @@
 targets = ["x86_64-unknown-linux-gnu"]
 
 [advisories]
-# An advisory that is ignored below still fails for a version that has a compatible fix.
+# None is ignored. One that has to be needs a reason and a date, and fails all the same once a
+# compatible fix is out.
 patched = "deny"
-ignore = [
-    # zbus 6 is updated to the fixed 6.9.0; zbus 5 has no fix. Remove this when Cargo.lock has no
-    # zbus 5 left, or when a fixed 5.x is out. If the date comes first, look again before moving it.
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5 has no fixed release; accesskit_unix, atspi and ashpd 0.13 (through gpui-base) still need it", expiry = "2027-01-31" },
-]
+ignore = []
 
 [licenses]
 allow = [
