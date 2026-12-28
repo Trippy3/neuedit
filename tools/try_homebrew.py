@@ -42,6 +42,7 @@ PLANNED = [
     "another version is not adopted", "the app is then as it was", "the same version is adopted",
     "the command starts the adopted one",
     *STOPS,
+    "after a stopped removal, trusting the cask again is enough",
     "the unsaved edit is still there, and can be saved",
     "a program of the same name does not stop the update",
     "the update says that it worked", "pkgconf was looked at in it", "the new version is there",
@@ -62,6 +63,8 @@ class Trial:
         self.env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_INSTALL_CLEANUP="1",
                         HOMEBREW_NO_AUTOREMOVE="1", HOMEBREW_NO_ANALYTICS="1", HOMEBREW_NO_ENV_HINTS="1",
                         HOMEBREW_NO_COLOR="1", HOMEBREW_NO_EMOJI="1")
+        # With this, Homebrew writes its errors for GitHub and not as a user sees them.
+        self.env.pop("GITHUB_ACTIONS", None)
         self.prefix = Path(self.brew("--prefix")[1].strip())
         self.link = self.prefix / "bin/neuedit"
         self.cask = Path(self.brew("--repository")[1].strip()) / "Library/Taps/trippy3/homebrew-tap/Casks/neuedit.rb"
@@ -97,13 +100,17 @@ class Trial:
     def recorded(self) -> str:
         return self.brew("list", "--cask", "--versions", "neuedit")[1].strip()
 
+    def kept_versions(self) -> list[str]:
+        """What Homebrew has on the disk about it. Unlike `recorded`, this needs no trust."""
+        return sorted(path.name for path in (self.prefix / "Caskroom/neuedit").glob("[0-9]*"))
+
     def state(self) -> dict[str, object]:
         """What stopping must leave alone."""
         signed = subprocess.run(["codesign", "-dvvv", APP], capture_output=True, text=True).stderr
         return {
             "version": installed(), "signature": re.findall("^CDHash=.*", signed, re.M),
             "link": os.readlink(self.link) if self.link.is_symlink() else None,
-            "recorded": self.recorded(), "settings": settings(),
+            "recorded": self.kept_versions(), "settings": settings(),
             "processes": sorted(subprocess.run(["pgrep", "-x", "neuedit"], capture_output=True, text=True).stdout.split()),
         }
 
@@ -184,6 +191,17 @@ def make_pkgconf_old(trial: Trial) -> None:
     receipts[0].write_text(json.dumps(receipt))
 
 
+def trust_again(trial: Trial) -> None:
+    """Homebrew forgets that a single cask is trusted even if removing it was stopped
+    (`cmd/uninstall.rb` of 7.0.22), and then refuses to update it. It has to say what to do."""
+    code, said = trial.brew("upgrade", "--cask", "--dry-run", "neuedit")
+    told = code == 0 or f"brew trust --cask {CASK}" in said
+    trial.must("trust", "--cask", CASK)
+    again, more = trial.brew("upgrade", "--cask", "--dry-run", "neuedit")
+    trial.told("after a stopped removal, trusting the cask again is enough", told and again == 0 and NEW in more,
+               f"exit {code}\n{said}\nexit {again}\n{more}")
+
+
 def while_it_runs(trial: Trial, work: Path) -> None:
     update, remove = ("upgrade", "--cask", "neuedit"), ("uninstall", "--cask", "neuedit")
     app = app_check.Check(APP, None)
@@ -197,6 +215,7 @@ def while_it_runs(trial: Trial, work: Path) -> None:
         raise RuntimeError(f"no unsaved edit: {app.titles()}")
     trial.stops("update with unsaved edits", *update)
     trial.stops("removal with unsaved edits", *remove)
+    trust_again(trial)
     unsaved = document.read_text() == "a = 1\n" and any("•" in title for title in app.titles())
     app.open()
     app.comes_forward()
@@ -211,12 +230,12 @@ def while_it_runs(trial: Trial, work: Path) -> None:
     if not app.quit():
         raise RuntimeError("it did not end")
 
-    by_command = subprocess.Popen([trial.link, "--foreground", document], env=app.env, stdin=subprocess.DEVNULL)
-    if not app_check.wait_for(app.titles):
-        raise RuntimeError("the command opened no window")
+    started = subprocess.run([trial.link, document], env=app.env, stdin=subprocess.DEVNULL, timeout=60)
+    if started.returncode or not app_check.wait_for(app.titles):
+        raise RuntimeError(f"the command opened no window: exit {started.returncode}")
     trial.stops("update when started by the command", *update)
-    app.quit()
-    by_command.wait(30)
+    if not app.quit():
+        raise RuntimeError("the one started by the command did not end")
 
     # A program of another user: which one it is cannot be seen.
     other = work / "other/neuedit"
