@@ -6,9 +6,14 @@
     python3 -I tools/release.py notes v0.1.0              what the release says
     python3 -I tools/release.py older v0.1.0 FOLDER       fetches the package it has to update, if any
     python3 -I tools/release.py systems [BASE]            the versions of macOS to try, as JSON
+    python3 -I tools/release.py introduce v0.1.0 FILE     puts FILE at the top of the draft's text
+    python3 -I tools/release.py publish v0.1.0            publishes the draft, if it is still in order
 
 Every version of macOS is tried before a release: without BASE, and when the version in
 Cargo.toml is another than in the commit BASE. Any other change is tried on EVERYDAY alone.
+
+The last two are for a maintainer, with a `gh` that is logged in. Drafts are changed by them
+alone: GitHub can give a draft another tag, `untagged-...`, when something else in it is edited.
 
 A version is X.Y.Z, or X.Y.Z-rc.N for a candidate. Nothing else is released.
 """
@@ -22,6 +27,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+REPOSITORY = "repos/Trippy3/neuedit"
+# Between what is written by hand and what `notes` made.
+RULE = "\n---\n\n"
 NUMBER = r"(0|[1-9][0-9]*)"
 # The versions of macOS, and what GitHub calls its Macs with them.
 SYSTEMS = {"15": "macos-15", "26": "macos-26", "27": "xcode-27"}
@@ -196,6 +204,65 @@ def check(version):
     changes((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), version)
 
 
+def github(path, change=None):
+    """Asks GitHub, or changes what is there."""
+    options = [] if change is None else ["--method", "PATCH", "--input", "-"]
+    answer = subprocess.run(["gh", "api", f"{REPOSITORY}/{path}", *options], stdout=subprocess.PIPE, check=True,
+                            text=True, input=None if change is None else json.dumps(change))
+    return json.loads(answer.stdout)
+
+
+def find_draft(version):
+    """The draft, by its title: its tag may be the very thing that is wrong."""
+    title = f"Neu Edit {version}"
+    found = [release for release in github("releases?per_page=100") if release["draft"] and release["name"] == title]
+    if len(found) != 1:
+        raise SystemExit(f"wanted one draft called {title!r}, got {len(found)}")
+    return found[0]
+
+
+def files_of(release):
+    return sorted((file["name"], file["digest"]) for file in release["assets"])
+
+
+def change_release(before, tag, **change):
+    """Changes the release, always with its tag. Fails unless it then has that tag, the change
+    and the same files."""
+    github(f"releases/{before['id']}", {"tag_name": tag, **change})
+    after = github(f"releases/{before['id']}")
+    wanted = {"tag_name": tag, **change}
+    wrong = [f"{name} is {after[name]!r}" for name in wanted if after[name] != wanted[name]]
+    if files_of(after) != files_of(before):
+        wrong.append("the files are others")
+    if wrong:
+        raise SystemExit(f"release {before['id']} is not as it should be: {'; '.join(wrong)}")
+    return after
+
+
+def introduce(tag, text):
+    """Puts `text` above what `notes` made, in place of what was put there before."""
+    text = text.strip()
+    if not text or RULE in f"\n{text}\n\n":
+        raise SystemExit("the text is empty, or has a line '---' of its own")
+    draft = find_draft(from_tag(tag))
+    # GitHub may give the lines back with the ends of Windows.
+    made = draft["body"].replace("\r\n", "\n").split(RULE)[-1].strip()
+    return change_release(draft, tag, body=f"{text}\n{RULE}{made}")
+
+
+def publish(tag):
+    """Publishes the draft. It cannot be taken back, so whatever is not in order ends this before."""
+    version = from_tag(tag)
+    draft = find_draft(version)
+    if draft["tag_name"] != tag:
+        raise SystemExit(f"the draft's tag is {draft['tag_name']!r}, not {tag!r}: `introduce` puts it right")
+    if draft["prerelease"] != is_candidate(version):
+        raise SystemExit("only a candidate is a prerelease")
+    # Without the tag, GitHub would make one, of whatever `main` is by now.
+    github(f"git/ref/tags/{tag}")
+    return change_release(draft, tag, draft=False)
+
+
 def main(arguments):
     match arguments:
         case ["deb-version", version]:
@@ -210,6 +277,10 @@ def main(arguments):
         case ["systems"] | ["systems", _]:
             before = output("git", "show", f"{arguments[1]}:Cargo.toml") if arguments[1:] else None
             print(json.dumps(systems((ROOT / "Cargo.toml").read_text(encoding="utf-8"), before)))
+        case ["introduce", tag, file]:
+            print("still a draft:", introduce(tag, Path(file).read_text(encoding="utf-8"))["html_url"])
+        case ["publish", tag]:
+            print("published:", publish(tag)["html_url"])
         case _:
             raise SystemExit(__doc__)
 
