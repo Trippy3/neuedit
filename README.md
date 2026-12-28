@@ -54,9 +54,27 @@ If you have built Neu Edit yourself before, `~/.cargo/bin/neuedit` is usually fo
 
 ### macOS
 
+With [Homebrew](https://brew.sh), which also sets up the `neuedit` command:
+
+```bash
+brew install trippy3/tap/neuedit
+```
+
+The first start has to be [allowed](#allowing-it-to-start). To update, run
+`brew upgrade --cask neuedit`, and to remove it, `brew uninstall --cask neuedit`. Quit Neu
+Edit before either: while it runs, they stop, and the app stays as it was. If Homebrew then
+says that the cask is not trusted, run `brew trust --cask trippy3/tap/neuedit`.
+
+If you installed Neu Edit from the disk image, Homebrew can take it over: update it to the
+newest version, quit it, and run `brew install --cask --adopt trippy3/tap/neuedit`.
+
+#### From the disk image
+
 Download `NeuEdit-<version>-macos-arm64.dmg` from
 [Releases](https://github.com/Trippy3/neuedit/releases), open it, and drag Neu Edit to
 Applications.
+
+#### Allowing it to start
 
 Neu Edit is not notarized by Apple, so macOS warns you the first time. To allow it:
 
@@ -64,12 +82,14 @@ Neu Edit is not notarized by Apple, so macOS warns you the first time. To allow 
 2. In System Settings, open Privacy & Security, scroll down, and click Open Anyway.
 3. The warning comes back. Click Open Anyway or Open.
 
-Before you open it, the [GitHub CLI](https://cli.github.com) can tell whether GitHub Actions
+Before you open the disk image, the [GitHub CLI](https://cli.github.com) can tell whether GitHub Actions
 built the file:
 
 ```bash
 gh attestation verify NeuEdit-<version>-macos-arm64.dmg --repo Trippy3/neuedit
 ```
+
+#### The command, updates and removal, after the disk image
 
 To use `neuedit` in a terminal too, make a link. Finder and the Dock do not need it.
 

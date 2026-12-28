@@ -48,7 +48,21 @@ sudo apt remove neuedit
 
 ### macOS
 
+[Homebrew](https://brew.sh/ja) を使っている場合は、次のコマンドで入ります。`neuedit` コマンドも使えるようになります。
+
+```bash
+brew install trippy3/tap/neuedit
+```
+
+最初に開くときは、下の「起動の許可」が必要です。更新は `brew upgrade --cask neuedit`、削除は `brew uninstall --cask neuedit` で、どちらも Neu Edit を終了してから実行します。起動中は途中で止まり、アプリは元のまま残ります。その後に「信頼されていない」と断られたら、`brew trust --cask trippy3/tap/neuedit` を実行してください。
+
+すでに DMG で入れてある場合は、Neu Edit を終了し、`brew install --cask --adopt trippy3/tap/neuedit` で引き継げます。最新版に更新してから実行してください。
+
+#### DMG から入れる
+
 [Releases](https://github.com/Trippy3/neuedit/releases) から `NeuEdit-<バージョン>-macos-arm64.dmg` をダウンロードして開き、Neu Edit を Applications へドラッグしてください。
+
+#### 起動の許可
 
 Neu Edit は Apple の公証を受けていないため、最初に開くときに警告が出ます。次の手順で許可してください。
 
@@ -56,11 +70,13 @@ Neu Edit は Apple の公証を受けていないため、最初に開くとき�
 2. システム設定の「プライバシーとセキュリティ」を開き、下のほうにある「このまま開く」を押します
 3. もう一度警告が出るので、「このまま開く」か「開く」を押します
 
-開く前に、GitHub Actions で作られたファイルかどうかを [GitHub CLI](https://cli.github.com) で確かめられます。
+DMG を開く前に、GitHub Actions で作られたファイルかどうかを [GitHub CLI](https://cli.github.com) で確かめられます。
 
 ```bash
 gh attestation verify NeuEdit-<バージョン>-macos-arm64.dmg --repo Trippy3/neuedit
 ```
+
+#### DMG で入れた場合の設定、更新、削除
 
 ターミナルでも `neuedit` を使うときは、リンクを作ってください。Finder や Dock から開くだけなら不要です。
 

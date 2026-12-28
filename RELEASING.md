@@ -58,6 +58,15 @@ Publish a candidate only for others to try.
 Once published, neither files nor tags are replaced. What is wrong is fixed in the next
 version.
 
+### 3. Homebrew
+
+The [tap](https://github.com/Trippy3/homebrew-tap) looks for a new version every 6 hours and opens a pull request for it. To have it at once:
+
+1. `gh workflow run update.yml -R Trippy3/homebrew-tap`
+2. In the pull request, only the version and the hash of `Casks/neuedit.rb` may have changed. Click **Approve workflows to run**, wait for the checks on macOS 15, 26 and 27, and merge it.
+
+If the workflow fails, do the same by hand in a clone of the tap: on a new branch, `python3 -I tools/update_cask.py` checks the disk image and writes the version and the hash. Commit that and open a pull request. Until it is merged, Homebrew goes on installing the version before. GitHub turns the schedule off after 60 days without activity: `gh workflow enable update.yml -R Trippy3/homebrew-tap`.
+
 ## What the workflow makes sure of
 
 - The tag is `vX.Y.Z` or `vX.Y.Z-rc.N`, fits the version in `Cargo.toml`, and the changelog has something for it.
