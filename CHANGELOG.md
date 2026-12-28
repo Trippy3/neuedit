@@ -10,6 +10,7 @@ that means before 1.0.
 - SVG files open as the picture, drawn as a browser draws them, and zoom like the other pictures. `Ctrl+E` (`⌘E` on macOS) switches to their source. The picture shows what is in the editor, saved or not. With a mistake in the source, the picture before stays, and the status line tells the line. Scripts in an SVG do not run, and no file or address it names is loaded
 - Neu Edit is offered for pictures and SVGs by the file manager on Linux and by Finder, without becoming their default
 - Pictures in Markdown are shown anew when their files change, and once a missing or broken one is mended. Why one is not shown stands in its place, and in the status line. Closing a document frees the memory of its pictures. Those out of sight are freed, too, once all open pictures take more than 256 MB; it is no limit for the whole app
+- Fixed Neu Edit becoming the default app on macOS for some files, such as TOML and INI, and on some Macs Markdown, JSON and YAML. Unless you chose Neu Edit for them, they open in another app again after the update, and Finder still offers Neu Edit
 - Reduced memory retained on Linux after repeatedly opening and closing large Markdown files
 - On Linux, a menu at the right end of the tab bar has every command, with its shortcut, and tells the version. `F10` opens it, unless an input method is converting text
 - On Linux, `Ctrl+Q` quits, after asking about the unsaved edits of every window. If one of them is to stay, nothing closes

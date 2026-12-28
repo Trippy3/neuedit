@@ -76,7 +76,7 @@ def main() -> None:
         info["CFBundleIdentifier"] += ".dev"
         info["CFBundleExecutable"] = info["CFBundleIconFile"] = "neuedit-dev"
         if not offered:
-            del info["CFBundleDocumentTypes"]
+            del info["CFBundleDocumentTypes"], info["UTImportedTypeDeclarations"]
 
     app = ROOT / f"target/app/{info['CFBundleName']}.app"
     shutil.rmtree(app, ignore_errors=True)

@@ -69,6 +69,7 @@ These are not run in CI. Build with `cargo build --release` first, and choose by
 | `tools/ime/run.sh` | Japanese input, in a private X server ([tools/ime/README.md](tools/ime/README.md)) |
 | `tools/prompts/run.sh` | Prompts opened again and again under OpenGL |
 | `tools/try-macos.sh [FILE...]` | On a Mac: builds the app and opens it, beside a real one ([docs/macos.md](docs/macos.md)) |
+| `tools/default_apps.py` | On a Mac: whether Finder offers the app for files, without making it the default for any |
 | `tools/try-files.sh` | On a Mac: the same with pictures and SVGs, offered by Finder, and what to look at |
 
 ## The vendored crate
