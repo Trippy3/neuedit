@@ -54,9 +54,43 @@ If you have built Neu Edit yourself before, `~/.cargo/bin/neuedit` is usually fo
 
 ### macOS
 
+#### With Homebrew
+
+```bash
+brew install trippy3/tap/neuedit
+```
+
+[Homebrew](https://brew.sh) installs the app and the `neuedit` command.
+
+| To | Run |
+|---|---|
+| Update | `brew upgrade --cask neuedit` |
+| Remove | `brew uninstall --cask neuedit` |
+
+Quit Neu Edit before either. While it runs, they stop, and the app stays as it was. If
+Homebrew then says that the cask is not trusted, run `brew trust --cask trippy3/tap/neuedit`.
+
+The first start has to be [allowed](#allowing-it-to-start). macOS may ask for that again
+after an update.
+
+Homebrew can take over a Neu Edit that you installed from the disk image, if it is the same
+version as the one Homebrew offers. Just after a release, that may still be the version
+before. Quit Neu Edit, then run:
+
+```bash
+brew install --cask --adopt trippy3/tap/neuedit
+```
+
+If you once made a link to `neuedit` yourself, that one may be found first. `which -a neuedit`
+shows them all; delete the link if you do not need it.
+
+#### From the disk image
+
 Download `NeuEdit-<version>-macos-arm64.dmg` from
 [Releases](https://github.com/Trippy3/neuedit/releases), open it, and drag Neu Edit to
 Applications.
+
+#### Allowing it to start
 
 Neu Edit is not notarized by Apple, so macOS warns you the first time. To allow it:
 
@@ -64,12 +98,14 @@ Neu Edit is not notarized by Apple, so macOS warns you the first time. To allow 
 2. In System Settings, open Privacy & Security, scroll down, and click Open Anyway.
 3. The warning comes back. Click Open Anyway or Open.
 
-Before you open it, the [GitHub CLI](https://cli.github.com) can tell whether GitHub Actions
+Before you open the disk image, the [GitHub CLI](https://cli.github.com) can tell whether GitHub Actions
 built the file:
 
 ```bash
 gh attestation verify NeuEdit-<version>-macos-arm64.dmg --repo Trippy3/neuedit
 ```
+
+#### The command, updates and removal, after the disk image
 
 To use `neuedit` in a terminal too, make a link. Finder and the Dock do not need it.
 
