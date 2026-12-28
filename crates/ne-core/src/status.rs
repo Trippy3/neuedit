@@ -5,6 +5,7 @@ use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::document::{Format, LineEnding};
+use crate::picture::Size;
 
 /// How much text a document holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +131,34 @@ pub fn format_label(format: Format) -> String {
     format!("{encoding}・{line_breaks}")
 }
 
+/// Pixels across and down, as `1920 × 1080`.
+pub fn size_label(size: Size) -> String {
+    format!("{} × {}", size.width, size.height)
+}
+
+/// How large a picture is shown, against its own size.
+pub fn zoom_label(zoom: f64) -> String {
+    let percent = zoom * 100.0;
+    if percent < 10.0 {
+        format!("{percent:.1}%")
+    } else {
+        format!("{percent:.0}%")
+    }
+}
+
+/// How long a file is.
+pub fn bytes_label(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    let bytes_in = |unit: f64| bytes as f64 / unit;
+    if bytes < 1024 {
+        format!("{bytes} バイト")
+    } else if bytes_in(KB) < 999.5 {
+        format!("{:.0} KB", bytes_in(KB))
+    } else {
+        format!("{:.1} MB", bytes_in(KB * KB))
+    }
+}
+
 /// "12 行、5 列", from a line and column counted from 1.
 pub fn position_label(line: usize, column: usize) -> String {
     format!("{line} 行、{column} 列")
@@ -148,6 +177,7 @@ pub fn path_label(path: &Path, home: Option<&Path>) -> String {
 mod tests {
     use super::*;
     use crate::document::{Format, LineEnding};
+    use crate::picture::Size;
     use std::path::Path;
 
     #[test]
@@ -306,6 +336,31 @@ mod tests {
     #[test]
     fn the_cursor_reads_as_line_and_column() {
         assert_eq!(position_label(12, 5), "12 行、5 列");
+    }
+
+    #[test]
+    fn a_picture_reads_as_its_size_zoom_and_length() {
+        let size = Size {
+            width: 1920,
+            height: 1080,
+        };
+        assert_eq!(size_label(size), "1920 × 1080");
+        for (zoom, label) in [
+            (1.0, "100%"),
+            (0.625, "62%"),
+            (0.04, "4.0%"),
+            (32.0, "3200%"),
+        ] {
+            assert_eq!(zoom_label(zoom), label);
+        }
+        for (bytes, label) in [
+            (900, "900 バイト"),
+            (850 * 1024, "850 KB"),
+            (1023 * 1024, "1.0 MB"),
+            (1_258_291, "1.2 MB"),
+        ] {
+            assert_eq!(bytes_label(bytes), label);
+        }
     }
 
     #[test]

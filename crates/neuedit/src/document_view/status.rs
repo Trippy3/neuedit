@@ -44,6 +44,10 @@ impl DocumentView {
 
     pub fn status_line(&self, cx: &App) -> StatusLine {
         let path = self.shown_path();
+        if let Some(pictured) = &self.pictured {
+            let items = pictured.view.read(cx).status();
+            return StatusLine { path, items };
+        }
         let mut items = Vec::new();
         if let Ok(opened) = &self.opened {
             match (self.mode, &self.editor) {

@@ -6,6 +6,7 @@ that means before 1.0.
 
 ## Unreleased
 
+- PNG, JPEG, WebP and GIF pictures open in tabs. They can be zoomed with `Ctrl` (`⌘` on macOS) and the wheel, `+`, `-`, `0` to fit the window and `1` for their own size, and are shown anew when their file changes. Neu Edit never writes to them. Of a GIF, the first picture is shown
 - On Linux, a menu at the right end of the tab bar has every command, with its shortcut, and tells the version. `F10` opens it, unless an input method is converting text
 - On Linux, `Ctrl+Q` quits, after asking about the unsaved edits of every window. If one of them is to stay, nothing closes
 - Code blocks in Markdown have colors by more names of their language, in the view and in the source: `Python` and `JSON` as well as `python` and `json`, and `shell`, `zsh`, `jsx`, `jsonl`, `python3`, `golang` and `patch`

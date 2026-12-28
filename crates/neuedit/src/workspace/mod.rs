@@ -331,6 +331,7 @@ impl Workspace {
                     label,
                     document.shown_path(),
                     document.disk_status(),
+                    document.disk_note(),
                     cx,
                 ))
                 .children(hint.map(|hint| {

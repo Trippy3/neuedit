@@ -1,5 +1,20 @@
-//! Workarounds for Linux-only bugs fixed upstream but not yet released.
-//! Remove each once the release that carries its fix is in use.
+//! What only Linux needs. Most are workarounds for bugs fixed upstream but not yet released:
+//! remove each once the release that carries its fix is in use.
+
+/// Have memory of 1 MB and more given back to the system as soon as it is freed. Left to
+/// itself, glibc raises this limit to 32 MB as such pieces come and go, and keeps the parts of
+/// closed pictures: over 400 MB after eight large ones. No bug, so this one stays.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn give_back_memory() {
+    const LEAST: libc::c_int = 1024 * 1024;
+    // SAFETY: it takes two numbers, and may be called at any time.
+    if unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, LEAST) } == 0 {
+        eprintln!("the memory of closed pictures may be kept: mallopt failed");
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn give_back_memory() {}
 
 /// GNOME loads libcanberra-gtk-module into every GTK process. When a WebView's GTK window
 /// is destroyed, the module reads X11 properties of that window to play a sound after the

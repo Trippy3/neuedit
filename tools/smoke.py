@@ -11,7 +11,7 @@ with XTest only while Neu Edit's window is the active one, so a focus mix-up sto
 the run instead of typing into another application. The app runs without an input
 method (XMODIFIERS=@im=none) so keys arrive as typed.
 """
-import ctypes, fcntl, json, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time
+import ctypes, fcntl, json, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time, zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1278,12 +1278,141 @@ def app_menu(d, work):
     return results
 
 
+def png(width, height, color, clear=False):
+    """A PNG: its left half in `color`, its right half in the opposite one, or clear."""
+    left = color.to_bytes(3, "big") + b"\xff"
+    right = b"\0" * 4 if clear else (0xFFFFFF - color).to_bytes(3, "big") + b"\xff"
+    row = b"\0" + left * (width // 2) + right * (width - width // 2)
+    chunk = lambda kind, data: (len(data).to_bytes(4, "big") + kind + data
+                                + zlib.crc32(kind + data).to_bytes(4, "big"))
+    header = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes([8, 6, 0, 0, 0])
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(row * height, 1)) + chunk(b"IEND", b""))
+
+
+def pictures(d, work):
+    """Pictures on their own: shown, zoomed, followed on disk, never written, and let go of."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    path = work / "picture.png"
+    left, right = (300, 420), (800, 420)
+    shows = lambda app, at, color: wait_for(lambda: app.pixel(*at) == color)
+
+    # Seen, and never written: a picture has no text that could be saved in its place.
+    first = png(2000, 1000, RED)
+    path.write_bytes(first)
+    app = App(d, path)
+    results.append(check("a picture is shown whole", shows(app, left, RED) and shows(app, right, 0x00FFFF)))
+    for keys in (("x",), ("Control_L", "v"), ("Control_L", "e"), ("y",), ("Control_L", "s")):
+        app.keys(*keys)
+    results.append(check("keys and saving leave its file alone",
+                         path.read_bytes() == first and app.title_has(title("picture.png"))))
+
+    # Its own size: the middle is in the window, and dragging it moves it.
+    app.keys("Control_L", "1")
+    app.drag(300, 400, app.origin()[0] + 900, app.origin()[1] + 400)
+    results.append(check("at its own size it is moved by dragging", shows(app, right, RED)))
+    app.keys("Control_L", "0")
+    results.append(check("Ctrl+0 fits it into the window again", shows(app, right, 0x00FFFF)))
+
+    # Another program writes it.
+    path.write_bytes(png(2000, 1000, BLUE))
+    results.append(check("a picture changed at the same path is shown", shows(app, left, BLUE)
+                         and not app.title_has("外部")))
+    path.write_bytes(png(2000, 1000, GREEN)[:200])
+    marked = wait_for(lambda: app.title_has("外部で変更"))
+    results.append(check("while it cannot be read, the one before stays, marked",
+                         marked and app.pixel(*left) == BLUE))
+    path.write_bytes(png(1000, 2000, GREEN))
+    results.append(check("a mended one is shown, and the mark goes", shows(app, (500, 420), GREEN)
+                         and wait_for(lambda: not app.title_has("外部"))))
+    path.unlink()
+    gone = wait_for(lambda: app.title_has("削除済み"))
+    app.keys("Control_L", "s")
+    time.sleep(0.5)
+    results.append(check("a deleted one stays on the screen, and saving does not make it again",
+                         gone and app.pixel(500, 420) == GREEN and not path.exists()))
+    path.write_bytes(first)
+    results.append(check("made again, it is shown", shows(app, left, RED)))
+    app.stop()
+
+    # Broken from the start, and mended.
+    path.write_bytes(first[:200])
+    app = App(d, path)
+    ground = app.pixel(*left)
+    path.write_bytes(first)
+    results.append(check("one that was broken when it was opened is shown once it is mended",
+                         ground != RED and shows(app, left, RED)))
+    app.stop()
+
+    # Named like a picture, but text.
+    path.write_text("version https://git-lfs.github.com/spec/v1\n")
+    app = App(d, path)
+    app.keys("z")
+    app.keys("Control_L", "s")
+    results.append(check("text named like a picture is edited as text",
+                         wait_for(lambda: path.read_text().startswith("zversion")), path.read_text()))
+    app.stop()
+
+    # In tabs: one that changes while it is hidden, and one that moves into a window.
+    other = work / "other.png"
+    path.write_bytes(first)
+    other.write_bytes(png(2000, 1000, GREEN))
+    app = App(d, path, other, title=title("other.png"))
+    shown = shows(app, left, GREEN)
+    path.write_bytes(png(2000, 1000, BLUE))
+    time.sleep(0.6)
+    app.keys("Control_L", "Tab")
+    results.append(check("one that changed while hidden is shown as it is now", shown and shows(app, left, BLUE)))
+    app.keys("Control_L", "Shift_L", "n")
+    moved = wait_for(lambda: find_window(title("other.png")) and find_window(title("picture.png")))
+    window = App.attach(d, None, find_window(title("picture.png")))
+    results.append(check("a picture moves into a window of its own", moved and shows(window, left, BLUE)))
+    app.stop()
+    results += many_pictures(d, work)
+    return results
+
+
+def many_pictures(d, work):
+    """Pictures take about 64 MB each here: not all may stay, and none once it is closed."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    note = work / "note.txt"
+    note.write_text("note\n")
+    names = [work / f"large{index}.png" for index in range(8)]
+    for index, name in enumerate(names):
+        name.write_bytes(png(4000, 3000, 0x100000 * (index + 1)))
+    app = App(d, note, title=title("note.txt"))
+    taken = lambda: int(re.search(r"RssAnon:\s+(\d+)", Path(f"/proc/{app.proc.pid}/status").read_text())[1]) // 1024
+    before = taken()
+    run_ne(*names)
+    seen = 0
+    for index in [7, 0, 1, 2, 3, 4, 5, 6, 7]:
+        if index != 7 or seen:
+            app.keys("Control_L", "Tab")
+            if index == 0:  # the note is between the last picture and the first
+                app.keys("Control_L", "Tab")
+        seen += wait_for(lambda: app.pixel(300, 420) == 0x100000 * (index + 1))
+    time.sleep(0.5)
+    all_open = taken()
+    results.append(check("each of many large pictures is shown when its tab is selected", seen == 9, seen))
+    # 8 would take over 500 MB. What the hidden display draws with counts too.
+    results.append(check("together they stay within a limit", all_open - before < 450, f"{before} -> {all_open} MB"))
+    for _ in names:
+        app.keys("Control_L", "w")
+    left = wait_for(lambda: app.title_has(title("note.txt")))
+    results.append(check("closed ones take no memory", left and wait_for(lambda: taken() - before < 60),
+                         f"{before} -> {all_open} -> {taken()} MB"))
+    app.stop()
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
-        code_block_colors, colors_by_size, quitting, staying, app_menu)}
+        code_block_colors, colors_by_size, quitting, staying, app_menu, pictures)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -2447,9 +2576,9 @@ def folder_pane(d, work):
     (root / ".git").mkdir()
     for name, text in {"docs/guide.md": "# guide\n", ".env": "A=1\n", "b.txt": "b\n", "page.html": COLOR_PAGE}.items():
         (root / name).write_text(text)
-    (root / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")
+    (root / "a.bin").write_bytes(b"\xff\xfe\x00\x01")
     (root / "docs" / "up").symlink_to(root)
-    # The rows: .git, docs, .env, a.png, b.txt, page.html
+    # The rows: .git, docs, .env, a.bin, b.txt, page.html
     app = App(d, root / "b.txt")
     beside = lambda: app.pixel(200, 600)
     document = beside()
@@ -2553,7 +2682,7 @@ def folder_pane(d, work):
         dialog.answer(root)
         app.click(*row(4))
         results.append(check("without a file, a folder can be chosen, and a file from it",
-                             asked and wait_for(lambda: find_window(title("a.png")) is None
+                             asked and wait_for(lambda: find_window(title("a.bin")) is None
                                                 and app.title_has("Neu Edit")), f"{window_titles()}"))
         app.click(*row(2))
         results.append(check("its file opens in the window that had none",

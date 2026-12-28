@@ -35,7 +35,8 @@ impl Format {
         }
     }
 
-    fn library(self) -> ImageFormat {
+    /// As the image library calls it.
+    pub fn library(self) -> ImageFormat {
         match self {
             Self::Png => ImageFormat::Png,
             Self::Jpeg => ImageFormat::Jpeg,

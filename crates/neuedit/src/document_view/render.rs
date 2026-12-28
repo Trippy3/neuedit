@@ -49,6 +49,10 @@ impl DocumentView {
                     .px(side)
                     .into_any_element()
             }
+            (_, FileKind::Picture) => match &self.pictured {
+                Some(pictured) => pictured.view.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
             (Mode::View, FileKind::Html) => match &self.webview {
                 Some(webview) if self.page_window.in_place() => {
                     div().size_full().child(webview.clone()).into_any_element()
@@ -104,6 +108,7 @@ pub fn name_label(
     name: String,
     path: String,
     disk: &DiskStatus,
+    note: Option<String>,
     cx: &App,
 ) -> Stateful<Div> {
     // A tab's own line is lower than the Japanese font is tall, and the text is clipped to
@@ -121,7 +126,7 @@ pub fn name_label(
         DiskStatus::Deleted => label.line_through().text_color(cx.theme().muted_foreground),
         DiskStatus::InSync | DiskStatus::Changed | DiskStatus::Unreadable(_) => label,
     };
-    let told: SharedString = match disk.note() {
+    let told: SharedString = match note {
         Some(note) => format!("{path}\n{note}").into(),
         None => path.into(),
     };
@@ -168,7 +173,11 @@ impl Render for DocumentView {
                 |this| this.on_action(cx.listener(Self::toggle_mode)),
             )
             .on_action(cx.listener(Self::toggle_theme))
-            .on_action(cx.listener(Self::save))
+            // Greyed out in the menu for a picture, which has nothing to save.
+            .when(self.kind != FileKind::Picture, |this| {
+                this.on_action(cx.listener(Self::save))
+            })
+            .map(|this| self.picture_actions(this, cx))
             .when(
                 self.mode == Mode::View && self.kind == FileKind::Markdown,
                 |this| this.on_key_down(cx.listener(Self::scroll_with_key)),

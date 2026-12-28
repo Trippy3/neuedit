@@ -22,7 +22,7 @@ use ne_core::{disk, told};
 
 /// Files and pictures over these are taken one at a time, whichever document they are in.
 const LARGE_FILE_BYTES: u64 = 8 * 1024 * 1024;
-const LARGE_PIXELS: u64 = 4_000_000;
+pub const LARGE_PIXELS: u64 = 4_000_000;
 
 /// The picture in the file `path`.
 pub fn file(path: PathBuf) -> ImageSource {
@@ -102,7 +102,7 @@ impl Asset for Loader {
 }
 
 /// Waits for the turn of a picture that takes much memory.
-async fn turn() -> MutexGuard<'static, ()> {
+pub async fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().await
 }
@@ -136,6 +136,6 @@ fn draw(bytes: &[u8], renderer: &SvgRenderer) -> anyhow::Result<Arc<RenderImage>
 }
 
 /// What `work` gives, or an error if a library panics over a broken picture.
-fn guarded<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+pub fn guarded<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(anyhow!("it cannot be drawn")))
 }
