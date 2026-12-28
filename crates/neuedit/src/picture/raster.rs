@@ -9,7 +9,7 @@ use image::codecs::gif::GifDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, Frame, ImageDecoder as _, ImageReader, Limits};
 
-use ne_core::picture::Size;
+use ne_core::picture::{Refusal, Size};
 
 /// The most that the frames of a moving picture take. One with more stands still.
 const MOST_FRAMES_BYTES: u64 = 256 * 1024 * 1024;
@@ -96,7 +96,7 @@ fn moving(bytes: &[u8], raster: Raster) -> anyhow::Result<Option<Vec<Frame>>> {
 fn frames<'a>(decoder: impl AnimationDecoder<'a>, raster: Raster) -> anyhow::Result<Vec<Frame>> {
     ensure!(
         raster.bytes() <= MOST_FRAME_BYTES,
-        "its frames are too large"
+        Refusal::TooLarge("its frames are too large".into())
     );
     let most = MOST_FRAMES_BYTES / raster.bytes().max(1);
     let mut frames = Vec::new();

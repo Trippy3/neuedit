@@ -14,7 +14,7 @@ use data_url::DataUrl;
 use usvg::roxmltree::{Document, Node, ParsingOptions};
 use usvg::{FontResolver, ImageHrefResolver, Options, Tree, fontdb};
 
-use ne_core::picture::MOST_BYTES;
+use ne_core::picture::{MOST_BYTES, Refusal};
 
 use super::{cost, expand, raster};
 
@@ -60,7 +60,7 @@ fn unpack(bytes: &[u8]) -> anyhow::Result<Cow<'_, [u8]>> {
         .context("unpacking it")?;
     ensure!(
         unpacked.len() as u64 <= MOST_BYTES,
-        "it is too large once unpacked"
+        Refusal::TooLarge("it is too large once unpacked".into())
     );
     // GPUI would unpack it once more.
     ensure!(!is_packed(&unpacked), "it is packed twice");

@@ -79,6 +79,11 @@ impl DocumentView {
                     if self.kind == FileKind::Markdown
                         && let Some(text_view) = &self.text_view
                     {
+                        items.extend(
+                            self.shelf
+                                .as_ref()
+                                .and_then(|shelf| shelf.read(cx).status()),
+                        );
                         items.extend(status::selection_label(
                             &text_view.read(cx).selected_text(),
                             opened.format.line_ending,

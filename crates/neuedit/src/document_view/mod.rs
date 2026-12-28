@@ -36,6 +36,7 @@ pub use outside::DiskStatus;
 pub use render::{TAB_DOT, name_label, tab_dot};
 
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
+use crate::picture::shelf::Shelf;
 use crate::syntax_colors::SyntaxColors;
 use crate::{html, linux, theme, timing};
 
@@ -173,6 +174,8 @@ pub struct DocumentView {
     width: Pixels,
     /// For a picture, which has no text: `opened` holds none, and is never saved.
     pictured: Option<pictured::Pictured>,
+    /// The pictures in rendered Markdown.
+    shelf: Option<Entity<Shelf>>,
     webview: Option<Entity<WebView>>,
     page_window: page_window::PageWindow,
     /// The window's X11 id, to give the keyboard back to when the page is hidden.
@@ -217,6 +220,7 @@ impl DocumentView {
                     let text_view =
                         cx.new(|cx| TextViewState::markdown(text.as_str(), cx).hit_testable(true));
                     this.set_text_view(Some(text_view), cx);
+                    this.show_pictures_of(cx.new(Shelf::new), cx);
                 }
                 FileKind::Html if !may_hold(kind, &this.identity) => {
                     let name = this
@@ -292,6 +296,7 @@ impl DocumentView {
             selection_status: Default::default(),
             edits: 0,
             pictured: None,
+            shelf: None,
             webview: None,
             width: px(0.),
             page_window: Default::default(),
@@ -348,7 +353,7 @@ impl DocumentView {
             self.spots.cancel();
         }
         self.refresh_webview(cx);
-        self.picture_on_screen(cx);
+        self.pictures_on_screen(cx);
         if active {
             self.focus(window, cx);
         }
@@ -592,6 +597,7 @@ impl DocumentView {
                     let text_view =
                         cx.new(|cx| TextViewState::markdown(text.as_str(), cx).hit_testable(true));
                     self.set_text_view(Some(text_view), cx);
+                    self.shown_text_changed(cx);
                 }
                 self.refresh_webview(cx);
                 self.focus_handle.focus(window, cx);

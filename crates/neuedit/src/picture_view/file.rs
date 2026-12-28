@@ -7,7 +7,7 @@ use ne_core::disk::{self, Stamp};
 use ne_core::picture::{self, MOST_BYTES, Refusal};
 
 use super::tiles::{self, Unpacked};
-use crate::picture::{LARGE_PIXELS, guarded, turn};
+use crate::picture::{LARGE_PIXELS, guarded, not_read, turn};
 
 /// A picture as its file holds it.
 pub struct Read {
@@ -49,7 +49,7 @@ async fn read(file: &Path, seen: Option<Stamp>) -> Found {
     let bytes = match disk::read_at_most(file, MOST_BYTES) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Found::Gone,
-        Err(error) => return Found::New(None, Err(refusal(&error))),
+        Err(error) => return Found::New(None, Err(not_read(&error))),
     };
     let stamp = Stamp::of(&bytes);
     if seen == Some(stamp) {
@@ -62,13 +62,6 @@ async fn read(file: &Path, seen: Option<Stamp>) -> Found {
         file_bytes,
     });
     Found::New(Some(stamp), read)
-}
-
-fn refusal(error: &io::Error) -> Refusal {
-    match error.kind() {
-        io::ErrorKind::InvalidData => Refusal::TooLarge(disk::why(error)),
-        _ => Refusal::Unreadable(disk::why(error)),
-    }
 }
 
 /// Large pictures take turns, together with those in Markdown.

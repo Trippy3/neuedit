@@ -19,9 +19,9 @@ use ne_core::document::{self, Decoded};
 use ne_core::outside::{self, Checked, Reaction};
 use ne_core::told;
 
-use super::pictured::next_ping;
 use super::{DocumentEvent, DocumentView, Opened, may_hold};
-use crate::{disk_watch, html};
+use crate::disk_watch::{self, next_ping};
+use crate::html;
 
 /// How many times dropping the edits reads a link that moves while it is read.
 const READ_TRIES: usize = 3;
@@ -335,6 +335,7 @@ impl DocumentView {
         if let Some(text_view) = &self.text_view {
             text_view.update(cx, |text_view, cx| text_view.set_text(&text, cx));
         }
+        self.shown_text_changed(cx);
         self.page_shows_disk(true, window, cx);
         cx.notify();
     }

@@ -1367,7 +1367,10 @@ def pictures(d, work):
     app.keys("Control_L", "Shift_L", "n")
     moved = wait_for(lambda: find_window(title("other.png")) and find_window(title("picture.png")))
     window = App.attach(d, None, find_window(title("picture.png")))
-    results.append(check("a picture moves into a window of its own", moved and shows(window, left, BLUE)))
+    here = moved and shows(window, left, BLUE)
+    path.write_bytes(first)
+    results.append(check("a picture moves into a window of its own, and is followed there",
+                         here and shows(window, left, RED)))
     app.stop()
     results += many_pictures(d, work)
     return results
@@ -1407,12 +1410,103 @@ def many_pictures(d, work):
     return results
 
 
+def pictures_in_markdown(d, work):
+    """Pictures in the text: they follow their files, and go when the document is closed."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    path, page = work / "in-text.png", work / "page.md"
+    page.write_text("![one](in-text.png)\n\ntext\n")
+    left, right = (300, 200), (800, 200)
+    shows = lambda app, at, color: wait_for(lambda: app.pixel(*at) == color)
+
+    # Not there when the document is opened, then made, changed, broken, mended.
+    app = App(d, page)
+    path.write_bytes(png(2000, 1000, RED))
+    results.append(check("a picture made after the text was opened is shown", shows(app, left, RED)
+                         and shows(app, right, 0x00FFFF)))
+    path.write_bytes(png(2000, 1000, BLUE))
+    results.append(check("a picture in the text that changed is shown anew", shows(app, left, BLUE)))
+    path.write_bytes(png(2000, 1000, GREEN)[:200])
+    time.sleep(1.0)
+    results.append(check("while it cannot be read, the one before stays in the text", app.pixel(*left) == BLUE))
+    replaced = work / "new.png"
+    replaced.write_bytes(png(2000, 2000, GREEN))
+    replaced.rename(path)
+    results.append(check("a mended one of another size takes its room", shows(app, left, GREEN)
+                         and shows(app, (300, 700), GREEN)))
+    path.unlink()
+    time.sleep(1.0)
+    results.append(check("a deleted one stays in the text", app.pixel(*left) == GREEN))
+    app.stop()
+
+    # Broken from the start, and changed while another tab is selected.
+    path.write_bytes(b"no picture")
+    note = work / "beside.txt"
+    note.write_text("note\n")
+    app = App(d, page)
+    ground = app.pixel(*left)
+    path.write_bytes(png(2000, 1000, RED))
+    results.append(check("one that was broken at first is shown in the text once it is mended",
+                         ground != RED and shows(app, left, RED)))
+    run_ne(note)
+    wait_for(lambda: app.title_has(title("beside.txt")))
+    path.write_bytes(png(2000, 1000, BLUE))
+    time.sleep(0.6)
+    app.keys("Control_L", "Tab")
+    results.append(check("one that changed while its tab was hidden is shown as it is now", shows(app, left, BLUE)))
+    app.keys("Control_L", "Shift_L", "n")
+    # The old window comes to show the tab that stays.
+    moved = wait_for(lambda: find_window(title("page.md")) and find_window(title("beside.txt")))
+    window = App.attach(d, None, find_window(title("page.md")))
+    path.write_bytes(png(2000, 1000, GREEN))
+    results.append(check("in a window of its own, the text still follows its pictures",
+                         moved and shows(window, left, GREEN)))
+    app.stop()
+    results += many_pictures_in_markdown(d, work)
+    return results
+
+
+def many_pictures_in_markdown(d, work):
+    """12 pictures of 46 MB each in one text: 550 MB together, and one or two are on the screen."""
+    results = []
+    title = lambda name: f"{name} — Neu Edit"
+    note, page = work / "note-too.txt", work / "many.md"
+    note.write_text("note\n")
+    colors = [0x140000 * (index + 1) for index in range(12)]
+    for index, color in enumerate(colors):
+        (work / f"in{index}.png").write_bytes(png(4000, 3000, color))
+    page.write_text("".join(f"![](in{index}.png)\n\n" for index in range(12)))
+    app = App(d, note, title=title("note-too.txt"))
+    taken = lambda: int(re.search(r"RssAnon:\s+(\d+)", Path(f"/proc/{app.proc.pid}/status").read_text())[1]) // 1024
+    before = taken()
+    run_ne(page)
+    first = wait_for(lambda: app.pixel(300, 300) == colors[0])
+    time.sleep(3.0)  # all are read once, for their sizes: the end moves until then
+    app.keys("End")
+    last = wait_for(lambda: app.pixel(300, 500) == colors[-1])
+    app.keys("Home")
+    again = wait_for(lambda: app.pixel(300, 300) == colors[0])
+    results.append(check("of many large pictures in a text, those looked at are shown", first and last and again,
+                         f"{first} {last} {again}"))
+    time.sleep(1.0)
+    shown = taken()
+    # 256 MB, and what the hidden display draws with: 3 near the screen, 64 MB of others.
+    results.append(check("those in a text stay within the limit together", shown - before < 500,
+                         f"{before} -> {shown} MB"))
+    app.keys("Control_L", "w")
+    left = wait_for(lambda: app.title_has(title("note-too.txt")))
+    results.append(check("a closed text lets go of its pictures", left and wait_for(lambda: taken() - before < 60),
+                         f"{before} -> {shown} -> {taken()} MB"))
+    app.stop()
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
-        code_block_colors, colors_by_size, quitting, staying, app_menu, pictures)}
+        code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, pictures_in_markdown)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return

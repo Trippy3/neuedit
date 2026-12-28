@@ -1,10 +1,10 @@
 //! A picture shown on its own: fitted into the window, zoomed and moved.
 //!
 //! The file is read by the document ([`file`]), which follows it on disk. This holds what
-//! was read, and lets go of it when it is closed or takes too much memory ([`memory`]).
+//! was read, and lets go of it when it is closed or takes too much memory
+//! ([`memory`]).
 
 mod file;
-mod memory;
 mod paint;
 mod tiles;
 
@@ -19,6 +19,8 @@ use ne_core::status;
 
 pub use file::{Checked, Found, Read, check, is_gone};
 use tiles::Unpacked;
+
+use crate::picture::memory;
 
 /// How far an arrow key and a line of the wheel go.
 const LINE: f32 = 40.;
@@ -39,7 +41,7 @@ pub struct PictureView {
     bounds: Bounds<Pixels>,
     scale: f32,
     drag: Option<Point<Pixels>>,
-    on_screen: bool,
+    shown_by: memory::ShownBy,
     looked_at: u64,
 }
 
@@ -68,14 +70,6 @@ impl PictureView {
         self.is_refused() && self.is_held()
     }
 
-    fn held(&self) -> memory::Held {
-        memory::Held {
-            bytes: self.picture.as_ref().map_or(0, |picture| picture.bytes),
-            on_screen: self.on_screen,
-            looked_at: self.looked_at,
-        }
-    }
-
     /// Free the picture's memory, the graphics card's too. It is read again when needed.
     fn let_go(&mut self, cx: &mut App) {
         let Some(picture) = self.picture.take() else {
@@ -86,9 +80,9 @@ impl PictureView {
         }
     }
 
-    pub fn set_on_screen(&mut self, on_screen: bool, cx: &mut Context<Self>) {
-        if self.on_screen != on_screen {
-            self.on_screen = on_screen;
+    /// The tab of `document`, which shows it, was selected or deselected.
+    pub fn set_on_screen(&mut self, document: EntityId, shows: bool, cx: &mut Context<Self>) {
+        if self.shown_by.set(document, shows) {
             self.looked_at = memory::now();
             self.drag = None;
             memory::make_room(cx);
@@ -261,6 +255,20 @@ impl PictureView {
             let view = cx.entity_id();
             cx.defer(move |cx| cx.notify(view));
         }
+    }
+}
+
+impl memory::Keeper for PictureView {
+    fn held(&self) -> Vec<memory::Held> {
+        vec![memory::Held {
+            bytes: self.picture.as_ref().map_or(0, |picture| picture.bytes),
+            on_screen: self.shown_by.is_some(),
+            looked_at: self.looked_at,
+        }]
+    }
+
+    fn let_go(&mut self, _: &[usize], cx: &mut App) {
+        self.let_go(cx);
     }
 }
 

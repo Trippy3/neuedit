@@ -3,8 +3,6 @@
 
 use std::path::PathBuf;
 
-use futures::StreamExt as _;
-use futures::channel::mpsc;
 use gpui_kit::*;
 use ne_core::disk::Stamp;
 use ne_core::kind::FileKind;
@@ -13,6 +11,8 @@ use ne_core::told;
 
 use super::{DiskStatus, DocumentView};
 use crate::actions::{OwnSize, ZoomIn, ZoomOut, ZoomToFit};
+use crate::disk_watch::next_ping;
+use crate::picture::shelf::Shelf;
 use crate::picture_view::{self, Checked, Found, PictureView};
 
 /// The picture of a document, and what is known of its file.
@@ -142,14 +142,32 @@ impl DocumentView {
         }
     }
 
+    /// Show the pictures in rendered Markdown from `shelf`.
+    pub(super) fn show_pictures_of(&mut self, shelf: Entity<Shelf>, cx: &mut Context<Self>) {
+        // The status line tells which of them cannot be shown.
+        let subscription = cx.observe(&shelf, |_, _, cx| cx.notify());
+        self.subscriptions.push(subscription);
+        self.shelf = Some(shelf);
+    }
+
+    /// The rendered Markdown shows another text.
+    pub(super) fn shown_text_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(shelf) = &self.shelf {
+            shelf.update(cx, |shelf, _| shelf.text_changed());
+        }
+    }
+
     /// The tab was selected or deselected.
-    pub(super) fn picture_on_screen(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pictures_on_screen(&mut self, cx: &mut Context<Self>) {
+        let (this, active) = (cx.entity_id(), self.active);
+        if let Some(shelf) = &self.shelf {
+            shelf.update(cx, |shelf, cx| shelf.set_on_screen(this, active, cx));
+        }
         let Some(pictured) = &self.pictured else {
             return;
         };
-        let active = self.active;
         let view = pictured.view.clone();
-        view.update(cx, |view, cx| view.set_on_screen(active, cx));
+        view.update(cx, |view, cx| view.set_on_screen(this, active, cx));
         if active {
             // It may have changed, or been let go of, while it was hidden.
             self.recheck_disk();
@@ -195,12 +213,4 @@ impl DocumentView {
         let view = self.pictured.as_ref()?.view.clone();
         Some(view.update(cx, work))
     }
-}
-
-/// Waits for a ping. Those that came meanwhile are answered by the same check. `false`:
-/// none will come.
-pub(super) async fn next_ping(pings: &mut mpsc::UnboundedReceiver<()>) -> bool {
-    let came = pings.next().await.is_some();
-    while pings.try_recv().is_ok() {}
-    came
 }

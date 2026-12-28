@@ -7,8 +7,8 @@
 //! - kept as they are: the paths, the file as read (text, format, stamp), the unsaved
 //!   mark, the disk status, the page's bytes (`html::PageBytes`) and the file the page
 //!   was made from, the mode;
-//! - moved whole: the Markdown view, which belongs to no window, with its scroll, and a
-//!   picture, with its place;
+//! - moved whole: the Markdown view, which belongs to no window, with its scroll and the
+//!   pictures in it, and a picture, with its place;
 //! - made again: the editor, holding the unsaved text, with its cursor and scroll (not
 //!   its undo history, which the editor keeps to itself); the WebView, from the page's
 //!   bytes, scrolled where it was. The WebView is made first ([`NewPage`]), before the
@@ -29,6 +29,7 @@ use super::pictured::Pictured;
 use super::{DiskStatus, DocumentView, Opened};
 use crate::html::{self, PageScroll};
 use crate::page_spot;
+use crate::picture::shelf::Shelf;
 
 /// A document's state, on its way to another window.
 pub struct Carried {
@@ -43,6 +44,7 @@ pub struct Carried {
     editor: Option<EditorPlace>,
     text_view: Option<Entity<TextViewState>>,
     pictured: Option<Pictured>,
+    shelf: Option<Entity<Shelf>>,
     page: Option<html::PageBytes>,
     preview_from: Option<PathBuf>,
     page_scroll: Option<PageScroll>,
@@ -180,6 +182,7 @@ impl DocumentView {
             editor,
             text_view: self.text_view.clone(),
             pictured: self.pictured.clone(),
+            shelf: self.shelf.clone(),
             page: self.page.clone(),
             preview_from: self.preview_from.clone(),
             page_scroll,
@@ -202,6 +205,7 @@ impl DocumentView {
             editor,
             text_view,
             pictured,
+            shelf,
             page,
             preview_from,
             page_scroll,
@@ -214,6 +218,9 @@ impl DocumentView {
         this.dirty = dirty;
         this.disk = disk;
         this.set_text_view(text_view, cx);
+        if let Some(shelf) = shelf {
+            this.show_pictures_of(shelf, cx);
+        }
         if let Some(place) = editor {
             this.make_editor(place.text, window, cx);
             if let Some(editor) = &this.editor {
