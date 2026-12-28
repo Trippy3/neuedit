@@ -14,9 +14,13 @@ cask "neuedit" do
   binary "#{appdir}/Neu Edit.app/Contents/MacOS/neuedit"
 
   # An app that runs is never replaced or removed: it may hold unsaved edits. The check is in
-  # the environment because Homebrew shows the arguments of a command that fails.
+  # the environment because Homebrew shows the arguments of a command that fails. Old versions
+  # of Homebrew (7.0.11) escape it for a shell once too often: then it begins with a backslash.
   uninstall_preflight_steps do
-    run "/bin/sh", args: ["-c", 'eval "$NEUEDIT_CHECK"'], print_stderr: false, env: {
+    run "/bin/sh", args: [
+      "-c",
+      'case $NEUEDIT_CHECK in \\\\*) eval "NEUEDIT_CHECK=$NEUEDIT_CHECK";; esac; eval "$NEUEDIT_CHECK"',
+    ], print_stderr: false, env: {
       "NEUEDIT_CHECK" => <<~'SH',
         # Ends with 0 only if it is certain that Neu Edit is not running, wherever it was started from:
         # macOS can run a downloaded app from a place of its own.

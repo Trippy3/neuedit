@@ -32,6 +32,7 @@ jobs:
       - name: Install, update and remove Neu Edit by Homebrew
         env:
           MORE: ${{ matrix.more }}
+          GITHUB_TOKEN: ${{ github.token }} # may only read this repository, which is public
         run: python3 -I tools/try_homebrew.py "$RUNNER_TEMP/logs" ${MORE:+"$MORE"}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

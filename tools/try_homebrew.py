@@ -52,7 +52,8 @@ PLANNED = [
     "the short command installs it", "only this cask is trusted",
     "brew style", "brew audit",
 ]
-WITH_OLD = "an old Homebrew updates the app too, and then fails for pkgconf"
+WITH_OLD = ["an old Homebrew stops for a running app too", "then nothing has changed",
+            "an old Homebrew updates the app too, and then fails for pkgconf"]
 
 
 class Trial:
@@ -65,6 +66,7 @@ class Trial:
                         HOMEBREW_NO_COLOR="1", HOMEBREW_NO_EMOJI="1")
         # With this, Homebrew writes its errors for GitHub and not as a user sees them.
         self.env.pop("GITHUB_ACTIONS", None)
+        self.token = self.env.pop("GITHUB_TOKEN", "")
         self.prefix = Path(self.brew("--prefix")[1].strip())
         self.link = self.prefix / "bin/neuedit"
         self.cask = Path(self.brew("--repository")[1].strip()) / "Library/Taps/trippy3/homebrew-tap/Casks/neuedit.rb"
@@ -75,11 +77,11 @@ class Trial:
             raise RuntimeError(f"not planned, or told twice: {name}")
         self.results[name] = bool(ok)
 
-    def brew(self, *args: str) -> tuple[int, str]:
+    def brew(self, *args: str, **more: str) -> tuple[int, str]:
         """Runs Homebrew. What it says is in a file of its own, never beside another's."""
         self.count += 1
         done = subprocess.run(["brew", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, env=self.env, timeout=PATIENCE)
+                              text=True, env=dict(self.env, **more), timeout=PATIENCE)
         name = re.sub(r"[^a-z0-9.]+", "-", " ".join(args).lower()).strip("-")
         (self.logs / f"{self.count:02}-{name}.log").write_text(f"$ brew {' '.join(args)}\n{done.stdout}\nexit {done.returncode}\n")
         return done.returncode, done.stdout
@@ -305,10 +307,11 @@ def everything(trial: Trial, work: Path) -> None:
     # These two are for developers of Homebrew, and switch its mode for them on.
     code, said = trial.brew("style", TAP)
     trial.told("brew style", code == 0, said)
-    code, said = trial.brew("audit", "--cask", "--online", CASK)
+    # It asks GitHub, which answers only so often to all of its machines together.
+    code, said = trial.brew("audit", "--cask", "--online", CASK, HOMEBREW_GITHUB_API_TOKEN=trial.token)
     trial.told("brew audit", code == 0, said)
     trial.must("developer", "off")
-    if WITH_OLD in trial.planned:
+    if WITH_OLD[0] in trial.planned:
         with_old_homebrew(trial)
 
 
@@ -324,8 +327,18 @@ def with_old_homebrew(trial: Trial) -> None:
     if OLD_HOMEBREW not in (version := trial.must("--version")):
         raise RuntimeError(f"not {OLD_HOMEBREW}: {version}")
     trial.offer(NEW)
+    app = app_check.Check(APP, None)
+    app.open(app.file("old.toml", "a = 1\n"))
+    app.needs_titles()
+    before = trial.state()
     code, said = trial.brew("upgrade", "--cask", "neuedit")
-    trial.told(WITH_OLD, code != 0 and "manifest_sha256" in said and installed() == NEW, f"exit {code}\n{said}")
+    # What it says is longer there: it shows the environment, too.
+    trial.told(WITH_OLD[0], code != 0 and f"output:\n{RUNNING}" in said, f"exit {code}\n{said}")
+    trial.told(WITH_OLD[1], trial.state() == before and bool(before["processes"]), f"{before} {trial.state()}")
+    if not app.quit():
+        raise RuntimeError("it did not end")
+    code, said = trial.brew("upgrade", "--cask", "neuedit")
+    trial.told(WITH_OLD[2], code != 0 and "manifest_sha256" in said and installed() == NEW, f"exit {code}\n{said}")
 
 
 def main() -> int:
@@ -337,7 +350,7 @@ def main() -> int:
     logs.mkdir(parents=True)
     work = Path(os.environ["RUNNER_TEMP"]) / "try-homebrew"
     work.mkdir()
-    trial = Trial(logs, PLANNED + ([WITH_OLD] if sys.argv[2:] else []))
+    trial = Trial(logs, PLANNED + (WITH_OLD if sys.argv[2:] else []))
     ended = False
     try:
         everything(trial, work)
