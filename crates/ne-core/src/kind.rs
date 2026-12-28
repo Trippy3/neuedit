@@ -38,17 +38,24 @@ pub fn is_text(head: &[u8], whole: bool) -> bool {
     }
 }
 
+/// Whether a file that starts with `head` is a picture, whatever its name. `whole`: there
+/// is nothing after it.
+///
+/// The marks of GIF and WebP are letters, so a text may start with one. Those pictures have
+/// zeros soon after (where the first frame is, how long the first part is), and a text none.
+pub fn is_picture(head: &[u8], whole: bool) -> bool {
+    Format::of(head).is_some() && (head.contains(&0) || !is_text(head, whole))
+}
+
 impl FileKind {
     /// The kind of the file `path`, which starts with `head`. `whole`: there is nothing
     /// after it.
     pub fn of(path: &Path, head: &[u8], whole: bool) -> Self {
-        if Format::of(head).is_some() {
-            return FileKind::Picture;
-        }
-        // A damaged one, or one about to be written. Text under such a name, as Git LFS
-        // leaves it in place of the picture, is read as text.
+        // A damaged one, or one being written, is known by its name. Text under such a name,
+        // as Git LFS leaves it in place of the picture, is read as text.
         let named = extension(path).is_some_and(|name| PICTURES.contains(&name.as_str()));
-        if named && (head.is_empty() || !is_text(head, whole)) {
+        let starts_so = head.is_empty() || Format::of(head).is_some();
+        if is_picture(head, whole) || named && (starts_so || !is_text(head, whole)) {
             return FileKind::Picture;
         }
         Self::from_path(path)
@@ -119,6 +126,27 @@ mod tests {
         assert_eq!(of("a.webp", b"\xe7\x94", false), FileKind::Text);
         assert_eq!(of("a.md", b"# PNG", true), FileKind::Markdown);
         assert_eq!(of("a.bin", b"\xff\xfe", true), FileKind::Text);
+    }
+
+    #[test]
+    fn a_text_that_starts_like_a_picture_is_a_text() {
+        let of = |name: &str, head: &[u8], whole| FileKind::of(Path::new(name), head, whole);
+        let gif = b"GIF89a is the header used by GIF files.\n";
+        let webp = "RIFF1234WEBP は WebP の先頭です。".as_bytes();
+        assert_eq!(of("note.md", gif, true), FileKind::Markdown);
+        assert_eq!(of("note.txt", b"GIF87a", true), FileKind::Text);
+        assert_eq!(of("note.md", webp, true), FileKind::Markdown);
+        assert_eq!(
+            of("note.md", &webp[..webp.len() - 1], false),
+            FileKind::Markdown
+        );
+        // Pictures by a wrong name are pictures still.
+        let small =
+            b"GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+        assert_eq!(of("note.md", small, true), FileKind::Picture);
+        assert_eq!(of("a", b"RIFF\x24\0\0\0WEBPVP8 ", true), FileKind::Picture);
+        // Cut off right after its mark, or about to be written.
+        assert_eq!(of("a.gif", b"GIF89a", true), FileKind::Picture);
     }
 
     #[test]

@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::disk::{self, OpenSize, classify};
-use crate::kind::is_text;
-use crate::picture::{self, Format, Refusal};
+use crate::kind::{is_picture, is_text};
+use crate::picture::{self, Refusal};
 
 /// Whether Neu Edit can open `path`: a file that is not too large and, by its first part,
 /// UTF-8 or a picture. It may still turn out not to be, further on.
@@ -16,7 +16,7 @@ pub fn can_open(path: &Path) -> bool {
     let Ok(head) = disk::read_head(path) else {
         return false;
     };
-    if Format::of(&head.bytes).is_some() {
+    if is_picture(&head.bytes, head.whole()) {
         // What tells its size may come later in the file: only a size that is seen counts.
         let too_large = matches!(picture::look(&head.bytes), Err(Refusal::TooLarge(_)));
         return head.len <= picture::MOST_BYTES && !too_large;
