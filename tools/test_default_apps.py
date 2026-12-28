@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Tests of default_apps.py, without a Mac: python3 -I tools/test_default_apps.py"""
+
+import importlib.util
+import json
+import plistlib
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+spec = importlib.util.spec_from_file_location("default_apps", Path(__file__).with_name("default_apps.py"))
+default_apps = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(default_apps)
+
+APP = "/Applications/Neu Edit.app"
+XCODE, TEXTEDIT = "/Applications/Xcode.app", "/System/Applications/TextEdit.app"
+
+
+def answers(default, offered, **others):
+    """The same answer for every kind of file, except for those named."""
+    return {kind: others.get(kind, (default, offered)) for kind in default_apps.KINDS}
+
+
+class Judge(unittest.TestCase):
+    before = answers(XCODE, [XCODE, TEXTEDIT])
+
+    def judge(self, before=None, **others):
+        after = answers(XCODE, [XCODE, TEXTEDIT, APP], **others)
+        return default_apps.judge(before or self.before, after, APP)
+
+    def test_all_as_before(self):
+        self.assertEqual(self.judge(), ([], []))
+
+    def test_becomes_the_default(self):
+        wrong, _ = self.judge(toml=(APP, [XCODE, APP]))
+        self.assertEqual(wrong, [".toml opens with Neu Edit.app, before with Xcode.app"])
+
+    def test_becomes_the_default_where_there_was_none(self):
+        wrong, _ = self.judge(before=answers(XCODE, [XCODE], toml=(None, [])), toml=(APP, [APP]))
+        self.assertEqual(wrong, [".toml opens with Neu Edit.app, before with nothing"])
+
+    def test_another_app_takes_over(self):
+        wrong, _ = self.judge(md=(TEXTEDIT, [XCODE, TEXTEDIT, APP]))
+        self.assertEqual(wrong, [".md opens with TextEdit.app, before with Xcode.app"])
+
+    def test_the_default_is_lost(self):
+        wrong, _ = self.judge(md=(None, [APP]))
+        self.assertEqual(wrong, [".md opens with nothing, before with Xcode.app"])
+
+    def test_another_app_where_there_was_none_is_only_told(self):
+        wrong, told = self.judge(before=answers(XCODE, [XCODE], toml=(None, [])), toml=(TEXTEDIT, [TEXTEDIT, APP]))
+        self.assertEqual((wrong, told), ([], [".toml opens with TextEdit.app, before with nothing"]))
+
+    def test_not_offered(self):
+        wrong, _ = self.judge(svg=(XCODE, [XCODE]))
+        self.assertEqual(wrong, ["not offered for .svg"])
+
+    def test_not_offered_for_what_macos_does_not_know_as_text(self):
+        wrong, told = self.judge(conf=(XCODE, [XCODE]))
+        self.assertEqual((wrong, told), ([], ["not offered for .conf"]))
+
+    def test_not_offered_for_known_text(self):
+        """TextEdit is offered for all that macOS knows as text, so this app has to be, too."""
+        for kind in ("conf", "md"):
+            with self.subTest(kind):
+                self.assertEqual(self.judge(**{kind: (XCODE, [XCODE, TEXTEDIT])}), ([f"not offered for .{kind}"], []))
+
+    def test_known_before_it_was_told_of(self):
+        wrong, _ = self.judge(before=answers(XCODE, [XCODE], svg=(XCODE, [XCODE, APP])))
+        self.assertEqual(wrong, ["offered for .svg before macOS was told of it"])
+
+
+class Ask(unittest.TestCase):
+    def ask(self, told):
+        done = subprocess.CompletedProcess([], 0, stdout=json.dumps(told))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(default_apps.subprocess, "run", return_value=done):
+            return default_apps.ask(Path(folder))
+
+    def test_every_kind_is_answered_for(self):
+        told = [[XCODE, [XCODE]]] * len(default_apps.KINDS)
+        self.assertEqual(self.ask(told), answers(XCODE, [XCODE]))
+
+    def test_answers_are_missing_or_too_many(self):
+        for count in (0, len(default_apps.KINDS) - 1, len(default_apps.KINDS) + 1):
+            with self.subTest(count), self.assertRaises(SystemExit) as stopped:
+                self.ask([[XCODE, [XCODE]]] * count)
+            self.assertIn(f"{count} answers for {len(default_apps.KINDS)} files", str(stopped.exception))
+
+
+class Declaration(unittest.TestCase):
+    def test_no_type_is_declared(self):
+        """With one, macOS forgets which app someone chose for the files of that type."""
+        info = plistlib.loads((Path(__file__).parents[1] / "packaging/macos/Info.plist").read_bytes())
+        declared = {"UTImportedTypeDeclarations", "UTExportedTypeDeclarations"} & info.keys()
+        self.assertEqual(declared, set())
+
+
+if __name__ == "__main__":
+    unittest.main()

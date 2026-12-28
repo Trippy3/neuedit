@@ -47,9 +47,11 @@ DMG は、対応する一番古い macOS 15 で作る。版の一覧は `tools/r
 | Bundle Identifier | `io.github.Trippy3.neuedit` | `io.github.Trippy3.neuedit.dev` |
 | 実行ファイル | `neuedit` | `neuedit-dev` |
 | 設定 | `~/.config/neuedit/config.toml` | `~/.config/neuedit-dev/config.toml` |
-| 開けるファイルとしての登録 | テキストなど。既定のアプリにはならない | しない |
+| 開けるファイルとしての登録 | テキストと画像（下を参照） | しない |
 
 起動中のアプリとのやり取りも別なので、両方を同時に使える。コミット番号は、メニューの「Neu Editについて」とスクリプトの出力で分かる。
+
+Finder の「このアプリケーションで開く」に Neu Edit が出るファイルの種類は、macOS のバージョンと、入っているほかのアプリで変わる。Markdown は macOS 15 で、TOML や `.conf` などの設定ファイルはどのバージョンでも、候補に出ないことがある。出すために型を宣言すると、利用者が選んだ既定のアプリを macOS が忘れるので、宣言しない。登録を変えたら、既定のアプリが変わらないことを `tools/default_apps.py` で確かめる。
 
 ## Linux と違うところ
 

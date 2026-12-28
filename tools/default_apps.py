@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Whether Finder offers an app for files, and all of them still open with the app they opened
+with before. On a Mac:
+
+    python3 -I tools/default_apps.py APP
+
+macOS picks the default by itself. An app that names a kind of file more exactly than the
+others is preferred, also with `LSHandlerRank` set to `Alternate`. So this asks macOS, instead
+of reading what the app declares: once without APP, and once after telling macOS about it, as
+moving it to Applications does. Where nothing opened a file, another app may do so afterwards,
+and Markdown and settings files are offered only where macOS knows them as text; both are told,
+and no failure.
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework"
+            "/Support/lsregister")
+# macOS knows these as text only where another app says so, and from 26 on Markdown by itself.
+UNSURE = ["md", "markdown", "toml", "ini", "cfg", "conf", "lock", "env"]
+KINDS = ["png", "jpg", "webp", "gif", "svg", "json", "yaml", "xml", "html", "txt", *UNSURE]
+TEXT = "TextEdit.app"  # Offered for all that macOS knows as text.
+ASK = """
+ObjC.import("AppKit");
+function run(paths) {
+  const files = $.NSWorkspace.sharedWorkspace;
+  return JSON.stringify(paths.map(path => {
+    const url = $.NSURL.fileURLWithPath(path), app = files.URLForApplicationToOpenURL(url);
+    const offered = files.URLsForApplicationsToOpenURL(url).js.map(one => one.path.js);
+    return [app.isNil() ? null : app.path.js, offered];
+  }));
+}"""
+
+
+def ask(folder):
+    """The default app and those offered, for a file of each kind."""
+    paths = [folder / f"file.{kind}" for kind in KINDS]
+    for path in paths:
+        path.write_text("{}\n")
+    told = json.loads(subprocess.run(["osascript", "-l", "JavaScript", "-e", ASK, *paths],
+                                     capture_output=True, text=True, check=True).stdout)
+    if len(told) != len(KINDS):
+        sys.exit(f"FAIL  macOS gave {len(told)} answers for {len(KINDS)} files")
+    return {kind: (default, offered) for kind, (default, offered) in zip(KINDS, told)}
+
+
+def name(app):
+    return Path(app).name if app else "nothing"
+
+
+def judge(before, after, app):
+    """What is wrong, and what is only told: see above."""
+    wrong, told = [], []
+    for kind in KINDS:
+        (old, offered_before), (now, offered) = before[kind], after[kind]
+        if app in offered_before:
+            wrong.append(f"offered for .{kind} before macOS was told of it")
+        if now != old:
+            only_new = old is None and now != app
+            (told if only_new else wrong).append(f".{kind} opens with {name(now)}, before with {name(old)}")
+        if app not in offered:
+            unknown = kind in UNSURE and TEXT not in map(name, offered)
+            (told if unknown else wrong).append(f"not offered for .{kind}")
+    return wrong, told
+
+
+def main():
+    if len(sys.argv) != 2 or not Path(sys.argv[1], "Contents/Info.plist").is_file():
+        sys.exit(__doc__)
+    app = str(Path(sys.argv[1]).resolve())
+    with tempfile.TemporaryDirectory() as folder:
+        files = Path(folder).resolve()
+        # It fails for an app that macOS does not know, which is as good.
+        subprocess.run([REGISTER, "-u", app], capture_output=True)
+        time.sleep(2)  # macOS takes it in after the command has ended.
+        before = ask(files)
+        subprocess.run([REGISTER, "-f", app], check=True)
+        time.sleep(2)
+        after = ask(files)
+    for kind, (default, _) in after.items():
+        print(f"      .{kind:9} opens with {name(default)}")
+    wrong, told = judge(before, after, app)
+    for line in told:
+        print(f"NOTE  {line}")
+    for line in wrong:
+        print(f"FAIL  {line}")
+    if not wrong:
+        print("PASS  no file opens with another app than before; not offered at most where noted")
+    sys.exit(bool(wrong))
+
+
+if __name__ == "__main__":
+    main()

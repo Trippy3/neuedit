@@ -5,7 +5,7 @@
 #
 # Everything stays in `target/`. It installs nothing and changes no settings: what is missing
 # is only named. Written for the bash 3.2 of macOS. With NE_TRY_OFFERED=1, Finder offers it
-# for the files Neu Edit is for (tools/try-files.sh).
+# for the files Neu Edit is for (tools/try-files.sh). With NE_TRY_BUILD=1, it is not opened.
 set -eu
 at=$(pwd)
 cd "$(dirname "$0")/.."
@@ -66,6 +66,8 @@ if [ ! -d "$app" ] || [ "$(cat "$trial/built" 2> /dev/null)" != "$built" ]; then
     python3 -I tools/package-app.py --dev "$commit" $offered
     echo "$built" > "$trial/built"
 fi
+
+[ -z "${NE_TRY_BUILD:-}" ] || exit 0
 
 log=$trial/neuedit.log
 if ! pgrep -x neuedit-dev > /dev/null; then

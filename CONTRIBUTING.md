@@ -21,6 +21,7 @@ them lightly; language servers, completion and the like are out of scope.
    cargo build -p neuedit --no-default-features --locked
    python3 tools/check_vendor.py
    python3 -I tools/test_release.py
+   python3 -I tools/test_default_apps.py
    python3 -I tools/licenses.py target/licenses
    tools/ime/unit.sh
    cargo deny check    # cargo install cargo-deny
@@ -69,6 +70,7 @@ These are not run in CI. Build with `cargo build --release` first, and choose by
 | `tools/ime/run.sh` | Japanese input, in a private X server ([tools/ime/README.md](tools/ime/README.md)) |
 | `tools/prompts/run.sh` | Prompts opened again and again under OpenGL |
 | `tools/try-macos.sh [FILE...]` | On a Mac: builds the app and opens it, beside a real one ([docs/macos.md](docs/macos.md)) |
+| `tools/default_apps.py` | On a Mac: whether files still open with the app they did, and Finder offers this one, too |
 | `tools/try-files.sh` | On a Mac: the same with pictures and SVGs, offered by Finder, and what to look at |
 
 ## The vendored crate

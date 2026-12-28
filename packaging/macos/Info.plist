@@ -39,7 +39,12 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Apache License 2.0</string>
-	<!-- Offered for these files, and the default for none. -->
+	<!-- macOS prefers the app that names a kind of file most exactly, and `Alternate` does not
+	     prevent that: so all text goes by its general type. Which app opens a file is up to macOS;
+	     tools/default_apps.py asks it, before and after it knows this app.
+	     Files that macOS has no type for, such as .conf, and before macOS 26 also .md, are offered
+	     only once another app declares one. Not declared here: macOS would then forget which app
+	     someone chose for them. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -51,32 +56,7 @@
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>net.daringfireball.markdown</string>
-				<string>public.html</string>
 				<string>public.text</string>
-				<string>public.json</string>
-				<string>public.yaml</string>
-				<string>public.xml</string>
-				<string>public.svg-image</string>
-			</array>
-		</dict>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Settings</string>
-			<key>CFBundleTypeRole</key>
-			<string>Editor</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>CFBundleTypeExtensions</key>
-			<array>
-				<string>md</string>
-				<string>markdown</string>
-				<string>toml</string>
-				<string>env</string>
-				<string>ini</string>
-				<string>cfg</string>
-				<string>conf</string>
-				<string>lock</string>
 			</array>
 		</dict>
 		<dict>

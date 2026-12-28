@@ -17,6 +17,7 @@ on:
       - packaging/licenses/**
       - packaging/macos/**
       - tools/app_check.py
+      - tools/default_apps.py
       - tools/japanese_input.swift
       - tools/licenses.py
       - tools/package-app.py
@@ -89,6 +90,9 @@ jobs:
         run: |
           python3 -I tools/package-app.py target/debug/neuedit
           python3 -I tools/app_check.py "target/app/Neu Edit.app" "$RUNNER_TEMP/pictures"
+      - name: Offered by Finder, the default for nothing
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 -I tools/default_apps.py "target/app/Neu Edit.app"
       - name: Japanese input
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
@@ -179,7 +183,6 @@ jobs:
         run: |
           code=0
           /bin/bash tools/try-files.sh || code=$?
-          cat target/trial/defaults target/trial/offered || true
           pkill -x neuedit-dev || true
           exit "$code"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
