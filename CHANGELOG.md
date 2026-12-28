@@ -9,6 +9,7 @@ that means before 1.0.
 - On Linux, a menu at the right end of the tab bar has every command, with its shortcut, and tells the version. `F10` opens it, unless an input method is converting text
 - On Linux, `Ctrl+Q` quits, after asking about the unsaved edits of every window. If one of them is to stay, nothing closes
 - Code blocks in Markdown have colors by more names of their language, in the view and in the source: `Python` and `JSON` as well as `python` and `json`, and `shell`, `zsh`, `jsx`, `jsonl`, `python3`, `golang` and `patch`
+- On Linux, the other version of the D-Bus library, which accessibility and other parts use, is updated to one with the fix for [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724), too
 
 ## 0.3.2 - 2026-12-28
 
