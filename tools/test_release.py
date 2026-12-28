@@ -252,5 +252,88 @@ class Older(unittest.TestCase):
             shutil.rmtree(self.into)
 
 
+class Drafts(unittest.TestCase):
+    """GitHub is played by `github`, which forgets the tag of a draft when a change does not name it."""
+
+    def setUp(self):
+        self.changes = []
+        self.tags = ["v0.1.0"]
+        self.forgets = False
+        self.releases = [
+            {"id": 1, "name": "Neu Edit 0.0.9", "tag_name": "v0.0.9", "draft": False, "prerelease": False, "body": "",
+             "assets": []},
+            {"id": 2, "name": "Neu Edit 0.1.0", "tag_name": "v0.1.0", "draft": True, "prerelease": False,
+             "body": "- One.\r\n\r\n## Install\r\n", "assets": [{"name": "SHA256SUMS", "digest": "sha256:1"}]},
+        ]
+        patched = mock.patch.object(release, "github", self.github)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    @property
+    def draft(self):
+        return self.releases[1]
+
+    def github(self, path, change=None):
+        if path.startswith("releases?"):
+            return self.releases
+        if path.startswith("git/ref/tags/"):
+            if path.removeprefix("git/ref/tags/") not in self.tags:
+                raise subprocess.CalledProcessError(1, "gh")
+            return {}
+        number = next(at for at, one in enumerate(self.releases) if path == f"releases/{one['id']}")
+        if change is not None:
+            self.changes.append(change)
+            forgotten = {"tag_name": "untagged-1"} if self.forgets or "tag_name" not in change else {}
+            self.releases[number] = {**self.releases[number], **change, **forgotten}
+        return self.releases[number]
+
+    def test_text_goes_on_top_and_the_tag_stays(self):
+        release.introduce("v0.1.0", "New.\n")
+        self.assertEqual(self.draft["body"], "New.\n\n---\n\n- One.\n\n## Install")
+        release.introduce("v0.1.0", "Newer.\n")
+        self.assertEqual(self.draft["body"], "Newer.\n\n---\n\n- One.\n\n## Install")
+        self.assertEqual((self.draft["tag_name"], self.draft["draft"]), ("v0.1.0", True))
+
+    def test_text_that_could_not_be_replaced(self):
+        for bad in ["", " \n", "One.\n\n---\n\nTwo.", "One.\n\n---"]:
+            with self.subTest(bad), self.assertRaises(SystemExit):
+                release.introduce("v0.1.0", bad)
+        self.assertEqual(self.changes, [])
+
+    def test_a_lost_tag_is_told_after_a_change(self):
+        self.forgets = True
+        with self.assertRaisesRegex(SystemExit, "tag_name is 'untagged-1'"):
+            release.introduce("v0.1.0", "New.")
+
+    def test_a_lost_tag_is_not_published_but_can_be_put_right(self):
+        self.github("releases/2", {"body": "edited elsewhere"})
+        with self.assertRaisesRegex(SystemExit, "untagged-1"):
+            release.publish("v0.1.0")
+        self.assertTrue(self.draft["draft"])
+        release.introduce("v0.1.0", "New.")
+        release.publish("v0.1.0")
+        self.assertEqual((self.draft["tag_name"], self.draft["draft"]), ("v0.1.0", False))
+
+    def test_what_is_not_published(self):
+        for what, change in {
+            "a candidate's draft": {"prerelease": True},
+            "another title": {"name": "Neu Edit 0.2.0"},
+            "published already": {"draft": False},
+        }.items():
+            kept = self.draft
+            self.releases[1] = {**kept, **change}
+            with self.subTest(what), self.assertRaises(SystemExit):
+                release.publish("v0.1.0")
+            self.releases[1] = kept
+        self.releases.append({**self.draft, "id": 3})
+        with self.subTest("two drafts"), self.assertRaises(SystemExit):
+            release.publish("v0.1.0")
+        self.releases.pop()
+        self.tags = []
+        with self.subTest("no such tag"), self.assertRaises(subprocess.CalledProcessError):
+            release.publish("v0.1.0")
+        self.assertEqual(self.changes, [])
+
+
 if __name__ == "__main__":
     unittest.main()
