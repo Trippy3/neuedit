@@ -77,6 +77,11 @@ VIEWING = [
 ]
 # The names in the menu for the view, between two lines.
 ZOOMING = ["拡大", "縮小", "実際のサイズ", "ウインドウに合わせる"]
+DRAWINGS = [
+    "an SVG is shown",
+    "what an SVG runs and names does nothing",
+    "its source shows before it is saved, and the file is left alone",
+]
 QUITTING = [
     "with two windows, cancelling at the last keeps both",
     "the edit that was to be dropped is still there",
@@ -102,7 +107,7 @@ JAPANESE = [
     "the close button asks about text being composed, and saves it once",
     "saving from the menu keeps text being composed out of an edited file",
 ]
-PLANNED = JAPANESE if "--japanese" in sys.argv else STARTING + REFUSING + MENUS + VIEWING + QUITTING + STAYING
+PLANNED = JAPANESE if "--japanese" in sys.argv else STARTING + REFUSING + MENUS + VIEWING + DRAWINGS + QUITTING + STAYING
 # What macOS answers to a process without the permission: for keys, for looking into another
 # app, and for telling System Events anything.
 REFUSED = ("not allowed assistive access", "(1002)", "(-25211)", "(-1743)")
@@ -395,6 +400,62 @@ class Check:
         self.shows("with a blank window, there is nothing to switch", source, show, True, (show, colors))
         self.quit()
 
+    def shows_color(self, wanted: str) -> bool:
+        """Whether the middle of the window is mostly red, green or blue. The display's own
+        colors differ a little from those that were asked for."""
+        place = [self.tell(f"get {what} of window 1") or "" for what in ("position", "size")]
+        shot, plain = self.folder / "middle.png", self.folder / "middle.bmp"
+        if not all(place) or run("screencapture", "-x", "-R", ",".join(place).replace(" ", ""), shot).returncode:
+            return False
+        run("sips", "-s", "format", "bmp", shot, "--out", plain)
+        data = plain.read_bytes()
+        start, (width, height), bits = *struct.unpack_from("<I", data, 10), struct.unpack_from("<ii", data, 18), data[28]
+        line = (width * bits // 8 + 3) // 4 * 4
+        at = start + abs(height) // 2 * line + width // 2 * (bits // 8)
+        found = dict(zip(("blue", "green", "red"), data[at:at + 3]))
+        return all(found[wanted] > found[other] + 60 for other in found if other != wanted)
+
+    def drawings(self) -> None:
+        """SVGs, which WebKit draws: they run and load nothing."""
+        drawn = lambda color, more="": ('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400">'
+                                        f'<rect width="600" height="400" fill="{color}"/>{more}</svg>\n')
+        shows = lambda color: wait_for(lambda: self.shows_color(color))
+        red = self.file("red.svg", drawn("#ff0000"))
+        self.file("red.css", "rect { fill: #ff0000 !important }")
+        self.open(red)
+        self.comes_forward()
+        self.needs_titles()
+        self.told("an SVG is shown", shows("red"))
+
+        turns = "document.querySelector('rect').setAttribute('fill', '#ff0000')"
+        whole = 'width="600" height="400"'
+        tries = "".join((
+            f"<script>{turns}</script>",
+            f'<image href="data:," onerror="{turns}"/>',
+            *(f'<image href="{name}" {whole}/>' for name in ("red.svg", f"file://{red}", "neuedit://localhost/red.svg")),
+            '<style>@import url("red.css");</style>',
+            f'<foreignObject {whole}><iframe xmlns="http://www.w3.org/1999/xhtml" src="red.svg" {whole}/></foreignObject>',
+        ))
+        self.open(self.file("tries.svg", drawn("#00ff00", tries)))
+        green = shows("green")
+        time.sleep(2)
+        self.told("what an SVG runs and names does nothing", green and self.shows_color("green"))
+
+        # The second rule is for no element there is, until its first letter is deleted.
+        text = drawn("none", "<style>rect { fill: #ff0000 }\nx rect { fill: #0000ff }</style>")
+        path = self.file("edited.svg", text)
+        self.open(path)
+        first = shows("red")
+        self.tell('keystroke "e" using command down')
+        time.sleep(1)
+        for key in ("key code 125", "key code 123 using command down", "key code 117"):  # down, to the left end, delete
+            self.tell(key)
+            time.sleep(0.3)
+        self.tell('keystroke "e" using command down')
+        self.told("its source shows before it is saved, and the file is left alone",
+                  first and shows("blue") and path.read_text() == text, first)
+        self.picture("svg")
+
     def quitting(self) -> None:
         """Asked by the Dock, with unsaved edits in two windows."""
         first, second = self.file("first.toml", "a = 1\n"), self.file("second.toml", "b = 1\n")
@@ -613,13 +674,13 @@ class Check:
     def all(self) -> bool:
         """Try everything. Returns whether nothing went wrong on the way."""
         fine = True
-        groups = (self.starting, self.refusing, self.menus, self.viewing, self.quitting, self.staying)
+        groups = (self.starting, self.refusing, self.menus, self.viewing, self.drawings, self.quitting, self.staying)
         for group in (self.japanese,) if PLANNED is JAPANESE else groups:
             try:
                 group()
             except NotAllowed as error:
                 print(f"      not allowed: {error}", flush=True)
-            except (RuntimeError, OSError, ValueError, IndexError, subprocess.TimeoutExpired) as error:
+            except (RuntimeError, OSError, ValueError, IndexError, struct.error, subprocess.TimeoutExpired) as error:
                 print(f"FAIL  {group.__name__} did not get to its end  ({error!r})", flush=True)
                 fine = False
             self.kill()

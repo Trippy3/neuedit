@@ -15,7 +15,8 @@ body { font: 14px sans-serif; color: var(--ink); user-select: none; -webkit-user
 #room { position: absolute; inset: 0; overflow: hidden; }
 #room.moves { cursor: grab; }
 #room.held { cursor: grabbing; }
-#picture { position: absolute; background: conic-gradient(#d8d8d8 25%, #fff 0 50%, #d8d8d8 0 75%, #fff 0) 0 0 / 20px 20px; }
+/* Diagrams are mostly drawn for paper: squares behind thin lines would hide them. */
+#picture { position: absolute; background: #fff; }
 #picture img { display: block; width: 100%; height: 100%; -webkit-user-drag: none; pointer-events: none; }
 #message { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--dim); }
 #bar {
