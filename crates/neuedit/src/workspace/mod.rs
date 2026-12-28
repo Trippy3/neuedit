@@ -15,6 +15,8 @@ mod pane;
 mod quit;
 mod status;
 
+pub use controls::tip;
+
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};

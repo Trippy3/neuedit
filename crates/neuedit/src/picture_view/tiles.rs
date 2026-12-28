@@ -5,19 +5,22 @@
 //! largest size, and as only those on the screen are to take its memory.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::RenderImage;
 use image::{DynamicImage, Frame, ImageDecoder as _, ImageReader, Rgba, RgbaImage, imageops};
 use ne_core::picture::{Looks, Refusal, Size};
+
+use crate::picture::raster::{self, Moving};
 
 /// The side of a tile. Every graphics card takes one of this size and its border.
 const TILE: u32 = 2048;
 /// Halving ends here.
 const SMALLEST: u32 = 256;
 
-/// A part of a level. Its pixels have a border of one from the tiles beside it, so that
-/// they blend without a seam.
-pub struct Tile {
+/// Where a tile is in its level. Its pixels have a border of one from the tiles beside it,
+/// so that they blend without a seam.
+pub struct Part {
     pub left: u32,
     pub top: u32,
     pub width: u32,
@@ -25,6 +28,11 @@ pub struct Tile {
     /// Where its pixels begin: 1 less, but at the picture's edge.
     pub outer: (u32, u32),
     pub outer_size: (u32, u32),
+}
+
+pub struct Tile {
+    pub part: Part,
+    /// All frames of a moving picture.
     pub pixels: Arc<RenderImage>,
 }
 
@@ -41,33 +49,87 @@ pub struct Unpacked {
     pub see_through: bool,
     /// The memory it takes.
     pub bytes: u64,
+    /// How long each frame stays; one for a picture that stands still.
+    pub delays: Vec<Duration>,
+    /// It moves, but is too large to play: this is its first frame.
+    pub cut: bool,
 }
 
 /// Unpacks the picture in `file`, which [`ne_core::picture::look`] looked at.
 pub fn unpack(file: &[u8], looks: Looks) -> Result<Unpacked, Refusal> {
-    let mut picture = decode(file, looks)?;
-    let see_through = picture.pixels().any(|pixel| pixel.0[3] < u8::MAX);
-    // GPUI's order of colors.
-    for pixel in picture.pixels_mut() {
-        pixel.0.swap(0, 2);
+    let Pictures { frames, cut } = decode(file, looks)?;
+    let mut see_through = false;
+    let mut delays = Vec::with_capacity(frames.len());
+    let mut levels: Vec<Cut> = Vec::new();
+    // One by one: each frame goes as its parts come.
+    for (mut picture, delay) in frames {
+        see_through |= picture.pixels().any(|pixel| pixel.0[3] < u8::MAX);
+        delays.push(delay);
+        add_frame(&mut levels, 0, &picture);
+        let mut smaller = 1;
+        while picture.width().max(picture.height()) > SMALLEST {
+            picture = half(&picture);
+            add_frame(&mut levels, smaller, &picture);
+            smaller += 1;
+        }
     }
-    let mut levels = vec![level(&picture)];
-    while picture.width().max(picture.height()) > SMALLEST {
-        picture = half(&picture);
-        levels.push(level(&picture));
-    }
-    let tiles = levels.iter().flat_map(|level| &level.tiles);
-    let pixels = tiles.map(|tile| u64::from(tile.outer_size.0) * u64::from(tile.outer_size.1));
+    let parts = levels.iter().flat_map(|level| &level.parts);
+    let pixels = parts.flat_map(|(_, frames)| frames).map(|frame| {
+        let (width, height) = frame.buffer().dimensions();
+        u64::from(width) * u64::from(height)
+    });
     Ok(Unpacked {
         bytes: pixels.sum::<u64>() * 4,
-        levels,
+        levels: levels.into_iter().map(Cut::finish).collect(),
         size: looks.size,
         see_through,
+        delays,
+        cut,
     })
 }
 
+/// Pictures in GPUI's order of colors, each with the time until the next.
+struct Pictures {
+    frames: Vec<(RgbaImage, Duration)>,
+    /// Only the first of more.
+    cut: bool,
+}
+
+fn decode(file: &[u8], looks: Looks) -> Result<Pictures, Refusal> {
+    let moving = raster::frames_of(file, looks);
+    // One whose frames are too large to play can still be looked at.
+    let too_large = matches!(&moving, Err(error) if error.is::<Refusal>());
+    if let Ok(Some(Moving { frames, cut })) = moving {
+        let frames = frames.into_iter().map(|frame| {
+            let delay = delay(Duration::from(frame.delay()));
+            (frame.into_buffer(), delay)
+        });
+        return Ok(Pictures {
+            frames: frames.collect(),
+            cut,
+        });
+    }
+    let mut picture = decode_still(file, looks)?;
+    for pixel in picture.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Ok(Pictures {
+        frames: vec![(picture, Duration::MAX)],
+        cut: too_large,
+    })
+}
+
+/// How long a frame stays. Browsers take a time next to nothing for one left out.
+fn delay(told: Duration) -> Duration {
+    if told <= Duration::from_millis(10) {
+        Duration::from_millis(100)
+    } else {
+        told
+    }
+}
+
 /// The first frame of a moving one.
-fn decode(file: &[u8], looks: Looks) -> Result<RgbaImage, Refusal> {
+fn decode_still(file: &[u8], looks: Looks) -> Result<RgbaImage, Refusal> {
     let broken = |error: image::ImageError| Refusal::Broken(error.to_string());
     let mut reader = ImageReader::with_format(std::io::Cursor::new(file), looks.format.library());
     // How large it is was checked. The library's own limit is on what it takes besides.
@@ -80,38 +142,67 @@ fn decode(file: &[u8], looks: Looks) -> Result<RgbaImage, Refusal> {
     Ok(picture.into_rgba8())
 }
 
-fn level(picture: &RgbaImage) -> Level {
-    let (width, height) = picture.dimensions();
-    let starts = |length: u32| (0..length).step_by(TILE as usize);
-    let tiles = starts(height)
-        .flat_map(|top| starts(width).map(move |left| (left, top)))
-        .map(|(left, top)| tile(picture, left, top))
-        .collect();
-    Level {
-        width,
-        height,
-        tiles,
+/// A level while frames are added to it.
+struct Cut {
+    width: u32,
+    height: u32,
+    parts: Vec<(Part, Vec<Frame>)>,
+}
+
+impl Cut {
+    fn new(width: u32, height: u32) -> Self {
+        let starts = |length: u32| (0..length).step_by(TILE as usize);
+        let corners = starts(height).flat_map(|top| starts(width).map(move |left| (left, top)));
+        let parts = corners.map(|(left, top)| (Part::new((width, height), left, top), Vec::new()));
+        Self {
+            width,
+            height,
+            parts: parts.collect(),
+        }
+    }
+
+    fn finish(self) -> Level {
+        let tiles = self.parts.into_iter().map(|(part, frames)| Tile {
+            part,
+            pixels: Arc::new(RenderImage::new(frames)),
+        });
+        Level {
+            width: self.width,
+            height: self.height,
+            tiles: tiles.collect(),
+        }
     }
 }
 
-fn tile(picture: &RgbaImage, left: u32, top: u32) -> Tile {
-    let (all_width, all_height) = picture.dimensions();
-    let right = (left + TILE).min(all_width);
-    let bottom = (top + TILE).min(all_height);
-    let outer = (left.saturating_sub(1), top.saturating_sub(1));
-    let outer_size = (
-        (right + 1).min(all_width) - outer.0,
-        (bottom + 1).min(all_height) - outer.1,
-    );
-    let part = imageops::crop_imm(picture, outer.0, outer.1, outer_size.0, outer_size.1);
-    Tile {
-        left,
-        top,
-        width: right - left,
-        height: bottom - top,
-        outer,
-        outer_size,
-        pixels: Arc::new(RenderImage::new([Frame::new(part.to_image())])),
+/// Cuts a frame, as large as all others at this level, into the level's parts.
+fn add_frame(levels: &mut Vec<Cut>, level: usize, picture: &RgbaImage) {
+    if levels.len() == level {
+        levels.push(Cut::new(picture.width(), picture.height()));
+    }
+    for (part, frames) in &mut levels[level].parts {
+        let (left, top) = part.outer;
+        let (width, height) = part.outer_size;
+        let pixels = imageops::crop_imm(picture, left, top, width, height);
+        frames.push(Frame::new(pixels.to_image()));
+    }
+}
+
+impl Part {
+    fn new((all_width, all_height): (u32, u32), left: u32, top: u32) -> Self {
+        let right = (left + TILE).min(all_width);
+        let bottom = (top + TILE).min(all_height);
+        let outer = (left.saturating_sub(1), top.saturating_sub(1));
+        Self {
+            left,
+            top,
+            width: right - left,
+            height: bottom - top,
+            outer,
+            outer_size: (
+                (right + 1).min(all_width) - outer.0,
+                (bottom + 1).min(all_height) - outer.1,
+            ),
+        }
     }
 }
 
@@ -162,9 +253,13 @@ mod tests {
         let shown = unpacked(&RgbaImage::from_pixel(5000, 2049, Rgba([9, 8, 7, 255])));
         assert!(!shown.see_through);
         for level in &shown.levels {
-            let covered: u32 = level.tiles.iter().map(|t| t.width * t.height).sum();
+            let covered: u32 = level
+                .tiles
+                .iter()
+                .map(|t| t.part.width * t.part.height)
+                .sum();
             assert_eq!(covered, level.width * level.height);
-            for tile in &level.tiles {
+            for Tile { part: tile, .. } in &level.tiles {
                 assert!(tile.outer_size.0 <= TILE + 2 && tile.outer_size.1 <= TILE + 2);
                 assert!(tile.outer.0 + tile.outer_size.0 <= level.width);
                 assert!(tile.outer.1 + tile.outer_size.1 <= level.height);
@@ -173,6 +268,34 @@ mod tests {
         assert_eq!(shown.levels[0].tiles.len(), 6);
         let smallest = shown.levels.last().unwrap();
         assert!(smallest.width <= SMALLEST && smallest.height <= SMALLEST);
+    }
+
+    #[test]
+    fn a_moving_picture_has_all_its_frames_in_every_level() {
+        let mut file = Vec::new();
+        let mut encoder = image::codecs::gif::GifEncoder::new_with_speed(&mut file, 30);
+        for (red, wait) in [(255, 0), (0, 70)] {
+            let picture = RgbaImage::from_pixel(400, 300, Rgba([red, 0, 0, 255]));
+            let wait = image::Delay::from_numer_denom_ms(wait, 1);
+            encoder
+                .encode_frame(Frame::from_parts(picture, 0, 0, wait))
+                .unwrap();
+        }
+        drop(encoder);
+        let shown = unpack(&file, look(&file).unwrap().unwrap()).unwrap();
+        let wait = Duration::from_millis;
+        assert_eq!(
+            (shown.delays, shown.cut),
+            (vec![wait(100), wait(70)], false)
+        );
+        assert_eq!(shown.levels.len(), 2);
+        for level in &shown.levels {
+            let pixels = &level.tiles[0].pixels;
+            assert_eq!(pixels.frame_count(), 2);
+            assert_eq!(pixels.as_bytes(0).unwrap()[..4], [0, 0, 255, 255]);
+            assert_eq!(pixels.as_bytes(1).unwrap()[..4], [0, 0, 0, 255]);
+        }
+        assert_eq!(shown.bytes, 2 * 4 * (400 * 300 + 200 * 150));
     }
 
     #[test]

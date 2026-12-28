@@ -4,6 +4,7 @@
 //! was read, and lets go of it when it is closed or takes too much memory
 //! ([`memory`]).
 
+mod controls;
 mod file;
 mod paint;
 mod tiles;
@@ -41,6 +42,10 @@ pub struct PictureView {
     bounds: Bounds<Pixels>,
     scale: f32,
     drag: Option<Point<Pixels>>,
+    /// The frame of a moving picture that is shown, and what goes on to the next.
+    frame: usize,
+    next: Option<Task<()>>,
+    controls: controls::Controls,
     shown_by: memory::ShownBy,
     looked_at: u64,
 }
@@ -105,6 +110,8 @@ impl PictureView {
                 self.file_bytes = file_bytes;
                 self.picture = Some(Rc::new(picture));
                 self.refusal = None;
+                (self.frame, self.next) = (0, None);
+                self.show_controls(cx);
                 memory::make_room(cx);
             }
             Err(refusal) => self.refusal = Some(refusal),
@@ -121,12 +128,34 @@ impl PictureView {
         if self.refusal.is_some() {
             items.push("変更後の画像を読めないため、前の内容を表示中".to_string());
         }
+        if self.picture.as_ref().is_some_and(|picture| picture.cut) {
+            items.push("先頭フレームのみ表示".to_string());
+        }
         items.push(status::size_label(size));
         if self.area().width > 0.0 {
             items.push(status::zoom_label(self.shown(size).zoom));
         }
         items.push(status::bytes_label(self.file_bytes));
         items
+    }
+
+    /// Go on to the next frame of a moving picture in time. It rests while its window does,
+    /// as in Markdown, and while its tab is hidden, as it is not drawn then.
+    fn play(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(picture) = &self.picture else { return };
+        let count = picture.delays.len();
+        if count < 2 || self.next.is_some() || !window.is_window_active() || cx.reduce_motion() {
+            return;
+        }
+        let delay = picture.delays[self.frame % count];
+        self.next = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.next = None;
+                this.frame = (this.frame + 1) % count;
+                cx.notify();
+            });
+        }));
     }
 
     /// The room for it, in pixels of the screen.
@@ -223,6 +252,7 @@ impl PictureView {
     }
 
     fn on_drag(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.show_controls(cx);
         let Some(from) = self.drag else {
             return;
         };
@@ -273,7 +303,8 @@ impl memory::Keeper for PictureView {
 }
 
 impl Render for PictureView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.play(window, cx);
         let refused = (self.picture.is_none())
             .then_some(self.refusal.as_ref())
             .flatten();
@@ -321,6 +352,7 @@ impl Render for PictureView {
                 .absolute()
                 .size_full(),
             )
+            .children(self.controls(cx))
             .when_some(refused, |this, refusal| {
                 this.child(
                     div()

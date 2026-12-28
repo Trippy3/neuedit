@@ -3,7 +3,7 @@
 use gpui_kit::*;
 
 use super::PictureView;
-use super::tiles::{Tile, Unpacked};
+use super::tiles::{Part, Unpacked};
 
 /// The squares behind what can be seen through.
 const SQUARE: Pixels = px(10.);
@@ -30,7 +30,7 @@ impl PictureView {
             if picture.see_through {
                 paint_squares(whole, area, window);
             }
-            paint_tiles(picture, shown.zoom, whole, area, window);
+            paint_tiles(picture, self.frame, shown.zoom, whole, area, window);
         });
     }
 }
@@ -54,6 +54,7 @@ fn paint_squares(whole: Bounds<Pixels>, area: Bounds<Pixels>, window: &mut Windo
 
 fn paint_tiles(
     picture: &Unpacked,
+    frame: usize,
     zoom: f64,
     whole: Bounds<Pixels>,
     area: Bounds<Pixels>,
@@ -70,12 +71,12 @@ fn paint_tiles(
     let down = whole.size.height / level.height as f32;
     let at = |x: u32, y: u32| whole.origin + point(across * x as f32, down * y as f32);
     for tile in &level.tiles {
-        let (inner, outer) = bounds_of(tile, at);
+        let (inner, outer) = bounds_of(&tile.part, at);
         if !inner.intersects(&area) {
             continue;
         }
         let corners = Corners::default();
-        let drawn = window.paint_image(inner, outer, corners, tile.pixels.clone(), 0, false);
+        let drawn = window.paint_image(inner, outer, corners, tile.pixels.clone(), frame, false);
         if let Err(error) = drawn {
             eprintln!("a part of the picture is not drawn: {error:#}");
         }
@@ -84,7 +85,7 @@ fn paint_tiles(
 
 /// Where a tile is seen, and where all of its pixels would be, the border too.
 fn bounds_of(
-    tile: &Tile,
+    tile: &Part,
     at: impl Fn(u32, u32) -> Point<Pixels>,
 ) -> (Bounds<Pixels>, Bounds<Pixels>) {
     let (left, top) = tile.outer;

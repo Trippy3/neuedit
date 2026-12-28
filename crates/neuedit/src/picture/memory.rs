@@ -9,7 +9,8 @@ use std::cell::Cell;
 
 use gpui_kit::{App, EntityId, Global, WeakEntity};
 
-/// The most for all pictures together, unless those on the screen take more.
+/// What is aimed at for all pictures together. No limit for the app: those on the screen are
+/// kept if they take more, and reading one takes memory besides.
 const MOST: u64 = 256 * 1024 * 1024;
 
 /// Someone who keeps pictures.

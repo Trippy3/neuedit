@@ -42,6 +42,7 @@ impl DocumentView {
                 let side = typography::side_padding(self.width);
                 typography::styled(TextView::new(state))
                     .plugin(MermaidPlugin(shelf.clone()))
+                    .plugin(shelf.read(cx).texts())
                     .code_block_actions(|block, _, cx| code_actions::code_actions(block, cx))
                     .image_source(move |uri| resolve_image(&pictures, &base, uri))
                     .on_link_click(|url, _, _, cx| cx.open_url(url))
@@ -142,7 +143,7 @@ fn resolve_image(shelf: &Entity<Shelf>, base: &Path, uri: &SharedUri) -> ImageSo
     if text.contains("://") || text.starts_with("data:") {
         return ImageSource::Resource(Resource::Uri(uri.clone()));
     }
-    shelf::file(shelf, base.join(text))
+    shelf::file(shelf, base.join(text), SharedString::from(text))
 }
 
 impl Focusable for DocumentView {

@@ -7,7 +7,8 @@
 mod cost;
 mod expand;
 pub mod memory;
-mod raster;
+pub mod notice;
+pub mod raster;
 pub mod shelf;
 mod svg;
 
@@ -18,7 +19,7 @@ use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, anyhow};
 use futures::lock::{Mutex, MutexGuard};
@@ -92,20 +93,38 @@ struct FileMark {
     /// Another file put in its place may be as large and as old.
     #[cfg(unix)]
     file: (u64, u64),
+    /// When the system saw it change. Programs can set the time above, but not this one.
+    #[cfg(unix)]
+    seen_to_change: (i64, i64),
 }
 
 impl FileMark {
     fn of(path: &Path) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt as _;
         let file = std::fs::metadata(path).ok()?;
         Some(Self {
             bytes: file.len(),
             changed: file.modified().ok(),
             #[cfg(unix)]
-            file: {
-                use std::os::unix::fs::MetadataExt as _;
-                (file.dev(), file.ino())
-            },
+            file: (file.dev(), file.ino()),
+            #[cfg(unix)]
+            seen_to_change: (file.ctime(), file.ctime_nsec()),
         })
+    }
+
+    /// Whether the file may be written once more and keep this mark: clocks of file systems
+    /// go in steps, some of 2 seconds. A file read so soon after it changed is read again.
+    fn is_too_young(&self) -> bool {
+        const STEP: Duration = Duration::from_secs(2);
+        let age = |time: SystemTime| time.elapsed().unwrap_or_default();
+        #[cfg(unix)]
+        let changed = u64::try_from(self.seen_to_change.0)
+            .ok()
+            .map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+        #[cfg(not(unix))]
+        let changed = self.changed;
+        changed.is_none_or(|time| age(time) < STEP)
     }
 }
 
@@ -132,6 +151,7 @@ async fn load(picture: &Picture, seen: Option<FileMark>, renderer: SvgRenderer) 
             let read = if mark.is_some() && mark == seen {
                 None
             } else {
+                let mark = mark.filter(|mark| !mark.is_too_young());
                 let picture = load_file(path, renderer).await;
                 Some(Read { mark, picture })
             };
@@ -208,8 +228,70 @@ pub fn guarded<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T>
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
+    use std::sync::Arc;
 
-    use super::FileMark;
+    use futures::executor::block_on;
+    use gpui_kit::{RenderImage, SvgRenderer};
+    use ne_core::picture::{MOST_BYTES, Refusal};
+
+    use super::raster::tests::png_of;
+    use super::{Drawing, FileMark, Picture, load};
+    use crate::assets::AppAssets;
+
+    fn loaded(picture: &Picture) -> Result<Arc<RenderImage>, Refusal> {
+        let renderer = SvgRenderer::new(Arc::new(AppAssets));
+        let found = block_on(load(picture, None, renderer));
+        found.read.expect("it was not read").picture
+    }
+
+    fn file(path: &Path) -> Result<Arc<RenderImage>, Refusal> {
+        loaded(&Picture::File(path.into()))
+    }
+
+    /// The whole way of a picture into a document. What the checks are is tested with them.
+    #[test]
+    fn a_picture_brings_no_other_file_into_the_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let red = dir.path().join("red.svg");
+        let all = r#"<rect width="8" height="8" fill="red"/>"#;
+        let svg = |inside: &str| {
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">{inside}</svg>"#
+            )
+        };
+        fs::write(&red, svg(all)).unwrap();
+        assert!(file(&red).unwrap().as_bytes(0).unwrap().contains(&255));
+        for name in [red.display().to_string(), "red.svg".into()] {
+            let naming = svg(&format!(r#"<image href="{name}" width="8" height="8"/>"#));
+            let path = dir.path().join("naming.svg");
+            fs::write(&path, &naming).unwrap();
+            for picture in [
+                Picture::File(path.as_path().into()),
+                Picture::Drawing(Drawing::new(naming)),
+            ] {
+                let shown = loaded(&picture).unwrap();
+                assert!(shown.as_bytes(0).unwrap().iter().all(|part| *part == 0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_that_takes_too_much_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        fs::write(&path, png_of(8001, 8000)).unwrap();
+        assert_eq!(file(&path).unwrap_err().told(), "画像が大きすぎます");
+        let long = fs::File::create(&path).unwrap();
+        long.set_len(MOST_BYTES + 1).unwrap();
+        assert_eq!(file(&path).unwrap_err().told(), "画像が大きすぎます");
+        // It has no end.
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            file(Path::new("/dev/zero")).unwrap_err().told(),
+            "画像を読み込めません"
+        );
+    }
 
     #[test]
     fn a_file_put_in_the_place_of_another_is_told_apart() {
@@ -225,6 +307,21 @@ mod tests {
         assert!(before.is_some());
         assert_eq!(FileMark::of(&path), before);
         fs::rename(&other, &path).unwrap();
+        assert_ne!(FileMark::of(&path), before);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_file_written_over_is_told_apart_though_it_looks_as_old_and_as_large() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        fs::write(&path, "one").unwrap();
+        let time = fs::metadata(&path).unwrap().modified().unwrap();
+        let before = FileMark::of(&path);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        fs::write(&path, "two").unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
         assert_ne!(FileMark::of(&path), before);
     }
 }

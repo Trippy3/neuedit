@@ -12,15 +12,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::channel::mpsc;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EntityId, ImageCacheError, ImageSource, RenderImage,
-    Task,
+    App, AppContext as _, Context, Entity, EntityId, Hsla, ImageCacheError, ImageSource,
+    RenderImage, SharedString, Task, Window,
 };
 use image::{Frame, RgbaImage};
 use ne_core::picture::Refusal;
 use ne_core::{status, told};
 
 use super::memory::{self, Held, ShownBy};
+use super::notice::{self, Texts};
 use super::{Drawing, FileMark, Found, Picture, load};
 use crate::disk_watch::{self, Ping, WatchId, next_ping};
 
@@ -31,6 +33,7 @@ type Answer = Option<Result<Arc<RenderImage>, ImageCacheError>>;
 
 pub struct Shelf {
     pictures: BTreeMap<Picture, Kept>,
+    texts: Texts,
     shown_by: ShownBy,
     /// The draw that goes on, or the last one ([`memory::now`]).
     draw: u64,
@@ -55,10 +58,19 @@ struct Kept {
     reading: Option<Task<()>>,
     /// The file may have changed while it was read.
     again: bool,
+    notice: Option<Notice>,
     /// The draw it was in last.
     drawn: u64,
     /// Who drew it, and is to do so again when it changes.
     views: HashSet<EntityId>,
+}
+
+/// The words in the place of a picture, and what they were drawn for.
+struct Notice {
+    text: String,
+    told: &'static str,
+    color: Hsla,
+    drawing: Drawing,
 }
 
 impl Kept {
@@ -92,6 +104,7 @@ impl Shelf {
         });
         Self {
             pictures: BTreeMap::new(),
+            texts: Texts::default(),
             shown_by: ShownBy::default(),
             draw: 0,
             drawing: false,
@@ -142,6 +155,42 @@ impl Shelf {
             self.read(picture, cx);
         }
         self.pictures.get(picture)?.answer()
+    }
+
+    /// What stands in the place of `picture`, which is not shown.
+    fn notice(
+        this: &Entity<Self>,
+        picture: &Picture,
+        name: &str,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<Drawing> {
+        let shelf = this.read(cx);
+        let kept = shelf.pictures.get(picture)?;
+        let told = kept.refusal.as_ref()?.told();
+        let color = cx.theme().muted_foreground;
+        let file = || Some(picture.path()?.file_name()?.to_string_lossy().into_owned());
+        let text = shelf.texts.of(name).or_else(file).unwrap_or_default();
+        if let Some(notice) = &kept.notice
+            && (&notice.text, notice.told, notice.color) == (&text, told, color)
+        {
+            return Some(notice.drawing.clone());
+        }
+        let drawing = notice::draw(&text, told, window, cx);
+        this.update(cx, |shelf, _| {
+            shelf.pictures.get_mut(picture)?.notice = Some(Notice {
+                text,
+                told,
+                color,
+                drawing: drawing.clone(),
+            });
+            Some(drawing)
+        })
+    }
+
+    /// Learns what the text says about its pictures.
+    pub fn texts(&self) -> Texts {
+        self.texts.clone()
     }
 
     /// All pictures asked for until the window is drawn are on the screen together.
@@ -295,9 +344,26 @@ pub fn source(shelf: &Entity<Shelf>, picture: Picture) -> ImageSource {
     }))
 }
 
-/// The picture in the file `path`.
-pub fn file(shelf: &Entity<Shelf>, path: PathBuf) -> ImageSource {
-    source(shelf, Picture::File(path.into()))
+/// The picture in the file `path`, which the text calls `name`. Why it is not shown stands
+/// in its place.
+pub fn file(shelf: &Entity<Shelf>, path: PathBuf, name: SharedString) -> ImageSource {
+    let shelf = shelf.clone();
+    let picture = Picture::File(path.into());
+    ImageSource::Custom(Arc::new(move |window, cx| {
+        let view = window.current_view();
+        let answer = shelf.update(cx, |shelf, cx| shelf.image(&picture, view, cx));
+        if !matches!(answer, Some(Err(_))) {
+            return answer;
+        }
+        let Some(notice) = Shelf::notice(&shelf, &picture, &name, window, cx) else {
+            return answer;
+        };
+        let notice = Picture::Drawing(notice);
+        match shelf.update(cx, |shelf, cx| shelf.image(&notice, view, cx)) {
+            Some(Err(_)) => answer,
+            drawn => drawn,
+        }
+    }))
 }
 
 /// The drawing, made from what is written in the document.

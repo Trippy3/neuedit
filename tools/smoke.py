@@ -1319,6 +1319,15 @@ def pictures(d, work):
     path.write_bytes(png(2000, 1000, BLUE))
     results.append(check("a picture changed at the same path is shown", shows(app, left, BLUE)
                          and not app.title_has("外部")))
+    # As large and as old as the one before: a tool that copies may keep the time.
+    as_large = max(len(png(2000, 1000, color)) for color in (RED, BLUE))
+    path.write_bytes(png(2000, 1000, RED).ljust(as_large, b"\0"))
+    shown = shows(app, left, RED)
+    held = path.stat()
+    path.write_bytes(png(2000, 1000, BLUE).ljust(as_large, b"\0"))
+    os.utime(path, ns=(held.st_atime_ns, held.st_mtime_ns))
+    results.append(check("a picture written over with the same size and time is shown",
+                         shown and path.stat().st_size == held.st_size and shows(app, left, BLUE)))
     path.write_bytes(png(2000, 1000, GREEN)[:200])
     marked = wait_for(lambda: app.title_has("外部で変更"))
     results.append(check("while it cannot be read, the one before stays, marked",
@@ -1345,6 +1354,34 @@ def pictures(d, work):
                          ground != RED and shows(app, left, RED)))
     app.stop()
 
+    # The buttons over it, for those who do not know the keys. `edge` is above a picture that
+    # fits, and in one that is a step larger.
+    path.write_bytes(first)
+    app = App(d, path)
+    edge, bar = (300, 120), 761
+    shows(app, left, RED)
+    seen = []
+    for x, inside in ((555, True), (471, False), (593, True), (627, False)):
+        app.click(x, bar)
+        seen.append(wait_for(lambda: (app.pixel(*edge) == RED) == inside))
+    results.append(check("a click zooms in, zooms out, shows its own size, and fits it", all(seen), str(seen)))
+    there = len(set(app.row(bar, 440, 220))) > 1
+    xtst.XTestFakeMotionEvent(app.d, -1, app.origin()[0] + 300, app.origin()[1] + 400, 0)
+    xlib.XFlush(app.d)
+    results.append(check("the buttons go when the pointer rests",
+                         there and wait_for(lambda: len(set(app.row(bar, 440, 220))) == 1, 6)))
+    app.stop()
+
+    # One that moves.
+    app = App(d, FIXTURES / "pictures" / "moving.gif")
+    colors = set()
+    until = time.monotonic() + 4
+    while time.monotonic() < until and len(colors) < 3:
+        colors.add(app.pixel(550, 425))
+        time.sleep(0.05)
+    results.append(check("a moving picture plays", len(colors) > 1, str(colors)))
+    app.stop()
+
     # Named like a picture, but text.
     path.write_text("version https://git-lfs.github.com/spec/v1\n")
     app = App(d, path)
@@ -1352,6 +1389,17 @@ def pictures(d, work):
     app.keys("Control_L", "s")
     results.append(check("text named like a picture is edited as text",
                          wait_for(lambda: path.read_text().startswith("zversion")), path.read_text()))
+    app.stop()
+
+    # Text that starts as pictures do.
+    marked = work / "marked.md"
+    marked.write_text("GIF89a is the header used by GIF files.\n")
+    app = App(d, marked)
+    app.keys("Control_L", "e")
+    app.keys("z")
+    app.keys("Control_L", "s")
+    results.append(check("text that starts like a picture is edited as text",
+                         wait_for(lambda: marked.read_text().startswith("zGIF89a")), marked.read_text()))
     app.stop()
 
     # In tabs: one that changes while it is hidden, and one that moves into a window.
@@ -1429,6 +1477,16 @@ def pictures_in_markdown(d, work):
     path.write_bytes(png(2000, 1000, GREEN)[:200])
     time.sleep(1.0)
     results.append(check("while it cannot be read, the one before stays in the text", app.pixel(*left) == BLUE))
+    # As large and as old as the one before: a tool that copies may keep the time.
+    as_large = max(len(png(2000, 1000, color)) for color in (RED, BLUE))
+    path.write_bytes(png(2000, 1000, RED).ljust(as_large, b"\0"))
+    shown = shows(app, left, RED)
+    held = path.stat()
+    path.write_bytes(png(2000, 1000, BLUE).ljust(as_large, b"\0"))
+    os.utime(path, ns=(held.st_atime_ns, held.st_mtime_ns))
+    same = path.stat().st_size == held.st_size and path.stat().st_ino == held.st_ino
+    results.append(check("one written over with the same size and time is shown anew", shown and same
+                         and shows(app, left, BLUE), f"{shown} {same} {app.pixel(*left):06x}"))
     replaced = work / "new.png"
     replaced.write_bytes(png(2000, 2000, GREEN))
     replaced.rename(path)
@@ -1445,6 +1503,9 @@ def pictures_in_markdown(d, work):
     note.write_text("note\n")
     app = App(d, page)
     ground = app.pixel(*left)
+    # The sign and "one" alone end before 220.
+    reason = lambda: any(color != ground for y in range(50, 90) for color in app.row(y, 260, 300))
+    results.append(check("why it is not shown stands in its place", wait_for(reason)))
     path.write_bytes(png(2000, 1000, RED))
     results.append(check("one that was broken at first is shown in the text once it is mended",
                          ground != RED and shows(app, left, RED)))
