@@ -16,7 +16,8 @@ neuedit report.html notes.md .env
 
 <img src="docs/images/edit-en.gif" width="1080" alt="A report in HTML is read, switched to its source with Ctrl+E, changed in one number, saved with Ctrl+S, and read again with the new number.">
 
-- **Reads well.** Markdown with tables, code highlighting and a copy button, Mermaid diagrams and local images; HTML with its own styles and scripts. The source of code and settings files, from Python and Rust to TOML and `.env`, has colors too.
+- **Reads well.** Markdown with tables, code highlighting and a copy button, Mermaid diagrams and local images; HTML with its own styles and scripts; PNG, JPEG, WebP, GIF and SVG pictures. The source of code and settings files, from Python and Rust to TOML and `.env`, has colors too.
+- **Pictures too.** PNG, JPEG, WebP and GIF open in tabs of the same window, to be zoomed and looked at. Neu Edit never writes to them.
 - **One key to the source.** `Ctrl+E` switches between the rendered view and the source, and scrolls to what you were reading, so there is less to search for.
 - **Made for Japanese.** Text layout and input were built and tested with Japanese, using IBus and fcitx5 with Mozc.
 - **Restricted HTML.** A page's JavaScript runs, but requests to the network are blocked, and it can load only files used for display, such as images and styles, from its own folder and below. External links you click open in your default browser.
@@ -142,13 +143,15 @@ On macOS, use `⌘` in place of `Ctrl`, except for `Ctrl+Tab`.
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (also `Ctrl+PageDown`, `Ctrl+PageUp`) |
 | `Ctrl+Shift+N` | Move the tab to a window of its own (or drag it out) |
 | `Ctrl+Shift+T` | Switch between Solarized Light and Dark |
+| `Ctrl++`, `Ctrl+-` | Zoom in, out (pictures) |
+| `Ctrl+0`, `Ctrl+1` | Fit a picture to the window, show it at its own size |
 | `Ctrl+Q` | Quit, closing every window (asks about unsaved edits first) |
 | `F10` | Open the menu (Linux only) |
 
 On macOS, Neu Edit stays when its last window closes; `⌘Q` quits.
 
-The rendered view of Markdown shows your unsaved edits. The rendered view of HTML shows the
-file as last loaded or saved: press `Ctrl+S` to see your edits.
+The rendered views of Markdown and SVG show your unsaved edits. The rendered view of HTML
+shows the file as last loaded or saved: press `Ctrl+S` to see your edits.
 
 Settings are read from `~/.config/neuedit/config.toml`:
 
@@ -156,6 +159,21 @@ Settings are read from `~/.config/neuedit/config.toml`:
 theme = "dark"       # "light" (default) or "dark"
 window = "windows"   # "tabs" (default) or "windows": one window per file
 ```
+
+### Pictures
+
+A picture opens fitted to the window, and a very tall one at its top, as wide as the window.
+Move the mouse over it for the buttons that zoom, or turn the wheel with `Ctrl` held. Drag
+it, or turn the wheel, to see the parts outside the window.
+
+When the file of a picture changes, it is shown anew, in Markdown too. A picture may have
+64 MB and 64 megapixels. GIF and WebP pictures that move are played; of one that is too large
+for that, only the first frame is shown.
+
+An SVG opens as a picture too, and `Ctrl+E` switches to its source. The zoom and the place are
+the same when you come back. With a mistake in the source, the picture before stays, and the
+status line tells the line. Scripts in an SVG do not run, and no file or web address it names
+is loaded.
 
 ### Syntax highlighting
 
@@ -166,15 +184,16 @@ formats, such as `.conf`, stay plain.
 |---|---|
 | Programs | Rust, Python, JavaScript, TypeScript, JSX, TSX, Go, C, shell |
 | Settings and data | JSON, JSONC, TOML, YAML, INI, `.env` |
-| Others | Markdown, HTML, CSS, Dockerfile, Makefile, diff and patch |
+| Others | Markdown, HTML, SVG, CSS, Dockerfile, Makefile, diff and patch |
 
 Files over 2 MiB (256 KiB for `.env`, INI and Dockerfile) are shown without colors, and are
-edited and saved as any other. This limit is not for Markdown and HTML.
+edited and saved as any other. This limit is not for Markdown, HTML and SVG.
 
 ## Limits
 
 - UTF-8 only. Other encodings are refused rather than damaged. Byte order marks and line endings are kept as they were.
-- Files over 10 MB do not open yet.
+- Files over 10 MB do not open yet, except PNG, JPEG, WebP and GIF pictures.
+- An SVG that adapts to dark colors is shown in its light ones.
 - Images from the web are not loaded in Markdown.
 - With fcitx5, a tab moved to a new window starts with Japanese input turned off.
 - If the input method answers very late, clicking while composing can enter the text twice.
