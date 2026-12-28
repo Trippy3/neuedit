@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Make `target/app/Neu Edit.app` of a build of Neu Edit, on macOS.
 
-    python3 -I tools/package-app.py [--dev COMMIT] [NEUEDIT]
+    python3 -I tools/package-app.py [--dev COMMIT [--offered]] [NEUEDIT]
 
 NEUEDIT is the program, `target/release/neuedit` by default, which has to be built. With
 `--dev` it becomes `Neu Edit Dev.app`, to try beside the real one: with an identifier,
-settings and a running instance of its own (`ne_core::edition`), and offered for no files.
+settings and a running instance of its own (`ne_core::edition`), and offered for no files
+unless `--offered` asks for it.
 COMMIT is shown in "About"; without `--dev` it is the one that is checked out. The app is signed for this computer only ("ad hoc", without a
 certificate): on another one, macOS refuses it unless the user allows it.
 """
@@ -50,9 +51,11 @@ def licenses() -> str:
 
 def main() -> None:
     arguments = sys.argv[1:]
-    commit = None
+    commit, offered = None, False
     if arguments[:1] == ["--dev"] and len(arguments) > 1:
         commit, arguments = arguments[1], arguments[2:]
+        if arguments[:1] == ["--offered"]:
+            offered, arguments = True, arguments[1:]
     if len(arguments) > 1 or any(argument.startswith("-") for argument in arguments):
         sys.exit(__doc__)
     if platform.system() != "Darwin":
@@ -72,7 +75,8 @@ def main() -> None:
         info["CFBundleName"] = info["CFBundleDisplayName"] = "Neu Edit Dev"
         info["CFBundleIdentifier"] += ".dev"
         info["CFBundleExecutable"] = info["CFBundleIconFile"] = "neuedit-dev"
-        del info["CFBundleDocumentTypes"]
+        if not offered:
+            del info["CFBundleDocumentTypes"]
 
     app = ROOT / f"target/app/{info['CFBundleName']}.app"
     shutil.rmtree(app, ignore_errors=True)

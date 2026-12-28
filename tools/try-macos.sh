@@ -4,7 +4,8 @@
 #     tools/try-macos.sh [FILE...]        without FILE, samples
 #
 # Everything stays in `target/`. It installs nothing and changes no settings: what is missing
-# is only named. Written for the bash 3.2 of macOS.
+# is only named. Written for the bash 3.2 of macOS. With NE_TRY_OFFERED=1, Finder offers it
+# for the files Neu Edit is for (tools/try-files.sh).
 set -eu
 at=$(pwd)
 cd "$(dirname "$0")/.."
@@ -53,7 +54,8 @@ echo "ビルドしています（コミット ${commit}）。初回は時間が�
 cargo build --release --locked -p neuedit
 
 # The same build again only gets the files, also while it runs.
-built="$commit $(shasum -a 256 target/release/neuedit packaging/macos/* tools/package-app.py | shasum -a 256)"
+offered=${NE_TRY_OFFERED:+--offered}
+built="$commit $offered $(shasum -a 256 target/release/neuedit packaging/macos/* tools/package-app.py | shasum -a 256)"
 if [ ! -d "$app" ] || [ "$(cat "$trial/built" 2> /dev/null)" != "$built" ]; then
     # Never ended from here: it may hold unsaved edits.
     if pgrep -x neuedit-dev > /dev/null; then
@@ -61,7 +63,7 @@ if [ ! -d "$app" ] || [ "$(cat "$trial/built" 2> /dev/null)" != "$built" ]; then
         while pgrep -x neuedit-dev > /dev/null; do sleep 1; done
     fi
     rm -f "$trial/built"
-    python3 -I tools/package-app.py --dev "$commit"
+    python3 -I tools/package-app.py --dev "$commit" $offered
     echo "$built" > "$trial/built"
 fi
 
