@@ -3,7 +3,7 @@
 //! The app binds these in GPUI, and on Linux also catches them in the HTML
 //! preview, which otherwise keeps every key while it has the keyboard focus.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Shortcut {
     OpenFiles,
     /// Show or hide the folder pane.
