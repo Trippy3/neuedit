@@ -34,6 +34,7 @@ impl DocumentView {
                     return div().into_any_element();
                 };
                 let base = self
+                    .place
                     .path
                     .parent()
                     .map(Path::to_path_buf)

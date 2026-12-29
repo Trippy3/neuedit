@@ -18,7 +18,7 @@ impl DocumentView {
     fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let message = format!(
             "このタブで加えた編集を破棄して、{} を読み直しますか？",
-            file_name(&self.path)
+            file_name(&self.place.path)
         );
         let answers = [
             PromptButton::new("編集を破棄"),

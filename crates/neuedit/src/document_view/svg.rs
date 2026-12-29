@@ -76,7 +76,7 @@ impl DocumentView {
             Ok((preview, told)) => {
                 self.show_preview(preview, window, cx);
                 self.follow_svg_page(told, window, cx);
-                self.preview_from = Some(self.identity.clone());
+                self.preview_from = Some(self.place.file().to_path_buf());
                 self.page = Some(svg);
                 self.drawing = Some(drawing);
             }

@@ -23,6 +23,7 @@ mod code_actions;
 mod outside;
 mod page_window;
 mod pictured;
+mod place;
 mod render;
 mod save;
 mod scroll;
@@ -34,6 +35,8 @@ mod typography;
 pub use carry::{Carried, NewPage};
 pub use close::LOST_UNLESS_SAVED;
 pub use outside::DiskStatus;
+use place::Place;
+pub use place::{FileName, file_name};
 pub use render::{TAB_DOT, name_label, tab_dot};
 
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
@@ -50,30 +53,6 @@ pub enum DocumentEvent {
     /// It is about to ask or tell something (`ask_over_tab`): select its tab, so the
     /// question is asked over the file it is about. The prompt opens once this is handled.
     Show,
-}
-
-/// How a path names a file, to find the file's document if it is open.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FileName {
-    /// The file it leads to (`disk::identity`).
-    pub identity: PathBuf,
-    /// The path itself, made absolute.
-    pub opened_by: PathBuf,
-}
-
-impl FileName {
-    pub fn of(path: &Path) -> Self {
-        Self {
-            identity: disk::identity(path),
-            opened_by: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
-        }
-    }
-}
-
-pub fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 /// The file as last read from or written to disk.
@@ -123,22 +102,17 @@ impl Opened {
     }
 }
 
-/// What the file `identity`, opened as `path`, is. One that cannot be read is what its name
-/// says: opening it tells why.
-fn kind_of(path: &Path, identity: &Path) -> FileKind {
-    match disk::read_head(identity) {
-        Ok(head) => FileKind::of(path, &head.bytes, head.whole()),
-        Err(_) => FileKind::from_path(path),
+/// What the file at `place` is. One that cannot be read is what its name says: opening it
+/// tells why.
+fn kind_of(place: &Place) -> FileKind {
+    match disk::read_head(place.file()) {
+        Ok(head) => FileKind::of(&place.path, &head.bytes, head.whole()),
+        Err(_) => FileKind::from_path(&place.path),
     }
 }
 
 pub struct DocumentView {
-    path: PathBuf,
-    /// `path` made absolute: the path the file was named by.
-    opened_by: PathBuf,
-    /// The file's identity (`disk::identity`), to find a file that is already open.
-    /// Follows a symbolic link that comes to lead elsewhere.
-    identity: PathBuf,
+    place: Place,
     kind: FileKind,
     mode: Mode,
     opened: Result<Opened, String>,
@@ -207,14 +181,14 @@ impl DocumentView {
     pub fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Read by the file's own path, so what is read is the file it is known as. A link
         // that moves meanwhile is followed on the check that comes with watching.
-        let identity = disk::identity(&path);
-        let kind = kind_of(&path, &identity);
+        let place = Place::of(path);
+        let kind = kind_of(&place);
         let opened = match kind {
             FileKind::Picture => Ok(Opened::nothing()),
-            _ => open(&identity),
+            _ => open(place.file()),
         };
         timing::mark("file_read");
-        let mut this = Self::empty(path, identity, kind, opened, cx);
+        let mut this = Self::empty(place, kind, opened, cx);
         this.watch_keys(window, cx);
         if let Ok(opened) = &this.opened {
             match kind {
@@ -225,9 +199,10 @@ impl DocumentView {
                     this.set_text_view(Some(text_view), cx);
                     this.show_pictures_of(cx.new(Shelf::new), cx);
                 }
-                FileKind::Html if !may_hold(kind, &this.identity) => {
+                FileKind::Html if !may_hold(kind, this.place.file()) => {
                     let name = this
-                        .identity
+                        .place
+                        .file()
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy();
@@ -237,11 +212,11 @@ impl DocumentView {
                     let page = html::PageBytes::new(document::encode(&opened.text, opened.format));
                     let dark = cx.theme().mode.is_dark();
                     // Made from the file read, not by following the link again.
-                    let file = this.identity.clone();
+                    let file = this.place.file().to_path_buf();
                     match html::build(&file, page.clone(), dark, window, cx) {
                         Ok(preview) => {
                             this.show_preview(preview, window, cx);
-                            this.preview_from = Some(this.identity.clone());
+                            this.preview_from = Some(this.place.file().to_path_buf());
                             this.page = Some(page);
                         }
                         Err(error) => this.opened = Err(format!("WebView を作れません: {error:#}")),
@@ -268,16 +243,13 @@ impl DocumentView {
 
     /// A document of `opened`, showing nothing yet and not following the disk.
     fn empty(
-        path: PathBuf,
-        identity: PathBuf,
+        place: Place,
         kind: FileKind,
         opened: Result<Opened, String>,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
-            identity,
-            opened_by: std::path::absolute(&path).unwrap_or_else(|_| path.clone()),
-            path,
+            place,
             kind,
             mode: kind.initial_mode(),
             opened,
@@ -319,7 +291,7 @@ impl DocumentView {
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        &self.place.path
     }
 
     /// Why the file could not be opened, if it could not. Such a tab does not follow the file.
@@ -330,7 +302,7 @@ impl DocumentView {
     /// Whether this document was opened by the path `name` was given as. This counts on
     /// its own for a link that moved on before the watch told this document.
     pub fn opened_as(&self, name: &FileName) -> bool {
-        self.opened_by == name.opened_by
+        self.place.name.opened_by == name.opened_by
     }
 
     /// Whether this document is the file `name` leads to, and can show it. Two documents
@@ -338,7 +310,7 @@ impl DocumentView {
     /// whose link leads to a file it may not show (`serve::may_be_page`) only follows
     /// that file, waiting for the link to come back; named, the file opens on its own.
     pub fn is_file(&self, name: &FileName) -> bool {
-        self.identity == name.identity && may_hold(self.kind, &self.identity)
+        self.place.name.identity == name.identity && may_hold(self.kind, self.place.file())
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -469,7 +441,7 @@ impl DocumentView {
             let mut state = EditorState::new(window, cx)
                 .line_number(true)
                 .searchable(true);
-            colors = Syntax::from_path(&self.path)
+            colors = Syntax::from_path(&self.place.path)
                 .map(|syntax| SyntaxColors::new(syntax, text.len(), &mut state, cx));
             state.default_value(text)
         });

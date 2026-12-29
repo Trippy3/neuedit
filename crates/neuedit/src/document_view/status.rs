@@ -39,7 +39,7 @@ impl DocumentView {
     /// The file's whole path as the user is shown it (the home folder as `~`).
     pub fn shown_path(&self) -> String {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        status::path_label(&self.opened_by, home.as_deref())
+        status::path_label(&self.place.name.opened_by, home.as_deref())
     }
 
     pub fn status_line(&self, cx: &App) -> StatusLine {

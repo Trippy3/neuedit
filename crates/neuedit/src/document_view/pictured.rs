@@ -82,7 +82,7 @@ impl DocumentView {
 
     fn ask_for_picture(&self, cx: &App) -> Option<Ask> {
         let pictured = self.pictured.as_ref()?;
-        let path = self.path.clone();
+        let path = self.place.path.clone();
         if !self.active {
             return Some(Ask::OnlyWhetherItIsThere(path));
         }
@@ -123,7 +123,7 @@ impl DocumentView {
             Found::New(stamp, read) => {
                 pictured.seen = stamp;
                 if let Err(refusal) = &read {
-                    let path = self.identity.display();
+                    let path = self.place.file().display();
                     let error = told::line(&format!("picture not shown: {path}: {refusal}"));
                     eprintln!("{error}");
                 }

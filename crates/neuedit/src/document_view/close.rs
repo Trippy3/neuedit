@@ -24,7 +24,10 @@ impl DocumentView {
             return decision;
         }
         // Asked as the tab closes, so the answers need not say "close" (VS Code, macOS).
-        let message = format!("{} に加えた変更を保存しますか？", file_name(&self.path));
+        let message = format!(
+            "{} に加えた変更を保存しますか？",
+            file_name(&self.place.path)
+        );
         // An unselected tab's file is not on screen: the path tells which file it is
         // (another tab may have the same name).
         let detail = if self.active {
@@ -108,7 +111,7 @@ impl DocumentView {
     ) {
         let message = format!(
             "ほかのプログラムが {} を変更しました。上書きしますか？",
-            file_name(&self.path)
+            file_name(&self.place.path)
         );
         let detail = format!(
             "{}\n\n上書きすると、ほかのプログラムの変更は失われます。編集を破棄すると、このタブで加えた編集は失われます。",

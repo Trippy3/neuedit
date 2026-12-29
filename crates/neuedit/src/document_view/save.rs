@@ -54,7 +54,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = file_name(&self.path);
+        let name = file_name(&self.place.path);
         // Overwriting loses the other program's changes and discarding loses the user's:
         // no `Ok` button, so the prompt opens on cancel and Enter alone loses nothing.
         let path = self.shown_path();
@@ -116,7 +116,9 @@ impl DocumentView {
         let bytes = document::encode(&text, opened.format);
         // Asked about the file the save writes, wherever the link leads by now.
         let kind = self.kind;
-        opened.stamp = disk::save_if(&self.path, &bytes, expected, |file| may_hold(kind, file))?;
+        opened.stamp = disk::save_if(&self.place.path, &bytes, expected, |file| {
+            may_hold(kind, file)
+        })?;
         opened.text = text;
         if self.kind == FileKind::Svg {
             let text = opened.text.clone();
