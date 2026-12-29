@@ -59,8 +59,12 @@ NO_MAC = ("macos (26)", "cancelled", "", [GIVEN_UP, CROWDED])
 
 class Again(unittest.TestCase):
     def tried(self, github):
-        with mock.patch.multiple(ci_again, ask=github.ask, again=github.again, wait=lambda run: None):
-            ci_again.follow(7)
+        """How often it is run again, if this is started for each attempt, as on GitHub."""
+        with mock.patch.multiple(ci_again, ask=github.ask, again=github.again):
+            before = None
+            while before != github.number:
+                before = github.number
+                ci_again.look_at(7)
         return github.number
 
     def test_until_it_has_a_mac(self):
@@ -107,15 +111,6 @@ class Again(unittest.TestCase):
         closed = GitHub([[NO_MAC], [GOOD]])
         closed.pulls = []
         self.assertEqual(self.tried(closed), 0)
-
-    def test_waiting_outlasts_a_few_errors(self):
-        error = subprocess.CalledProcessError(1, "gh")
-        for answers, fine in ([error] * (ci_again.PATIENCE - 1) + [{"status": "queued"}, error, {"status": "completed"}], True), ([error] * 50, False):
-            with self.subTest(fine), mock.patch.object(ci_again.time, "sleep"), mock.patch.object(ci_again, "ask", side_effect=answers):
-                if fine:
-                    ci_again.wait(7)
-                else:
-                    self.assertRaises(subprocess.CalledProcessError, ci_again.wait, 7)
 
     def test_github_refuses(self):
         github = GitHub([[NO_MAC], [GOOD]])

@@ -4,16 +4,16 @@
     python3 -I tools/ci_again.py RUN
 
 GitHub gives a job up that has waited 15 minutes for a Mac. This runs those jobs of the workflow
-run RUN again, and waits for what comes of it, TIMES in all. Nothing else is run again: not a run
-in which something failed or was cancelled by someone, and none of a commit that is no longer the
-newest. Needs `gh` with the right to write `actions`. Runs nothing of a pull request.
+run RUN again, TIMES in all. It does not wait: GitHub starts it anew for what comes of them.
+Nothing else is run again: not a run in which something failed or was cancelled by someone, and
+none of a commit that is no longer the newest. Needs `gh` with the right to write `actions`. Runs
+nothing of a pull request.
 """
 
 import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -23,8 +23,6 @@ import release  # noqa: E402
 TIMES = 5
 # In the words of GitHub. If they change, nothing is run again.
 GIVEN_UP = "The job was not acquired by Runner of type hosted"
-PAUSE = 60
-PATIENCE = 10  # Answers in a row that may fail while it waits.
 
 
 def gh(*arguments):
@@ -41,20 +39,6 @@ def ask(path):
 
 def again(run):
     gh("--method", "POST", f"{repository()}/actions/runs/{run}/rerun-failed-jobs")
-
-
-def wait(run):
-    failed = 0
-    while True:
-        time.sleep(PAUSE)  # At first, until it has begun.
-        try:
-            if ask(f"actions/runs/{run}")["status"] == "completed":
-                return
-            failed = 0
-        except (subprocess.CalledProcessError, ValueError):
-            failed += 1
-            if failed == PATIENCE:
-                raise
 
 
 def stands_at(kind, name):
@@ -101,18 +85,15 @@ def reason_to_stop(number, run):
     return None
 
 
-def follow(number):
-    while True:
-        run = ask(f"actions/runs/{number}")
-        if reason := reason_to_stop(number, run):
-            print(f"run {number}, attempt {run['run_attempt']}: {reason}", flush=True)
-            return
-        print(f"run {number}, attempt {run['run_attempt']}: no Mac; again", flush=True)
+def look_at(number):
+    run = ask(f"actions/runs/{number}")
+    reason = reason_to_stop(number, run)
+    print(f"run {number}, attempt {run['run_attempt']}: {reason or 'no Mac; again'}", flush=True)
+    if reason is None:
         again(number)
-        wait(number)
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 2 or not sys.argv[1].isascii() or not sys.argv[1].isdigit():
         raise SystemExit(__doc__)
-    follow(int(sys.argv[1]))
+    look_at(int(sys.argv[1]))
