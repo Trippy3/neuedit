@@ -45,12 +45,19 @@ For Ubuntu 22.04 and 24.04 on amd64.
 
 #### With apt
 
-Add the repository once. The first file is the key that Neu Edit's packages are signed with, the second says where they are, and the third lets apt take nothing but `neuedit` from there.
+Add the repository once. First the key that Neu Edit's packages are signed with. It is put in place only if its fingerprint is `FINGERPRINT`:
 
 ```bash
-sudo wget -O /etc/apt/keyrings/neuedit-archive-keyring.gpg \
-  https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg
+key=$(mktemp) &&
+  wget -nv -O "$key" https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg &&
+  [ "$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10 }')" = FINGERPRINT ] &&
+  sudo install -m 644 "$key" /etc/apt/keyrings/neuedit-archive-keyring.gpg &&
+  echo "The key is added" || echo "The key is NOT added" >&2
+```
 
+Then the address, and a rule that keeps apt from taking anything but `neuedit` from there by accident. As with every repository, you trust whoever holds the key.
+
+```bash
 sudo tee /etc/apt/sources.list.d/neuedit.sources << 'END'
 Types: deb
 URIs: https://github.com/Trippy3/neuedit/releases/

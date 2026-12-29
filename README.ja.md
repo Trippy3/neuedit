@@ -43,12 +43,19 @@ Ubuntu 22.04 と 24.04 の amd64 に対応しています。
 
 #### APT で入れる
 
-初めに一度だけ、配布元を登録します。1 つ目のファイルは Neu Edit のパッケージの署名を確かめる鍵、2 つ目は配布元の場所です。3 つ目で、この配布元からは `neuedit` だけを受け取るようにします。
+初めに一度だけ、配布元を登録します。まず、パッケージの署名を確かめる鍵を入れます。フィンガープリントが `FINGERPRINT` と一致したときだけ、鍵が置かれます。
 
 ```bash
-sudo wget -O /etc/apt/keyrings/neuedit-archive-keyring.gpg \
-  https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg
+key=$(mktemp) &&
+  wget -nv -O "$key" https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg &&
+  [ "$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10 }')" = FINGERPRINT ] &&
+  sudo install -m 644 "$key" /etc/apt/keyrings/neuedit-archive-keyring.gpg &&
+  echo "The key is added" || echo "The key is NOT added" >&2
+```
 
+次に、配布元の場所と、そこから `neuedit` 以外を誤って取り込まないための設定を加えます。ほかの配布元と同じく、鍵の持ち主を信頼することが前提です。
+
+```bash
 sudo tee /etc/apt/sources.list.d/neuedit.sources << 'END'
 Types: deb
 URIs: https://github.com/Trippy3/neuedit/releases/

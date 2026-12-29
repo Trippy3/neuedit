@@ -3,7 +3,8 @@
 
     python3 -I tools/try_apt.py [IMAGE...]      ubuntu:22.04 and ubuntu:24.04 by default
 
-What the README says to do, with packages that have nothing in them, a key that is thrown away and a server on this computer alone.
+What the README says to do, with packages that have nothing in them, a key that is thrown away
+and a server on this computer alone.
 Nothing here is changed or installed. Needs docker, gpg and dpkg-dev.
 """
 
@@ -22,6 +23,7 @@ import apt_index  # noqa: E402
 
 LATEST = "/releases/latest/download/"
 GITHUB = "https://github.com/Trippy3/neuedit"
+TOLD_KEY = re.compile(r"= (FINGERPRINT|[0-9A-F]{40}) \]")  # Where the README compares it.
 # Runs in the container. What is newest is what /try/latest says, for the server too.
 STEPS = r"""
 set -u
@@ -31,13 +33,19 @@ has() { dpkg-query -W -f '${Version}' "$1" 2>/dev/null; }
 newest() { echo "$1" > /try/latest; }
 # Fails for a warning, too: apt goes on with the old index then.
 update() { apt-get update -o APT::Update::Error-Mode=any > /tmp/said 2>&1; }
+{ apt-get update && apt-get install -y --no-install-recommends gpg; } > /tmp/said 2>&1 || { cat /tmp/said; exit 1; }
 rm -rf /etc/apt/sources.list /etc/apt/sources.list.d/*
 # The images have neither of the two. The key is the one that the trial has made.
 sudo() { "$@"; }
-wget() { [ "$1" = -O ] && [ "${3##*/}" = neuedit-archive-keyring.gpg ] && cp /try/one.gpg "$2"; }
+wget() { [ "$2" = -O ] && [ "${4##*/}" = neuedit-archive-keyring.gpg ] && cp "/try/$served" "$3"; }
+key_there() { cmp -s /try/one.gpg /etc/apt/keyrings/neuedit-archive-keyring.gpg && echo yes; }
+served=one.gpg; . /try/key > /dev/null; is "the key is added" "$(key_there)" yes
+for served in two.gpg none.gpg; do . /try/key > /dev/null 2>&1; done
+is "another key, or none, does not take its place" "$(key_there)" yes
 . /try/add > /dev/null; is "the repository is added" $? 0
 
 newest v0.3.0; update; is "the index is taken" $? 0
+is "without a warning" "$(grep -cE '^(W|E|Warning|Error):' /tmp/said)" 0
 [ "$wrong" = 0 ] || cat /tmp/said
 apt-get install -y neuedit > /tmp/said 2>&1; is "it is installed" "$(has neuedit)" 0.3.0-1
 newest v0.3.1; update; is "a new version is seen" $? 0
@@ -46,6 +54,9 @@ apt-get upgrade -y > /tmp/said 2>&1; is "the index before still leads to its ver
 update; apt-get upgrade -y > /tmp/said 2>&1; is "it is updated" "$(has neuedit)" 0.3.2-1
 newest changed; update; is "a changed index is refused" "$([ $? != 0 ] && echo yes)" yes
 newest foreign; update; is "one with another signature is refused" "$([ $? != 0 ] && echo yes)" yes
+newest renamed; update; is "one that calls itself Ubuntu is refused" "$([ $? != 0 ] && echo yes)" yes
+is "for its name" "$(grep -c "changed its 'Origin' value" /tmp/said)" 1
+apt-get install -y sudo-extra > /tmp/said 2>&1; is "and gives nothing else" "$(has sudo-extra)" ""
 newest none; update; is "a version without an index is told" "$([ $? != 0 ] && echo yes)" yes
 is "and what is installed stays" "$(has neuedit)" 0.3.2-1
 newest more; update; is "an index with more in it" $? 0
@@ -104,17 +115,19 @@ def make_releases(folder):
     for version in ("0.3.0", "0.3.1", "0.3.2"):
         release(f"v{version}", version)
     changed = release("changed", "0.3.3") / "InRelease"
-    changed.write_bytes(changed.read_bytes().replace(b"Suite: stable", b"Suite: stabil"))
+    changed.write_bytes(changed.read_bytes().replace(b"Label: Neu", b"Label: Now"))
     release("foreign", "0.3.3", "home2", other)
     (folder / "releases/none").mkdir()
-    more = release("more", "0.3.2")
-    extra = make_deb(folder, "9.0", name="sudo-extra").rename(more / "extra.deb")
-    index = (more / "Packages").read_bytes() + (
-        f"\n{apt_index.fields(extra).strip()}\nFilename: download/more/extra.deb\nSize: {extra.stat().st_size}\n"
-        f"SHA256: {apt_index.hashlib.sha256(extra.read_bytes()).hexdigest()}\n").encode()
-    (more / "Packages").write_bytes(index)
-    with mock.patch.dict(os.environ, GNUPGHOME=str(folder / "home")):
-        (more / "InRelease").write_bytes(apt_index.sign(apt_index.release_file(index), key))
+    # Signed by the right key, with one more package in it; the second under the name of another repository, too.
+    for tag, origin in (("more", apt_index.ORIGIN), ("renamed", "Ubuntu")):
+        more = release(tag, "0.3.2")
+        extra = make_deb(folder, "9.0", name="sudo-extra").rename(more / "extra.deb")
+        index = (more / "Packages").read_bytes() + (
+            f"\n{apt_index.fields(extra).strip()}\nFilename: download/{tag}/extra.deb\nSize: {extra.stat().st_size}\n"
+            f"SHA256: {apt_index.hashlib.sha256(extra.read_bytes()).hexdigest()}\n").encode()
+        (more / "Packages").write_bytes(index)
+        with mock.patch.dict(os.environ, GNUPGHOME=str(folder / "home")), mock.patch.object(apt_index, "ORIGIN", origin):
+            (more / "InRelease").write_bytes(apt_index.sign(apt_index.release_file(index), key))
 
 
 def serve(folder, shared):
@@ -160,9 +173,11 @@ def main(images):
             port = serve(folder, shared)
             (shared / "latest").write_text("v0.3.0\n")
             (shared / "latest").chmod(0o666)
-            for name, commands in (("add", commands_of("tee /etc/apt")), ("drop", commands_of("rm /etc/apt"))):
-                (shared / name).write_text(commands.replace(f"{GITHUB}/releases/", f"http://127.0.0.1:{port}/releases/"))
-            (shared / "one.gpg").write_bytes((folder / "one.gpg").read_bytes())
+            for name, what in (("key", "--show-keys"), ("add", "tee /etc/apt"), ("drop", "rm /etc/apt")):
+                commands = commands_of(what).replace(f"{GITHUB}/releases/", f"http://127.0.0.1:{port}/releases/")
+                (shared / name).write_text(TOLD_KEY.sub(f"= {apt_index.fingerprint(folder / 'one.gpg')} ]", commands))
+            for name in ("one.gpg", "two.gpg"):
+                (shared / name).write_bytes((folder / name).read_bytes())
             print(f"== {image}", flush=True)
             done = subprocess.run(["docker", "run", "--rm", "--network", "host", "--memory", "1g",
                                    "--volume", f"{shared}:/try", image, "bash", "-c", STEPS])

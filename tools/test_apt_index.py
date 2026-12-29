@@ -95,13 +95,13 @@ class Readme(unittest.TestCase):
     """What users are told, in both languages."""
 
     def test_the_commands_are_the_same(self):
-        for what in ("tee /etc/apt", "apt install neuedit", "rm /etc/apt"):
+        for what in ("--show-keys", "tee /etc/apt", "apt install neuedit", "rm /etc/apt"):
             self.assertEqual(try_apt.commands_of(what), try_apt.commands_of(what, "README.ja.md"))
 
     def test_what_is_added_is_what_is_removed(self):
-        files = [sorted(set(re.findall(r"/etc/apt/\S+/\S*neuedit\S*", try_apt.commands_of(f"{what} /etc/apt"))))
-                 for what in ("tee", "rm")]
-        # The first is named twice where it is added: `wget -O` and `Signed-By`.
+        added = try_apt.commands_of("--show-keys") + try_apt.commands_of("tee /etc/apt")
+        files = [sorted(set(re.findall(r"/etc/apt/\S+/\S*neuedit\S*", commands)))
+                 for commands in (added, try_apt.commands_of("rm /etc/apt"))]
         self.assertEqual(files[0], files[1])
         self.assertEqual(len(files[0]), 3)
 
@@ -109,8 +109,9 @@ class Readme(unittest.TestCase):
     def test_the_key_is_the_one_that_is_told(self):
         shown = apt_index.fingerprint(apt_index.KEY)
         for readme in ("README.md", "README.ja.md"):
-            text = (apt_index.KEY.parents[2] / readme).read_text(encoding="utf-8")
-            self.assertIn(shown, re.sub(r"(?<=[0-9A-F]) +(?=[0-9A-F]{4})", "", text))
+            with self.subTest(readme):
+                text = (apt_index.KEY.parents[2] / readme).read_text(encoding="utf-8")
+                self.assertEqual((text.count(shown), text.count("FINGERPRINT")), (2, 0))  # Told, and compared.
 
 
 if __name__ == "__main__":

@@ -258,19 +258,55 @@ def introduce(tag, text):
     return change_release(draft, tag, body=f"{text}\n{RULE}{made}")
 
 
-def fetch_draft(tag, folder):
-    """The package in the draft, if it is as SHA256SUMS says and the workflow made it for this tag."""
-    version = from_tag(tag)
+def download(tag, folder, names):
+    patterns = [word for name in names for word in ("--pattern", name)]
+    subprocess.run(["gh", "release", "download", tag, "--repo", REPOSITORY.removeprefix("repos/"), "--dir", folder,
+                    *patterns], check=True)
+
+
+def attested(deb, tag):
+    """Fails unless the workflow made `deb` for this tag."""
     if subprocess.run(["gh", "attestation", "--help"], capture_output=True).returncode:
         raise SystemExit("this gh cannot verify attestations: RELEASING.md says how to use a newer one")
-    subprocess.run(["gh", "release", "download", tag, "--repo", REPOSITORY.removeprefix("repos/"), "--dir", folder,
-                    "--pattern", deb_file(version), "--pattern", "SHA256SUMS"], check=True)
-    check_package(folder, version)
-    deb = folder / deb_file(version)
     subprocess.run(["gh", "attestation", "verify", deb, "--repo", REPOSITORY.removeprefix("repos/"),
                     "--signer-workflow", f"{REPOSITORY.removeprefix('repos/')}/.github/workflows/release.yml",
                     "--source-ref", f"refs/tags/{tag}"], check=True)
+
+
+def digest(path):
+    return f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
+
+
+def fetch_draft(draft, tag, folder, more=()):
+    """The package in the draft, if the workflow made it and it is as SHA256SUMS says; and the files in `more`."""
+    version = from_tag(tag)
+    names = [deb_file(version), "SHA256SUMS", *more]
+    download(tag, folder, names)
+    if not {(name, digest(folder / name)) for name in names} <= set(files_of(draft)):
+        raise SystemExit("the files fetched are not the ones that the draft lists")
+    check_package(folder, version)
+    deb = folder / deb_file(version)
+    attested(deb, tag)
     return deb
+
+
+def key_of(tag):
+    """The public key in the tagged commit: what users have."""
+    path = apt_index.KEY.relative_to(ROOT).as_posix()
+    return subprocess.run(["git", "show", f"{tag}:{path}"], cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
+
+
+def check_index(draft, tag):
+    """Fails unless apt can install the version from what the draft holds, which is fetched anew."""
+    if not apt_index.KEY.is_file():
+        raise SystemExit(f"there is no key to check the index for apt with: {apt_index.KEY}")
+    if key_of(tag) != apt_index.KEY.read_bytes():
+        raise SystemExit(f"{tag} has another key for apt than {apt_index.KEY}")
+    if not set(apt_index.FILES) <= {file["name"] for file in draft["assets"]}:
+        raise SystemExit(f"the draft has no index for apt: `sign-apt {tag}` adds it")
+    with tempfile.TemporaryDirectory() as folder:
+        deb = fetch_draft(draft, tag, Path(folder), apt_index.FILES)
+        apt_index.check(Path(folder), deb, from_tag(tag), apt_index.KEY)
 
 
 def upload(tag, paths):
@@ -287,8 +323,8 @@ def sign_apt(tag):
     if draft["tag_name"] != tag:
         raise SystemExit(f"the draft's tag is {draft['tag_name']!r}, not {tag!r}: `introduce` puts it right")
     with tempfile.TemporaryDirectory() as folder:
-        made = apt_index.write(fetch_draft(tag, Path(folder)), version, Path(folder))
-        own = [(path.name, f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}") for path in made]
+        made = apt_index.write(fetch_draft(draft, tag, Path(folder)), version, Path(folder), apt_index.KEY)
+        own = [(path.name, digest(path)) for path in made]
         upload(tag, made)
     after = github(f"releases/{draft['id']}")
     others = [file for file in files_of(draft) if file[0] not in apt_index.FILES]
@@ -305,10 +341,9 @@ def publish(tag):
         raise SystemExit(f"the draft's tag is {draft['tag_name']!r}, not {tag!r}: `introduce` puts it right")
     if draft["prerelease"] != is_candidate(version):
         raise SystemExit("only a candidate is a prerelease")
-    # apt looks into the newest version: without an index there, updates fail for everyone.
-    if apt_index.KEY.is_file() and not is_candidate(version):
-        if not set(apt_index.FILES) <= {file["name"] for file in draft["assets"]}:
-            raise SystemExit(f"the draft has no index for apt: `sign-apt {tag}` adds it")
+    # apt looks into the newest version: without a good index there, updates fail for everyone.
+    if not is_candidate(version):
+        check_index(draft, tag)
     # Without the tag, GitHub would make one, of whatever `main` is by now.
     github(f"git/ref/tags/{tag}")
     return change_release(draft, tag, draft=False)
