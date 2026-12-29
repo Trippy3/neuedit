@@ -44,6 +44,8 @@ jobs:
           python3 -I tools/test_apt_index.py
       - name: The check of default apps
         run: python3 -I tools/test_default_apps.py
+      - name: The check of what a Mac shows
+        run: python3 -I tools/test_page_probe.py
       - name: Every crate's license is at hand
         # Here for every change of a dependency; the package needs them.
         run: python3 -I tools/licenses.py "$RUNNER_TEMP/licenses"
