@@ -53,12 +53,42 @@ Publish a candidate only for others to try.
 2. Open a pull request that sets the version to `0.2.0` and turns **Unreleased** into `## 0.2.0 - 2027-01-31`, with a new, empty **Unreleased** above it. It changes nothing else. As the version changes, GitHub tries this pull request on every version of macOS (the list is in `tools/release.py`), and other changes on one: wait for the macOS workflow too, which `main` does not ask for. Without a candidate, run all of `tools/smoke-parallel.sh` and `tools/ime/run.sh` first, unless that was done and nothing they test has changed.
 3. Merge it and wait for CI. Tag that commit, by its hash: `git tag v0.2.0 HASH && git push origin v0.2.0`. After a candidate, look once more first, `git diff --stat v0.2.0-rc.1 HASH`: only `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` may be there.
 4. Install the package from the draft over the one before, start it, open and save a file. Check the files by `SHA256SUMS` and `gh attestation verify`, and read the draft's text against the README. The disk image needs a Mac again only if something in it has changed that matters there since it was tried.
-5. Write an introduction in Japanese and English to a file and put it at the top of the draft's text: `python3 -I tools/release.py introduce v0.2.0 FILE`. The file has the introduction alone. The changelog, folded, and how to install are in the draft already. Then publish it: `python3 -I tools/release.py publish v0.2.0`. Do not edit the draft in another way. GitHub can replace its tag by `untagged-...` then, and would publish it so; these two name the tag with each change, and look at it before and after.
+5. Write an introduction in Japanese and English to a file and put it at the top of the draft's text: `python3 -I tools/release.py introduce v0.2.0 FILE`. The file has the introduction alone. The changelog, folded, and how to install are in the draft already. Sign the index for apt: `python3 -I tools/release.py sign-apt v0.2.0` (below). Then publish it: `python3 -I tools/release.py publish v0.2.0`. Do not edit the draft in another way. GitHub can replace its tag by `untagged-...` then, and would publish it so; these three name the tag with each change, and look at it before and after.
 
 Once published, neither files nor tags are replaced. What is wrong is fixed in the next
 version.
 
-### 3. Homebrew
+### 3. The index for apt
+
+apt installs Neu Edit from the releases themselves: `releases/latest/download/` is the repository, and holds `InRelease` and `Packages` beside the package. They have to be in the draft before it is published, as no file can be added later. apt looks into the newest version alone, so `publish` refuses one without them.
+
+`python3 -I tools/release.py sign-apt v0.2.0` fetches the package from the draft, checks it by `SHA256SUMS` and its attestation, describes it in `Packages`, signs that, and adds both files to the draft. gpg asks for the password of the key. It may be run again until the draft is published. `publish` fetches all of it anew, and publishes only if the key is that of the tagged commit, the package has its checksum and attestation, and the index is signed by that key, has the name `Neu Edit` and leads to this package alone. Both take a `gh` that knows `gh attestation`, which the one of Ubuntu 22.04 and 24.04 may not: unpack a [newer one](https://github.com/cli/cli/releases) anywhere and put its folder first, `PATH=FOLDER/bin:$PATH python3 -I tools/release.py sign-apt v0.2.0`.
+
+Before the first release with it, and when `tools/apt_index.py` changes, run `python3 -I tools/try_apt.py`: installing, updating and what has to be refused, with the commands of the README, in containers and with a key that is thrown away. After publishing, do in a container what the README says, with the real address.
+
+GitHub tells apt which version is the latest one with a delay, and for each file apart. In the first minutes after publishing, `apt update` may get the old index, or a new `InRelease` with an old `Packages`. It fails then, keeps what it had, and works a little later: wait some minutes before trying it. If a version without a good index was published after all, making the one before the latest again (`gh release edit v0.1.0 --latest`) brings the old index back, with the same delay. The files of a published version cannot be changed.
+
+The key signs what runs as root on the computers of users:
+
+- It is for this alone, and has a long password of its own. Its secret half stays with the maintainer, not on GitHub, and never in this repository. The public half is `packaging/linux/neuedit-archive-keyring.gpg`. Both READMEs tell its fingerprint and compare it.
+- It was made with `gpg --quick-gen-key "Neu Edit Archive Signing Key" ed25519 sign never`. It has no end date: users have a copy of the public half, and would get no updates after that date.
+- A copy of the secret half and of the certificate that revokes it are on an encrypted medium that is not left in the computer. They are written there directly, not to the disk first: `gpg --armor --output MEDIUM/neuedit-key.asc --export-secret-keys FINGERPRINT` and `cp ~/.gnupg/openpgp-revocs.d/FINGERPRINT.rev MEDIUM/`.
+- Once a year, see that the copy can be read and used. In a folder that is thrown away: `export GNUPGHOME=$(mktemp -d)`, `gpg --import MEDIUM/neuedit-key.asc`, `echo test | gpg --clearsign | gpg --verify`, then `gpgconf --kill all`, `rm -r "$GNUPGHOME"` and `unset GNUPGHOME`. Look also who may publish releases, and whether the READMEs have the right fingerprint.
+- To change the key while it is safe, first release a version whose package brings the new public half to those who have the old one, signed by the old key.
+
+What if the key is lost, or known to others:
+
+- Revoking it reaches nobody by itself. The computers of users have a copy of the public half, look nowhere for news of it, and go on trusting it.
+- Users have to act: remove the old file and add the new key, as the README says. Until then a lost key means no updates for them, and a stolen one that whoever has it can sign packages for them. To be served such packages they would also have to be led to another place than our releases, or our account on GitHub be taken over.
+- So: make a new key, change the file and the fingerprint in both READMEs, release a version signed by the new one, and say what to do at the top of the README, in the release and in a security advisory. Those who only run `apt update` see an error about the signature, not the reason.
+
+What the rule for apt in the README is worth:
+
+- It keeps apt from taking another package from here by accident. It goes by the name in the signed index, `Origin`, which whoever has the key can change. `publish` refuses another name, and apt itself refuses a repository that changes it, until the user agrees. Someone who adds the repository for the first time after such a change is not protected by it.
+- A rule by the host would not depend on us, but the host is `github.com`, and would also hold for other repositories there.
+- It does not limit what `neuedit` itself may do: every package runs its scripts as root when it is installed.
+
+### 4. Homebrew
 
 The [tap](https://github.com/Trippy3/homebrew-tap) looks for a new version every 6 hours and opens a pull request for it. To have it at once:
 

@@ -7,12 +7,13 @@
     python3 -I tools/release.py older v0.1.0 FOLDER       fetches the package it has to update, if any
     python3 -I tools/release.py systems [BASE]            the versions of macOS to try, as JSON
     python3 -I tools/release.py introduce v0.1.0 FILE     puts FILE at the top of the draft's text
+    python3 -I tools/release.py sign-apt v0.1.0           signs the index for apt, and adds it to the draft
     python3 -I tools/release.py publish v0.1.0            publishes the draft, if it is still in order
 
 Every version of macOS is tried before a release: without BASE, and when the version in
 Cargo.toml is another than in the commit BASE. Any other change is tried on EVERYDAY alone.
 
-The last two are for a maintainer, with a `gh` that is logged in. Drafts are changed by them
+The last three are for a maintainer, with a `gh` that is logged in. Drafts are changed by them
 alone: GitHub can give a draft another tag, `untagged-...`, when something else in it is edited.
 
 A version is X.Y.Z, or X.Y.Z-rc.N for a candidate. Nothing else is released.
@@ -24,7 +25,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python3 -I` leaves it out
+import apt_index  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 REPOSITORY = "repos/Trippy3/neuedit"
@@ -99,9 +104,9 @@ def notes(changelog, version):
 
 ### Ubuntu
 
-Tested on Ubuntu 22.04 and 24.04, amd64. Download `{deb_file(version)}` and `SHA256SUMS`.
+Tested on Ubuntu 22.04 and 24.04, amd64. To install it with apt and get updates with those of the system, follow the [README](https://github.com/Trippy3/neuedit/blob/v{version}/README.md#ubuntu).
 
-In their folder, run this. It installs that file, and only if its checksum is right:
+To install the file by itself, download `{deb_file(version)}` and `SHA256SUMS`. In their folder, run this. It installs that file, and only if its checksum is right:
 
 ```bash
 deb={deb_file(version)}
@@ -253,6 +258,81 @@ def introduce(tag, text):
     return change_release(draft, tag, body=f"{text}\n{RULE}{made}")
 
 
+def download(tag, folder, names):
+    patterns = [word for name in names for word in ("--pattern", name)]
+    subprocess.run(["gh", "release", "download", tag, "--repo", REPOSITORY.removeprefix("repos/"), "--dir", folder,
+                    *patterns], check=True)
+
+
+def attested(deb, tag):
+    """Fails unless the workflow made `deb` for this tag."""
+    if subprocess.run(["gh", "attestation", "--help"], capture_output=True).returncode:
+        raise SystemExit("this gh cannot verify attestations: RELEASING.md says how to use a newer one")
+    subprocess.run(["gh", "attestation", "verify", deb, "--repo", REPOSITORY.removeprefix("repos/"),
+                    "--signer-workflow", f"{REPOSITORY.removeprefix('repos/')}/.github/workflows/release.yml",
+                    "--source-ref", f"refs/tags/{tag}"], check=True)
+
+
+def digest(path):
+    return f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
+
+
+def fetch_draft(draft, tag, folder, more=()):
+    """The package in the draft, if the workflow made it and it is as SHA256SUMS says; and the files in `more`."""
+    version = from_tag(tag)
+    names = [deb_file(version), "SHA256SUMS", *more]
+    download(tag, folder, names)
+    if not {(name, digest(folder / name)) for name in names} <= set(files_of(draft)):
+        raise SystemExit("the files fetched are not the ones that the draft lists")
+    check_package(folder, version)
+    deb = folder / deb_file(version)
+    attested(deb, tag)
+    return deb
+
+
+def key_of(tag):
+    """The public key in the tagged commit: what users have."""
+    path = apt_index.KEY.relative_to(ROOT).as_posix()
+    return subprocess.run(["git", "show", f"{tag}:{path}"], cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
+
+
+def check_index(draft, tag):
+    """Fails unless apt can install the version from what the draft holds, which is fetched anew."""
+    if not apt_index.KEY.is_file():
+        raise SystemExit(f"there is no key to check the index for apt with: {apt_index.KEY}")
+    if key_of(tag) != apt_index.KEY.read_bytes():
+        raise SystemExit(f"{tag} has another key for apt than {apt_index.KEY}")
+    if not set(apt_index.FILES) <= {file["name"] for file in draft["assets"]}:
+        raise SystemExit(f"the draft has no index for apt: `sign-apt {tag}` adds it")
+    with tempfile.TemporaryDirectory() as folder:
+        deb = fetch_draft(draft, tag, Path(folder), apt_index.FILES)
+        apt_index.check(Path(folder), deb, from_tag(tag), apt_index.KEY)
+
+
+def upload(tag, paths):
+    subprocess.run(["gh", "release", "upload", tag, "--repo", REPOSITORY.removeprefix("repos/"), "--clobber", *paths],
+                   check=True)
+
+
+def sign_apt(tag):
+    """Adds the signed index to the draft. It may be done again until the draft is published."""
+    version = from_tag(tag)
+    if is_candidate(version):
+        raise SystemExit("apt is not offered candidates")
+    draft = find_draft(version)
+    if draft["tag_name"] != tag:
+        raise SystemExit(f"the draft's tag is {draft['tag_name']!r}, not {tag!r}: `introduce` puts it right")
+    with tempfile.TemporaryDirectory() as folder:
+        made = apt_index.write(fetch_draft(draft, tag, Path(folder)), version, Path(folder), apt_index.KEY)
+        own = [(path.name, digest(path)) for path in made]
+        upload(tag, made)
+    after = github(f"releases/{draft['id']}")
+    others = [file for file in files_of(draft) if file[0] not in apt_index.FILES]
+    if after["tag_name"] != tag or not after["draft"] or files_of(after) != sorted(others + own):
+        raise SystemExit(f"release {draft['id']} is not as it should be: look at its tag and its files")
+    return after
+
+
 def publish(tag):
     """Publishes the draft. It cannot be taken back, so whatever is not in order ends this before."""
     version = from_tag(tag)
@@ -261,6 +341,9 @@ def publish(tag):
         raise SystemExit(f"the draft's tag is {draft['tag_name']!r}, not {tag!r}: `introduce` puts it right")
     if draft["prerelease"] != is_candidate(version):
         raise SystemExit("only a candidate is a prerelease")
+    # apt looks into the newest version: without a good index there, updates fail for everyone.
+    if not is_candidate(version):
+        check_index(draft, tag)
     # Without the tag, GitHub would make one, of whatever `main` is by now.
     github(f"git/ref/tags/{tag}")
     return change_release(draft, tag, draft=False)
@@ -282,6 +365,8 @@ def main(arguments):
             print(json.dumps(systems((ROOT / "Cargo.toml").read_text(encoding="utf-8"), before)))
         case ["introduce", tag, file]:
             print("still a draft:", introduce(tag, Path(file).read_text(encoding="utf-8"))["html_url"])
+        case ["sign-apt", tag]:
+            print("still a draft:", sign_apt(tag)["html_url"])
         case ["publish", tag]:
             print("published:", publish(tag)["html_url"])
         case _:

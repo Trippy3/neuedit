@@ -16,6 +16,7 @@ that means before 1.0.
 - Reduced memory retained on Linux after repeatedly opening and closing large Markdown files
 - Offer Neu Edit for images and SVGs under "Open With" in Finder and Linux file managers
 - Fixed Neu Edit becoming the default app on macOS for some files without being chosen, such as TOML and INI, and on some Macs Markdown, JSON and YAML. Finder may no longer offer it for some of these files, depending on the version of macOS and the other apps installed
+- Offer Neu Edit for Ubuntu in a signed apt repository, so that updates come with those of the system. [README.md](README.md#ubuntu) has the steps
 - Add an application menu on Linux with every command, its shortcut and the version. `F10` opens it, except while an input method is composing text
 - Add `Ctrl+Q` on Linux to quit after asking about unsaved changes in every window
 - Recognize more language names in Markdown code blocks for syntax highlighting: `Python` and `JSON` as well as `python` and `json`, and `shell`, `zsh`, `jsx`, `jsonl`, `python3`, `golang` and `patch`
