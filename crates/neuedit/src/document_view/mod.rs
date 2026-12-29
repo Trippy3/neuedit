@@ -10,6 +10,7 @@ use gpui_webview::WebView;
 use ne_core::disk::{self, OpenSize, Stamp};
 use ne_core::document::{self, Format};
 use ne_core::kind::{FileKind, Mode};
+use ne_core::rights::Rights;
 use ne_core::serve;
 use ne_core::shortcut::Shortcut;
 use ne_core::syntax::Syntax;
@@ -62,6 +63,8 @@ struct Opened {
     text: String,
     format: Format,
     stamp: Stamp,
+    /// Who could read the file then, for a copy of it. `None`: not known.
+    rights: Option<Rights>,
 }
 
 /// Whether a document of `kind` may hold the file `file` (where its path leads): read
@@ -89,6 +92,7 @@ fn open(path: &Path) -> Result<Opened, String> {
         text: decoded.text,
         format: decoded.format,
         stamp: loaded.stamp,
+        rights: loaded.rights,
     })
 }
 
@@ -99,6 +103,7 @@ impl Opened {
             text: String::new(),
             format: Format::default(),
             stamp: Stamp::of(&[]),
+            rights: None,
         }
     }
 }

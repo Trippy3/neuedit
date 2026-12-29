@@ -2033,7 +2033,7 @@ def main():
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
         code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown,
         closing_long_texts, settings_tab, settings_and_documents, changing_settings,
-        following_the_desktop, new_files, closing_new_files, saving_as,
+        following_the_desktop, new_files, closing_new_files, saving_as, nothing_is_lost,
         typing_while_closing)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
@@ -3233,6 +3233,102 @@ def saving_as(d, work):
         time.sleep(0.5)
         results.append(check("a picture is not offered to be saved", dialog.asked() == before))
         app.stop()
+    finally:
+        dialog.stop()
+    return results
+
+
+def nothing_is_lost(d, work):
+    """Saving while files, links and permissions change, and text is typed, behind the dialog."""
+    results = []
+    root = work / "nothing-is-lost"
+    root.mkdir()
+    dialog = FileDialog(work / "nothing-is-lost-dialog")
+    save_as = ("Control_L", "Shift_L", "s")
+
+    def stop(app):
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+    def ask(app, *keys):
+        before = dialog.asked()
+        app.keys(*keys)
+        return dialog.asked_again(before)
+
+    try:
+        link, first, second = root / "link.txt", root / "first.txt", root / "second.txt"
+        first.write_text("same\n")
+        second.write_text("same\n")
+        link.symlink_to(first)
+        app = App(d, second, link, title=titled(link.name), env=dialog.env)
+        write_text(app, "x")
+        asked = ask(app, *save_as)
+        link.unlink()
+        link.symlink_to(second)
+        dialog.answer(first)
+        saved = wait_for(lambda: first.read_text() == "xsame\n")
+        results.append(check("the file chosen is written, though the document's link has moved to another tab's",
+                             asked and saved and second.read_text() == "same\n", f"{first.read_text()!r} {second.read_text()!r}"))
+        stop(app)
+
+        link.unlink()
+        link.symlink_to(first)
+        first.write_text("same\n")
+        app = App(d, second, link, title=titled(link.name), env=dialog.env)
+        write_text(app, "x")
+        ask(app, *save_as)
+        link.unlink()
+        link.symlink_to(second)
+        dialog.answer(link)
+        time.sleep(0.5)
+        results.append(check("its own name is not written to when that is another tab's file by now",
+                             (first.read_text(), second.read_text()) == ("same\n", "same\n") and app.title_has("• link.txt"),
+                             f"{second.read_text()!r} {window_titles()}"))
+        stop(app)
+
+        private, copy = root / "private.txt", root / "copy.txt"
+        private.write_text("private\n")
+        private.chmod(0o600)
+        app = App(d, private, env=dialog.env)
+        write_text(app, "x")
+        public = root / "public"
+        public.write_text("public\n")
+        public.chmod(0o644)
+        public.replace(private)
+        save_with(app, dialog, copy, *save_as)
+        saved = wait_for(lambda: app.title_has(titled(copy.name)))
+        results.append(check("a private file is not copied for all to read, though its path is a public one by now",
+                             saved and mode_of(copy) == 0o600, f"{oct(mode_of(copy)) if copy.exists() else None}"))
+
+        late = root / "late.txt"
+        asked = ask(app, *save_as)
+        late.write_text("theirs\n")
+        dialog.answer(late)
+        time.sleep(0.5)
+        kept = late.read_text() == "theirs\n"
+        app.keys("Return")  # The question opens on "cancel".
+        time.sleep(0.3)
+        kept = kept and late.read_text() == "theirs\n" and app.title_has(titled(copy.name))
+        save_with(app, dialog, late, *save_as)
+        results.append(check("a file that came while the dialog was open is asked about",
+                             asked and kept and wait_for(lambda: late.read_text() == "xprivate\n"), f"{late.read_text()!r} {window_titles()}"))
+        stop(app)
+
+        drawing, narrow = root / "wide.svg", root / "narrow.svg"
+        drawing.write_text(svg('<rect width="600" height="400" fill="#ff0000"/>').replace('width="600', 'width="\n600', 1))
+        app = App(d, drawing, env=dialog.env)
+        wide = wait_for(lambda: app.pixel(250, 420) == RED)
+        app.keys("Control_L", "e")
+        time.sleep(0.5)
+        for key in ("Down", "Home", "Delete", "2"):
+            app.keys(key)
+        save_with(app, dialog, narrow, *save_as)
+        saved = wait_for(lambda: app.title_has(titled(narrow.name)))
+        app.keys("Control_L", "e")
+        results.append(check("an SVG saved under another name is shown in its new size",
+                             wide and saved and wait_for(lambda: app.pixel(450, 420) == RED) and app.pixel(250, 420) != RED,
+                             f"{wide} {saved} {[hex(app.pixel(x, 420)) for x in (250, 450)]}"))
+        stop(app)
     finally:
         dialog.stop()
     return results

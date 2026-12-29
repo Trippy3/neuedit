@@ -28,7 +28,7 @@ use gpui_kit::*;
 use ne_core::tabs::Tabs;
 
 pub use choose::choose_without_window;
-pub use open::{is_open, open_blank, open_paths, open_untitled, open_with_settings};
+pub use open::{is_open_beside, open_blank, open_paths, open_untitled, open_with_settings};
 pub use quit::{Dropped, close_all, confirm_quit};
 
 use crate::actions::{NextTab, OpenSettings, PreviousTab, Save, SaveAs, ToggleMode, ToggleTheme};

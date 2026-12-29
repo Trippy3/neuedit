@@ -280,11 +280,30 @@ async fn next_frames(handles: HashSet<AnyWindowHandle>, cx: &mut AsyncApp) {
 
 /// Whether the file `name` is open in a live window that is not closing. Also right when
 /// asked from within a window, which cannot be updated again then.
-pub fn is_open(name: &FileName, cx: &mut App) -> bool {
+fn is_open(name: &FileName, cx: &mut App) -> bool {
     let live = cx.windows();
     tabs_named(name, cx)
         .into_iter()
         .any(|(handle, _, _)| live.contains(&handle))
+}
+
+/// Whether another document than `own` is the file `name`, or leads to it by now, in a live
+/// window that is not closing. Looks at every document, so not to be asked from within one.
+pub fn is_open_beside(own: EntityId, name: &FileName, cx: &mut App) -> bool {
+    let live = cx.windows();
+    workspaces(cx)
+        .into_iter()
+        .filter(|(handle, workspace)| live.contains(handle) && workspace.read(cx).keeps_files())
+        .any(|(_, workspace)| {
+            workspace.read(cx).documents().any(|document| {
+                let other = document.entity_id() != own;
+                let document = document.read(cx);
+                other
+                    && (document.opened_as(name)
+                        || document.is_file(name)
+                        || document.leads_to(name))
+            })
+        })
 }
 
 /// The tabs that show the file `name`, in windows that are not closing, best first: the

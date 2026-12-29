@@ -117,6 +117,15 @@ impl DocumentView {
             .is_some_and(|place| place.name.opened_by == name.opened_by)
     }
 
+    /// Whether this document's path leads to the file `name` leads to, now: a link may have moved
+    /// before the watch told this document.
+    pub fn leads_to(&self, name: &FileName) -> bool {
+        self.path().is_some_and(|path| {
+            let file = disk::identity(path);
+            file == name.identity && may_hold(self.kind, &file)
+        })
+    }
+
     /// Whether this document is the file `name` leads to, and can show it. Two documents
     /// can be: a link may come to lead to a file open in another tab. An HTML document
     /// whose link leads to a file it may not show (`serve::may_be_page`) only follows

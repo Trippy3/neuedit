@@ -22,6 +22,7 @@ pub mod menu;
 pub mod outside;
 pub mod picture;
 pub mod placement;
+pub mod rights;
 pub mod serve;
 pub mod settings;
 pub mod settings_file;

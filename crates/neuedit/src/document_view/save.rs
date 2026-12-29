@@ -126,14 +126,11 @@ impl DocumentView {
         let bytes = document::encode(&text, opened.format);
         // Asked about the file the save writes, wherever the link leads by now.
         let kind = self.kind;
-        opened.stamp = disk::save_if(&path, &bytes, expected, |file| may_hold(kind, file))?;
+        let saved = disk::save_if(&path, &bytes, expected, |file| may_hold(kind, file))?;
+        opened.stamp = saved.stamp;
+        opened.rights = saved.rights;
         opened.text = text;
-        if self.kind == FileKind::Svg {
-            let text = opened.text.clone();
-            self.draw_svg_of(&text);
-        } else if let Some(page) = &self.page {
-            page.set(bytes);
-        }
+        self.page_is_of(bytes);
         self.refresh_counts(cx);
         self.now_in_sync(cx);
         // The page shows what was saved: made again from the new file if the link has
@@ -142,6 +139,19 @@ impl DocumentView {
         self.page_shows_disk(true, window, cx);
         self.set_dirty(false, window, cx);
         Ok(())
+    }
+
+    /// The page is to show `bytes`, which are those of the document and were just saved.
+    pub(super) fn page_is_of(&mut self, bytes: Vec<u8>) {
+        if self.kind == FileKind::Svg {
+            // It is also looked through, and measured, anew.
+            if let Ok(opened) = &self.opened {
+                let text = opened.text.clone();
+                self.draw_svg_of(&text);
+            }
+        } else if let Some(page) = &self.page {
+            page.set(bytes);
+        }
     }
 
     pub(super) fn report(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {

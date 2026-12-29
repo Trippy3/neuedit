@@ -18,6 +18,7 @@ use ne_core::disk::Stamp;
 use ne_core::document::{self, Decoded};
 use ne_core::kind::FileKind;
 use ne_core::outside::{self, Checked, Reaction};
+use ne_core::rights::Rights;
 use ne_core::told;
 
 use super::{DocumentEvent, DocumentView, FileName, Opened, Place, may_hold};
@@ -212,7 +213,11 @@ impl DocumentView {
                 self.set_disk(DiskStatus::InSync, cx);
                 self.page_shows_disk(false, window, cx);
             }
-            Reaction::Reload { decoded, stamp } => self.take_from_disk(decoded, stamp, window, cx),
+            Reaction::Reload {
+                decoded,
+                stamp,
+                rights,
+            } => self.take_from_disk(decoded, stamp, rights, window, cx),
             // The page stays as it was until the document takes the file (`write`,
             // `take_from_disk`): it would otherwise show a file the document refused.
             Reaction::Conflict => self.set_disk(DiskStatus::Changed, cx),
@@ -313,6 +318,7 @@ impl DocumentView {
         &mut self,
         decoded: Decoded,
         stamp: Stamp,
+        rights: Option<Rights>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -324,6 +330,7 @@ impl DocumentView {
             text: text.clone(),
             format: decoded.format,
             stamp,
+            rights,
         });
         self.show_text(text, window, cx);
         self.refresh_counts(cx);
@@ -379,7 +386,11 @@ impl DocumentView {
         };
         self.follow_where_it_leads(file, cx);
         match self.as_page(reaction) {
-            Reaction::Reload { decoded, stamp } => self.take_from_disk(decoded, stamp, window, cx),
+            Reaction::Reload {
+                decoded,
+                stamp,
+                rights,
+            } => self.take_from_disk(decoded, stamp, rights, window, cx),
             // Back as it was: dropping the edits is all there is to do.
             Reaction::InSync => {
                 if let Ok(opened) = &self.opened {

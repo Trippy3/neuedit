@@ -2,11 +2,13 @@
 //! From then on it is that file. The editor stays as it is, with its cursor and its undo
 //! history; what the file is, and so how it can be shown, follows its new name.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use gpui_kit::*;
 use ne_core::access::Access;
-use ne_core::disk::{self, Expected, SaveError};
+use ne_core::disk::{self, Expected, SaveError, There};
 use ne_core::kind::{FileKind, Mode};
 use ne_core::{document, untitled};
 
@@ -16,6 +18,7 @@ use crate::actions::SaveAs;
 use crate::workspace;
 
 const NO_DIALOG: &str = "保存先を選ぶ画面を開けませんでした。";
+const MOVED: &str = "保存先のリンクが別のファイルを指すようになりました。もう一度保存してください";
 
 impl DocumentView {
     /// Whether the document can be saved under another name: a picture has no text to save.
@@ -39,6 +42,7 @@ impl DocumentView {
             return Task::ready(false);
         }
         self.choosing_place = true;
+        let asked = SystemTime::now();
         let home = || std::env::var_os("HOME").map(PathBuf::from);
         let folder = self.folder().filter(|folder| folder.is_dir()).or_else(home);
         let answer = cx.prompt_for_new_path(
@@ -58,7 +62,7 @@ impl DocumentView {
                 None
             });
             match chosen {
-                Ok(Some(path)) => Self::save_at(&this, path, cx).await,
+                Ok(Some(path)) => Self::save_at(&this, path, asked, cx).await,
                 _ => false,
             }
         })
@@ -74,14 +78,22 @@ impl DocumentView {
         }
     }
 
-    /// Save the document as the file `path`, which the user chose.
-    async fn save_at(this: &WeakEntity<Self>, path: PathBuf, cx: &mut AsyncWindowContext) -> bool {
+    /// Save the document as the file `path`, which the user chose in a dialog that opened at
+    /// `asked`.
+    async fn save_at(
+        this: &WeakEntity<Self>,
+        path: PathBuf,
+        asked: SystemTime,
+        cx: &mut AsyncWindowContext,
+    ) -> bool {
         let name = FileName::of(&path);
-        let own = this.read_with(cx, |this, _| this.is_file(&name) || this.opened_as(&name));
-        let Ok(own) = own else {
+        let refused = cx.update(|window, cx| Self::refuse_open_file(this, &name, window, cx));
+        if refused.unwrap_or(true) {
             return false;
-        };
-        if own {
+        }
+        // By where its path leads now: that is where it would be written to.
+        let own = this.read_with(cx, |this, _| this.leads_to(&name));
+        if own.unwrap_or(false) {
             let saved = this.update_in(cx, |this, window, cx| {
                 if let Some(expected) = this.expected_on_disk() {
                     this.save_expecting(expected, window, cx);
@@ -90,13 +102,8 @@ impl DocumentView {
             });
             return saved.unwrap_or(false);
         }
-        let refused = cx.update(|window, cx| Self::refuse_open_file(this, &name, window, cx));
-        if refused.unwrap_or(true) {
-            return false;
-        }
-        let there = match disk::read(&path) {
-            Ok(loaded) => Some(loaded.stamp),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        let there = match disk::look(&path) {
+            Ok(there) => there,
             Err(error) => {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.report(&SaveError::Io(error).to_string(), window, cx);
@@ -104,10 +111,9 @@ impl DocumentView {
                 return false;
             }
         };
-        // The dialog has asked whether to replace a file. But on macOS, GPUI may give another
-        // name than the one that was asked about: it takes off an ending that a bug of the
-        // system adds.
-        if there.is_some() && cfg!(target_os = "macos") {
+        if let Some(there) = &there
+            && !was_agreed_to(there, asked)
+        {
             let replace = this.update_in(cx, |this, window, cx| {
                 this.confirm_replacing(&path, window, cx)
             });
@@ -119,14 +125,14 @@ impl DocumentView {
                 return false;
             }
         }
-        let expected = there.map_or(Expected::Missing, Expected::Unchanged);
+        let expected = there.map_or(Expected::Missing, |there| Expected::Unchanged(there.stamp));
         let saved = cx.update(|window, cx| {
             // It may have been opened while the question above waited.
             if Self::refuse_open_file(this, &name, window, cx) {
                 return false;
             }
             let saved = this.update(cx, |this, cx| {
-                let saved = this.become_file(path, expected, window, cx);
+                let saved = this.become_file(path, &name, expected, window, cx);
                 if let Err(error) = &saved {
                     this.report(&save::save_error_message(error), window, cx);
                 }
@@ -138,15 +144,15 @@ impl DocumentView {
     }
 
     /// Say so and return `true` if the file `name` is open in another tab: two tabs would then
-    /// hold the same file, each with its own text. Looks at every document, so not to be
-    /// called from within one.
+    /// hold the same file, each with its own text. Not to be called from within a document
+    /// (`is_open_beside`).
     fn refuse_open_file(
         this: &WeakEntity<Self>,
         name: &FileName,
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        if !workspace::is_open(name, cx) {
+        if !workspace::is_open_beside(this.entity_id(), name, cx) {
             return false;
         }
         let message = format!(
@@ -177,33 +183,48 @@ impl DocumentView {
         cx.spawn(async move |_, _| answer.await == Some(0))
     }
 
-    /// Write the text to the file `path`, and be that file from now on.
+    /// Write the text to the file `path`, if that still is the one `name` tells, and be that
+    /// file from now on.
     fn become_file(
         &mut self,
         path: PathBuf,
+        name: &FileName,
         expected: Expected,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), SaveError> {
         let not_open = || SaveError::Io(std::io::Error::other("ファイルを開けていません"));
         let text = self.current_text(cx).ok_or_else(not_open)?;
-        let format = self.opened.as_ref().map_err(|_| not_open())?.format;
+        let opened = self.opened.as_ref().map_err(|_| not_open())?;
+        let format = opened.format;
         let bytes = document::encode(&text, format);
         let kind = kind_as(&path, &bytes);
-        let access = self.path().map_or(Access::Usual, Access::NoWiderThan);
-        let may_be = |file: &Path| may_hold(kind, file);
-        let stamp = disk::save_new(&path, &bytes, expected, access, may_be)?;
+        let access = self
+            .path()
+            .map_or(Access::Usual, |path| Access::NoWiderThan {
+                read: opened.rights.as_ref(),
+                path,
+            });
+        let moved = Cell::new(false);
+        let may_be = |file: &Path| {
+            moved.set(disk::identity(file) != name.identity);
+            !moved.get() && may_hold(kind, file)
+        };
+        let saved = disk::save_new(&path, &bytes, expected, access, may_be);
+        let saved = saved.map_err(|error| match moved.get() {
+            true => SaveError::Io(std::io::Error::other(MOVED)),
+            false => error,
+        })?;
         self.opened = Ok(super::Opened {
             text,
             format,
-            stamp,
+            stamp: saved.stamp,
+            rights: saved.rights,
         });
         self.place = Place::File(FilePlace::of(path));
         self.recolor(cx);
         if kind == self.kind {
-            if let Some(page) = &self.page {
-                page.set(bytes);
-            }
+            self.page_is_of(bytes);
             self.page_shows_disk(true, window, cx);
         } else {
             self.become_kind(kind, window, cx);
@@ -242,6 +263,13 @@ impl DocumentView {
         self.refresh_webview(cx);
         cx.emit(DocumentEvent::Changed);
     }
+}
+
+/// Whether the dialog that opened at `asked` has asked about replacing the file that is `there`.
+/// It cannot have shown one that came or changed since. On macOS, GPUI may give another name
+/// than the one that was asked about: it takes off an ending that a bug of the system adds.
+fn was_agreed_to(there: &There, asked: SystemTime) -> bool {
+    !cfg!(target_os = "macos") && there.changed < asked
 }
 
 /// What a file named `path` that holds the text `bytes` is.

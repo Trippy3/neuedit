@@ -6,16 +6,19 @@
 //!   changes another program made in the meantime, including while saving.
 //! - Saving writes a temporary file next to the target and renames it over the
 //!   target, so a crash never leaves a half-written file. A symlink is followed
-//!   and its target replaced; the target's permissions are kept. (Ownership and
-//!   hard links are not preserved by the rename.)
+//!   and its target replaced; the target's permissions, group and ACL are kept, or
+//!   nothing is saved. (The owner and hard links are not preserved by the rename.)
+//! - A new file never takes the place of one that came to be there meanwhile.
 
 use std::fmt;
 use std::fs;
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::hash::{DefaultHasher, Hasher as _};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use crate::access::{self, Access};
+use crate::rights::{self, Rights};
 
 /// Larger files open read-only after the user confirms.
 pub const LARGE_FILE_BYTES: u64 = 10 * 1024 * 1024;
@@ -43,13 +46,36 @@ pub struct Stamp {
 }
 
 impl Stamp {
+    /// Read this much at a time, to compare a file of any size.
+    const PART: usize = 64 * 1024;
+
     pub fn of(bytes: &[u8]) -> Self {
         let mut hasher = DefaultHasher::new();
-        bytes.hash(&mut hasher);
+        bytes.chunks(Self::PART).for_each(|part| hasher.write(part));
         Self {
             len: bytes.len() as u64,
             hash: hasher.finish(),
         }
+    }
+
+    /// As [`Stamp::of`] all that is left in `file`, without holding it at once.
+    fn of_file(file: &fs::File) -> io::Result<Self> {
+        let mut hasher = DefaultHasher::new();
+        let mut len = 0;
+        let mut part = Vec::with_capacity(Self::PART);
+        loop {
+            part.clear();
+            io::Read::take(file, Self::PART as u64).read_to_end(&mut part)?;
+            if part.is_empty() {
+                break;
+            }
+            hasher.write(&part);
+            len += part.len() as u64;
+        }
+        Ok(Self {
+            len,
+            hash: hasher.finish(),
+        })
     }
 }
 
@@ -57,6 +83,8 @@ impl Stamp {
 pub struct Loaded {
     pub bytes: Vec<u8>,
     pub stamp: Stamp,
+    /// Who may read it. `None`: the system does not tell.
+    pub rights: Option<Rights>,
 }
 
 /// Open a file to read it. An error for anything but a regular file: opening or reading a
@@ -156,9 +184,44 @@ pub fn read_at_most(path: &Path, most: u64) -> io::Result<Vec<u8>> {
 }
 
 pub fn read(path: &Path) -> io::Result<Loaded> {
-    let bytes = read_bytes(path)?;
-    let stamp = Stamp::of(&bytes);
-    Ok(Loaded { bytes, stamp })
+    let mut file = open(path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(Loaded {
+        stamp: Stamp::of(&bytes),
+        rights: Rights::of(&file).ok(),
+        bytes,
+    })
+}
+
+/// A file that a save would replace.
+#[derive(Debug)]
+pub struct There {
+    pub stamp: Stamp,
+    /// When it came to be there or was last changed, in any way.
+    pub changed: SystemTime,
+    file: fs::File,
+}
+
+/// The file at `path`, if there is one. Unlike [`read`], this takes no memory for its contents.
+pub fn look(path: &Path) -> io::Result<Option<There>> {
+    let file = match open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(Some(There {
+        stamp: Stamp::of_file(&file)?,
+        changed: changed(&file.metadata()?),
+        file,
+    }))
+}
+
+fn changed(metadata: &fs::Metadata) -> SystemTime {
+    use std::os::unix::fs::MetadataExt as _;
+    let seconds = Duration::from_secs(metadata.ctime().try_into().unwrap_or(0));
+    let more = Duration::from_nanos(metadata.ctime_nsec().try_into().unwrap_or(0));
+    SystemTime::UNIX_EPOCH + seconds + more
 }
 
 /// The path that identifies a file however it was named: symlinks and `..` resolved.
@@ -268,6 +331,22 @@ impl From<io::Error> for SaveError {
     }
 }
 
+/// What a save wrote.
+#[derive(Debug)]
+pub struct Saved {
+    pub stamp: Stamp,
+    pub rights: Option<Rights>,
+}
+
+/// How far a save has come, for tests to step in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// The new contents are written beside the file.
+    Written,
+    /// The file on disk is as expected.
+    Checked,
+}
+
 /// Write `bytes` to `path` if the file on disk is still as `expected`.
 ///
 /// The new contents go to a private temporary file first, which is flushed, and only
@@ -275,7 +354,7 @@ impl From<io::Error> for SaveError {
 /// which another program's write could be lost down to the check and the rename.
 /// It cannot be closed: AI agents and other editors take no locks.
 pub fn save(path: &Path, bytes: &[u8], expected: Expected) -> Result<Stamp, SaveError> {
-    save_with_hook(path, bytes, expected, Access::OwnerOnly, |_| true, || {})
+    save_if(path, bytes, expected, |_| true).map(|saved| saved.stamp)
 }
 
 /// [`save`], if `may_replace` accepts the file `path` leads to. The file it is asked
@@ -286,8 +365,8 @@ pub fn save_if(
     bytes: &[u8],
     expected: Expected,
     may_replace: impl FnOnce(&Path) -> bool,
-) -> Result<Stamp, SaveError> {
-    save_with_hook(path, bytes, expected, Access::OwnerOnly, may_replace, || {})
+) -> Result<Saved, SaveError> {
+    save_new(path, bytes, expected, Access::OwnerOnly, may_replace)
 }
 
 /// [`save_if`] under a name the document did not have. If that makes a file, `access` tells
@@ -298,56 +377,132 @@ pub fn save_new(
     expected: Expected,
     access: Access,
     may_replace: impl FnOnce(&Path) -> bool,
-) -> Result<Stamp, SaveError> {
-    save_with_hook(path, bytes, expected, access, may_replace, || {})
+) -> Result<Saved, SaveError> {
+    save_with_hook(path, bytes, expected, access, may_replace, |_| {})
 }
 
-/// [`save_new`], running `before_check` between writing and checking (for tests).
+/// [`save_new`], running `at` between its steps (for tests).
 fn save_with_hook(
     path: &Path,
     bytes: &[u8],
     expected: Expected,
     access: Access,
     may_replace: impl FnOnce(&Path) -> bool,
-    before_check: impl FnOnce(),
-) -> Result<Stamp, SaveError> {
+    mut at: impl FnMut(Step),
+) -> Result<Saved, SaveError> {
     let target = real_path(path)?;
     if !may_replace(&target) {
         return Err(SaveError::NotAllowed(target));
     }
     let temporary = write_temporary(&target, bytes)?;
-    before_check();
-    // The new contents stay private until the check passes; only then do they take the
-    // permissions of the file they replace, as it is now.
-    let replaced = check(&target, expected).and_then(|()| {
-        match fs::metadata(&target) {
-            Ok(metadata) => fs::set_permissions(&temporary, metadata.permissions())?,
-            Err(_) => access::give(&temporary, &temporary.with_extension("new"), access)?,
-        }
-        fs::rename(&temporary, &target).map_err(SaveError::from)
-    });
-    if replaced.is_err() {
-        let _ = fs::remove_file(&temporary);
+    at(Step::Written);
+    let put = temporary.put_at(&target, expected, access, || at(Step::Checked));
+    if put.is_err() {
+        let _ = fs::remove_file(&temporary.path);
     }
-    replaced.map(|()| Stamp::of(bytes))
+    put.map(|()| Saved {
+        stamp: Stamp::of(bytes),
+        rights: Rights::of(&temporary.file).ok(),
+    })
 }
 
-fn check(target: &Path, expected: Expected) -> Result<(), SaveError> {
-    let now = match read_bytes(target) {
-        Ok(current) => Some(Stamp::of(&current)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
+/// The new contents, beside the file they are for.
+struct Temporary {
+    file: fs::File,
+    path: PathBuf,
+}
+
+impl Temporary {
+    /// Put it at `target`, if what is there is as `expected`. The new contents stay private
+    /// until that is known; only then do they take the permissions of the file they replace,
+    /// as it is now, or those for a new file with `access`.
+    fn put_at(
+        &self,
+        target: &Path,
+        expected: Expected,
+        access: Access,
+        checked: impl FnOnce(),
+    ) -> Result<(), SaveError> {
+        let there = look(target)?;
+        let now = there.as_ref().map(|there| there.stamp);
+        let as_expected = match expected {
+            Expected::Unchanged(stamp) => now == Some(stamp),
+            Expected::Missing => now.is_none(),
+            Expected::Anything => true,
+        };
+        if !as_expected {
+            return Err(SaveError::Changed { now });
+        }
+        checked();
+        let Some(there) = there else {
+            access::give(&self.file, &self.path.with_extension("new"), access)?;
+            return match rename_to_new(&self.path, target) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    let now = look(target)?.map(|there| there.stamp);
+                    Err(SaveError::Changed { now })
+                }
+                renamed => Ok(renamed?),
+            };
+        };
+        if !Rights::of(&there.file)?.give(&self.file)? {
+            return Err(access::not_kept().into());
+        }
+        Ok(fs::rename(&self.path, target)?)
+    }
+}
+
+/// Rename `from` to `to`, where there must be no file: `AlreadyExists` if there is one.
+fn rename_to_new(from: &Path, to: &Path) -> io::Result<()> {
+    match rename_exclusively(from, to) {
+        // Not all disks can.
+        Err(error)
+            if matches!(
+                error.raw_os_error(),
+                Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)
+            ) =>
+        {
+            rename_to_reserved(from, to)
+        }
+        renamed => renamed,
+    }
+}
+
+/// [`rename_to_new`] in one step.
+fn rename_exclusively(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let name = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
+    let (from, to) = (name(from)?, name(to)?);
+    // SAFETY: both are C strings. (By number on Linux: older C libraries have no function.)
+    #[cfg(target_os = "linux")]
+    let done = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
     };
-    let ok = match expected {
-        Expected::Unchanged(stamp) => now == Some(stamp),
-        Expected::Missing => now.is_none(),
-        Expected::Anything => true,
-    };
-    if ok {
+    // SAFETY: both are C strings.
+    #[cfg(target_os = "macos")]
+    let done = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if done == 0 {
         Ok(())
     } else {
-        Err(SaveError::Changed { now })
+        Err(io::Error::last_os_error())
     }
+}
+
+/// [`rename_to_new`] by taking the name with an empty file first, which only one can.
+fn rename_to_reserved(from: &Path, to: &Path) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(to)?;
+    fs::rename(from, to).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
 }
 
 /// The file a save replaces: a symlink's target rather than the link itself.
@@ -369,23 +524,21 @@ fn real_path(path: &Path) -> io::Result<PathBuf> {
 
 /// Write `bytes` to a new private file beside `target`, flushed to disk. A new file
 /// keeps the private mode.
-fn write_temporary(target: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
-    let (mut file, temporary) = create_temporary(target)?;
-    let written = (|| {
-        file.write_all(bytes)?;
-        file.sync_all()
-    })();
-    match written {
-        Ok(()) => Ok(temporary),
-        Err(error) => {
-            let _ = fs::remove_file(&temporary);
-            Err(error)
-        }
+fn write_temporary(target: &Path, bytes: &[u8]) -> io::Result<Temporary> {
+    let temporary = create_temporary(target)?;
+    let mut file = &temporary.file;
+    // First, so that the folder lets nobody in.
+    let written = rights::clear_acl(file)
+        .and_then(|()| file.write_all(bytes))
+        .and_then(|()| file.sync_all());
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary.path);
     }
+    written.map(|()| temporary)
 }
 
 /// Create an empty file beside `target` that only the owner can read (on Unix).
-fn create_temporary(target: &Path) -> io::Result<(fs::File, PathBuf)> {
+fn create_temporary(target: &Path) -> io::Result<Temporary> {
     let folder = target
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty())
@@ -393,13 +546,12 @@ fn create_temporary(target: &Path) -> io::Result<(fs::File, PathBuf)> {
     for attempt in 0..100u32 {
         // Without the target's name, which may be as long as a name can be.
         let name = format!(".neuedit-{}-{attempt}.tmp", std::process::id());
-        let temporary = folder.join(name);
+        let path = folder.join(name);
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
-        #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        match options.open(&temporary) {
-            Ok(file) => return Ok((file, temporary)),
+        match options.open(&path) {
+            Ok(file) => return Ok(Temporary { file, path }),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         }
@@ -556,13 +708,63 @@ mod tests {
             Expected::Unchanged(loaded.stamp),
             Access::OwnerOnly,
             |_| true,
-            || {
-                fs::write(&path, "AGENT=1\n").unwrap();
+            |step| {
+                if step == Step::Written {
+                    fs::write(&path, "AGENT=1\n").unwrap();
+                }
             },
         );
         assert!(matches!(result, Err(SaveError::Changed { now: Some(_) })));
         assert_eq!(fs::read(&path).unwrap(), b"AGENT=1\n");
         assert_eq!(names_in(dir.path()), vec![".env"]);
+    }
+
+    #[test]
+    fn a_new_file_does_not_replace_one_that_came_at_the_last_moment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let theirs = |step| {
+            if step == Step::Checked {
+                fs::write(&path, "theirs").unwrap();
+            }
+        };
+        let missing = Expected::Missing;
+        let result = save_with_hook(&path, b"mine", missing, Access::Usual, |_| true, theirs);
+        assert!(
+            matches!(result, Err(SaveError::Changed { now: Some(now) }) if now == Stamp::of(b"theirs"))
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"theirs");
+        assert_eq!(names_in(dir.path()), vec!["a.txt"]);
+    }
+
+    #[test]
+    fn a_disk_that_cannot_rename_so_replaces_nothing_either() {
+        let dir = tempfile::tempdir().unwrap();
+        let [from, there, new] = ["from", "there", "new"].map(|name| dir.path().join(name));
+        fs::write(&from, "mine").unwrap();
+        fs::write(&there, "theirs").unwrap();
+        let refused = rename_to_reserved(&from, &there).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&there).unwrap(), b"theirs");
+        rename_to_reserved(&from, &new).unwrap();
+        assert_eq!(fs::read(&new).unwrap(), b"mine");
+        assert_eq!(names_in(dir.path()), vec!["new", "there"]);
+    }
+
+    #[test]
+    fn a_file_is_compared_in_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        for len in [0, 1, Stamp::PART - 1, Stamp::PART, 2 * Stamp::PART + 7] {
+            let bytes: Vec<u8> = (0..len).map(|at| (at % 251) as u8).collect();
+            fs::write(&path, &bytes).unwrap();
+            assert_eq!(
+                look(&path).unwrap().unwrap().stamp,
+                Stamp::of(&bytes),
+                "{len}"
+            );
+        }
+        assert!(look(&dir.path().join("none")).unwrap().is_none());
     }
 
     fn names_in(folder: &Path) -> Vec<String> {
@@ -596,10 +798,10 @@ mod tests {
     fn temporary_files_are_private_from_the_start() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
-        let (file, temporary) = create_temporary(&dir.path().join(".env")).unwrap();
+        let Temporary { file, path } = create_temporary(&dir.path().join(".env")).unwrap();
         let mode = file.metadata().unwrap().permissions().mode() & 0o777;
         drop(file);
-        fs::remove_file(&temporary).unwrap();
+        fs::remove_file(&path).unwrap();
         assert_eq!(mode, 0o600);
     }
 
@@ -668,7 +870,8 @@ mod tests {
             Expected::Unchanged(loaded.stamp),
             Access::OwnerOnly,
             |_| true,
-            || {
+            |step| {
+                assert_eq!(step, Step::Written);
                 for entry in fs::read_dir(dir.path()).unwrap() {
                     let entry = entry.unwrap();
                     if entry.file_name().to_string_lossy().contains(".neuedit-") {

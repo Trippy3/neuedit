@@ -5,147 +5,153 @@
 //! folder. The umask cannot be read without changing it, for every thread of the app. So an
 //! empty file is made in the folder the usual way, looked at and removed.
 
+use std::fs::{self, File};
+use std::io;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
+use crate::rights::Rights;
+
 /// Who may read and write a new file, beside its owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Access<'a> {
     OwnerOnly,
     /// As for any new file in the folder.
     Usual,
-    /// As usual, but nobody who may not read or write this file, whose contents it gets. It is
+    /// As usual, but nobody who may not read or write the file whose contents it gets. It is
     /// not made executable either.
-    NoWiderThan(&'a Path),
+    NoWiderThan {
+        /// As that file was when it was read or saved. `None`: that is not known.
+        read: Option<&'a Rights>,
+        /// Where it was. What is there by now may be open to fewer, or be another file.
+        path: &'a Path,
+    },
 }
 
-/// What the system says of a file.
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Seen {
-    mode: u32,
-    group: u32,
-    /// It has an ACL. The mode has the widest rights of all named in it for the group's.
-    acl: bool,
-}
+const OWNER_ONLY: u32 = 0o600;
+/// What programs ask for when they make a file, for the system to take from.
+const ASKED: u32 = 0o666;
 
-#[cfg(unix)]
-mod unix {
-    use std::fs;
-    use std::io;
-    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
-    use std::path::Path;
-
-    use super::{Access, Seen};
-
-    const OWNER_ONLY: u32 = 0o600;
-    /// What programs ask for when they make a file, for the system to take from.
-    const ASKED: u32 = 0o666;
-
-    /// Give `temporary`, which only its owner may read, the permissions of a new file with
-    /// `access`. `probe` is a path in the same folder where there is no file.
-    pub(crate) fn give(temporary: &Path, probe: &Path, access: Access) -> io::Result<()> {
-        if access == Access::OwnerOnly {
-            return Ok(());
+/// Give `temporary`, which only its owner may read, the permissions of a new file with
+/// `access`. `probe` is a path in the same folder where there is no file.
+pub(crate) fn give(temporary: &File, probe: &Path, access: Access) -> io::Result<()> {
+    if matches!(access, Access::OwnerOnly) {
+        return Ok(());
+    }
+    // The permissions of all files are the same on some disks (FAT), and refuse to be set.
+    if Rights::of(temporary)?.mode != OWNER_ONLY {
+        return Ok(());
+    }
+    let usual = usual_at(probe)?;
+    let rights = match access {
+        Access::NoWiderThan { read, path } => {
+            // Gone, or not to be told: then there is nothing to say who might read it.
+            let now = crate::disk::open(path).and_then(|file| Rights::of(&file));
+            let mode = match (read, now) {
+                (Some(read), Ok(now)) => no_wider(&usual, read) & no_wider(&usual, &now),
+                _ => OWNER_ONLY,
+            };
+            Rights {
+                mode,
+                acl: None,
+                ..usual
+            }
         }
-        // The permissions of all files are the same on some disks (FAT), and refuse to be set.
-        if seen(temporary)?.mode != OWNER_ONLY {
-            return Ok(());
-        }
-        let usual = usual_at(probe)?;
-        let mode = match access {
-            Access::NoWiderThan(source) => match seen(source) {
-                Ok(source) => no_wider(usual, source),
-                // Gone, so there is nothing to tell who might read it.
-                Err(_) => OWNER_ONLY,
-            },
-            Access::Usual | Access::OwnerOnly => usual.mode,
-        };
-        fs::set_permissions(temporary, fs::Permissions::from_mode(mode))
-    }
-
-    /// The mode for a file which would have `usual`, with the contents of `source`.
-    pub(super) fn no_wider(usual: Seen, source: Seen) -> u32 {
-        // Its ACL may keep out someone whom the mode alone would let in.
-        if source.acl {
-            return OWNER_ONLY;
-        }
-        let (group, others) = (source.mode >> 3 & 0o6, source.mode & 0o6);
-        let (group, others) = if usual.group == source.group && !usual.acl {
-            (group, others)
-        } else {
-            // Those of one group may be among the others of the other file, and those named
-            // in an ACL may be anyone: only what everyone may do is left.
-            (group & others, group & others)
-        };
-        OWNER_ONLY | (usual.mode & (group << 3 | others))
-    }
-
-    fn usual_at(probe: &Path) -> io::Result<Seen> {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true).mode(ASKED);
-        options.open(probe)?;
-        let usual = seen(probe);
-        fs::remove_file(probe)?;
-        usual
-    }
-
-    fn seen(path: &Path) -> io::Result<Seen> {
-        let metadata = fs::metadata(path)?;
-        Ok(Seen {
-            mode: metadata.mode() & 0o777,
-            group: metadata.gid(),
-            acl: has_acl(path),
-        })
-    }
-
-    /// Whether `path` has an ACL beyond its mode.
-    #[cfg(target_os = "linux")]
-    fn has_acl(path: &Path) -> bool {
-        use std::os::unix::ffi::OsStrExt as _;
-        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-            return false;
-        };
-        let name = c"system.posix_acl_access";
-        // SAFETY: both are C strings, and with a size of 0 nothing is written.
-        let size = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
-        size > 0
-    }
-
-    /// Those of macOS are not looked at. They stand beside the mode, and a folder rarely
-    /// hands one on.
-    #[cfg(not(target_os = "linux"))]
-    fn has_acl(_: &Path) -> bool {
-        false
+        Access::Usual | Access::OwnerOnly => usual,
+    };
+    if rights.give(temporary)? {
+        Ok(())
+    } else {
+        Err(not_kept())
     }
 }
 
-#[cfg(unix)]
-pub(crate) use unix::give;
-
-#[cfg(not(unix))]
-pub(crate) fn give(_: &Path, _: &Path, _: Access) -> std::io::Result<()> {
-    Ok(())
+/// The error if a file cannot be let in the same people as it should.
+pub(crate) fn not_kept() -> io::Error {
+    io::Error::other(
+        "ファイルを読み書きできる人（グループやアクセス制御リスト）を保てません。別の名前で保存してください",
+    )
 }
 
-#[cfg(all(test, unix))]
+/// The mode for a file without an ACL which would have `usual`, with the contents of `source`.
+fn no_wider(usual: &Rights, source: &Rights) -> u32 {
+    // Its ACL may keep out someone whom the mode alone would let in.
+    if source.acl.is_some() {
+        return OWNER_ONLY;
+    }
+    let (group, others) = (source.mode >> 3 & 0o6, source.mode & 0o6);
+    let (group, others) = if usual.group == source.group && usual.acl.is_none() {
+        (group, others)
+    } else {
+        // Those of one group may be among the others of the other file: only what everyone
+        // may do is left.
+        (group & others, group & others)
+    };
+    OWNER_ONLY | (usual.mode & (group << 3 | others))
+}
+
+fn usual_at(probe: &Path) -> io::Result<Rights> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true).mode(ASKED);
+    let file = options.open(probe)?;
+    let usual = Rights::of(&file);
+    fs::remove_file(probe)?;
+    usual
+}
+
+#[cfg(test)]
 mod tests {
     use std::fs;
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
-    use super::unix::no_wider;
     use super::*;
-    use crate::disk::{Expected, save_new};
+    use crate::disk::{Expected, Stamp, save, save_new};
 
-    fn plain(mode: u32) -> Seen {
-        Seen {
+    fn plain(mode: u32) -> Rights {
+        Rights {
             mode,
             group: 1000,
-            acl: false,
+            acl: None,
         }
     }
 
     fn mode_of(path: &Path) -> u32 {
         fs::metadata(path).unwrap().mode() & 0o777
+    }
+
+    fn rights_of(path: &Path) -> Rights {
+        Rights::of(&File::open(path).unwrap()).unwrap()
+    }
+
+    fn copy_of<'a>(path: &'a Path, read: &'a Rights) -> Access<'a> {
+        Access::NoWiderThan {
+            read: Some(read),
+            path,
+        }
+    }
+
+    /// Change the ACL of `path`. Without the tool for it, or on a disk without ACLs, there is
+    /// nothing to try: `false`.
+    fn change_acl(path: &Path, rule: Rule) -> bool {
+        let mut command = if cfg!(target_os = "macos") {
+            std::process::Command::new("/bin/chmod")
+        } else {
+            std::process::Command::new("setfacl")
+        };
+        let arguments: &[&str] = match (rule, cfg!(target_os = "macos")) {
+            (Rule::LetIn, true) => &["+a", "daemon allow read"],
+            (Rule::LetIn, false) => &["-m", "u:65534:r--,g::---,o::---"],
+            (Rule::LetInToNewFiles, true) => &["+a", "daemon allow read,write,file_inherit"],
+            (Rule::LetInToNewFiles, false) => &["-m", "d:u:65534:rw"],
+        };
+        let done = command.args(arguments).arg(path).status();
+        done.is_ok_and(|status| status.success())
+    }
+
+    #[derive(Clone, Copy)]
+    enum Rule {
+        LetIn,
+        LetInToNewFiles,
     }
 
     #[test]
@@ -165,7 +171,7 @@ mod tests {
             (0o444, 0o644, 0o644),
             (0o400, 0o644, 0o600),
         ] {
-            let mode = no_wider(plain(usual), plain(source));
+            let mode = no_wider(&plain(usual), &plain(source));
             assert_eq!(mode, copy, "{source:o} with {usual:o} gave {mode:o}");
         }
     }
@@ -178,23 +184,23 @@ mod tests {
             (0o664, 0o644),
             (0o604, 0o600),
         ] {
-            let usual = Seen {
+            let usual = Rights {
                 group: 2000,
                 ..plain(0o664)
             };
-            assert_eq!(no_wider(usual, plain(source)), copy, "{source:o}");
+            assert_eq!(no_wider(&usual, &plain(source)), copy, "{source:o}");
         }
     }
 
     #[test]
     fn those_named_in_an_acl_get_only_what_everyone_had() {
-        let named = |mode| Seen {
-            acl: true,
+        let named = |mode| Rights {
+            acl: Some(vec![1]),
             ..plain(mode)
         };
-        assert_eq!(no_wider(named(0o664), plain(0o640)), 0o600);
-        assert_eq!(no_wider(named(0o664), plain(0o644)), 0o644);
-        assert_eq!(no_wider(plain(0o644), named(0o644)), 0o600);
+        assert_eq!(no_wider(&named(0o664), &plain(0o640)), 0o600);
+        assert_eq!(no_wider(&named(0o664), &plain(0o644)), 0o644);
+        assert_eq!(no_wider(&plain(0o644), &named(0o644)), 0o600);
     }
 
     #[test]
@@ -220,44 +226,44 @@ mod tests {
         for mode in [0o600, 0o640, 0o644, 0o755] {
             fs::set_permissions(&source, fs::Permissions::from_mode(mode)).unwrap();
             let made = dir.path().join(format!("{mode:o}"));
-            let access = Access::NoWiderThan(&source);
+            let read = rights_of(&source);
+            let access = copy_of(&source, &read);
             save_new(&made, b"x", Expected::Missing, access, |_| true).unwrap();
             assert_eq!(mode_of(&made), 0o600 | (usual & mode & 0o666), "{mode:o}");
         }
         let made = dir.path().join("of one that is gone");
-        let access = Access::NoWiderThan(Path::new("/nonexistent/a"));
+        let read = rights_of(&source);
+        let access = copy_of(Path::new("/nonexistent/a"), &read);
         save_new(&made, b"x", Expected::Missing, access, |_| true).unwrap();
         assert_eq!(mode_of(&made), 0o600);
     }
 
-    /// With `setfacl`; without it, or on a disk without ACLs, there is nothing to try.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_folder_that_lets_someone_in_does_not_for_a_private_file() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("source");
         fs::write(&source, "x").unwrap();
         fs::set_permissions(&source, fs::Permissions::from_mode(0o640)).unwrap();
-        let let_in = |rule: &str, path: &Path| {
-            let done = std::process::Command::new("setfacl")
-                .args(["-m", rule])
-                .arg(path)
-                .status();
-            done.is_ok_and(|status| status.success())
-        };
-        if !let_in("d:u:65534:rw", dir.path()) {
+        if !change_acl(dir.path(), Rule::LetInToNewFiles) {
             return;
         }
-        let made = |name: &str, access| {
+        let made = |name: &str, access: Access| {
             let made = dir.path().join(name);
             save_new(&made, b"x", Expected::Missing, access, |_| true).unwrap();
-            mode_of(&made)
+            let rights = rights_of(&made);
+            (rights.mode, rights.acl.is_some())
         };
-        // The mode of the group is that of all who are named.
-        assert_eq!(made("usual", Access::Usual) & 0o060, 0o060);
-        assert_eq!(made("private", Access::NoWiderThan(&source)), 0o600);
-        assert!(let_in("u:65534:r", &source));
-        assert_eq!(made("of a shared one", Access::NoWiderThan(&source)), 0o600);
+        assert!(made("usual", Access::Usual).1);
+        assert_eq!(
+            made("private", copy_of(&source, &rights_of(&source))),
+            (0o600, false)
+        );
+        assert_eq!(made("deleted", Access::OwnerOnly), (0o600, false));
+        assert!(change_acl(&source, Rule::LetIn));
+        assert_eq!(
+            made("of a shared one", copy_of(&source, &rights_of(&source))),
+            (0o600, false)
+        );
     }
 
     #[test]
@@ -268,8 +274,61 @@ mod tests {
             fs::write(path, "x").unwrap();
             fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
         }
-        let access = Access::NoWiderThan(&source);
+        let read = rights_of(&source);
+        let access = copy_of(&source, &read);
         save_new(&there, b"y", Expected::Anything, access, |_| true).unwrap();
         assert_eq!(mode_of(&there), 0o640);
+    }
+
+    #[test]
+    fn what_was_private_when_read_stays_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        fs::write(&source, "x").unwrap();
+        let mode = |mode| fs::set_permissions(&source, fs::Permissions::from_mode(mode)).unwrap();
+        let copied = |name: &str, access: Access| {
+            let made = dir.path().join(name);
+            save_new(&made, b"x", Expected::Missing, access, |_| true).unwrap();
+            mode_of(&made)
+        };
+        mode(0o600);
+        let private = rights_of(&source);
+        mode(0o644);
+        let public = rights_of(&source);
+        assert_eq!(
+            copied("another file by now", copy_of(&source, &private)),
+            0o600
+        );
+        let unknown = Access::NoWiderThan {
+            read: None,
+            path: &source,
+        };
+        assert_eq!(copied("not known", unknown), 0o600);
+        mode(0o600);
+        assert_eq!(
+            copied("made private since", copy_of(&source, &public)),
+            0o600
+        );
+    }
+
+    #[test]
+    fn a_file_replaced_keeps_its_acl() {
+        let dir = tempfile::tempdir().unwrap();
+        let (there, plain) = (dir.path().join("there"), dir.path().join("plain"));
+        fs::write(&there, "x").unwrap();
+        fs::write(&plain, "x").unwrap();
+        if !change_acl(&there, Rule::LetIn) {
+            return;
+        }
+        let before = rights_of(&there);
+        assert!(before.acl.is_some());
+        save(&there, b"y", Expected::Unchanged(Stamp::of(b"x"))).unwrap();
+        assert_eq!(rights_of(&there), before);
+        assert_eq!(fs::read(&there).unwrap(), b"y");
+        // Nor does it get the one its folder gives to new files.
+        let before = rights_of(&plain);
+        assert!(change_acl(dir.path(), Rule::LetInToNewFiles));
+        save(&plain, b"y", Expected::Anything).unwrap();
+        assert_eq!(rights_of(&plain), before);
     }
 }
