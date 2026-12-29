@@ -5,6 +5,7 @@
     python3 -I tools/release.py check v0.1.0              fails unless the tag fits this commit
     python3 -I tools/release.py notes v0.1.0              what the release says
     python3 -I tools/release.py older v0.1.0 FOLDER       fetches the package it has to update, if any
+    python3 -I tools/release.py older-image FOLDER        fetches the disk image people have now, if any
     python3 -I tools/release.py systems [BASE]            the versions of macOS to try, as JSON
     python3 -I tools/release.py introduce v0.1.0 FILE     puts FILE at the top of the draft's text
     python3 -I tools/release.py sign-apt v0.1.0           signs the index for apt, and adds it to the draft
@@ -173,6 +174,27 @@ def fetch_older(version, folder):
             raise SystemExit(f"{tag} has to update to {version}, but no run made its package")
         output("gh", "run", "download", run, "--name", "deb", "--dir", str(folder))
     check_package(folder, tag[1:])
+    return tag
+
+
+def newest_published(published, version):
+    """The tag of the newest version before `version` that people have, or None. No candidate."""
+    known = [tag[1:] for tag in published if tag.startswith("v") and VERSION.fullmatch(tag[1:]) and not is_candidate(tag[1:])]
+    return max((f"v{one}" for one in known if parse(one) < parse(version)), key=lambda tag: parse(tag[1:]), default=None)
+
+
+def fetch_older_image(version, folder):
+    """Puts the disk image that `version` will replace on Macs in `folder`, as its SHA256SUMS has it."""
+    published = output("gh", "api", "--paginate", f"repos/{os.environ['GITHUB_REPOSITORY']}/releases",
+                       "--jq", ".[] | select(.draft | not) | .tag_name").split()
+    tag = newest_published(published, version)
+    if tag is None:
+        return None
+    name = dmg_file(tag[1:])
+    output("gh", "release", "download", tag, "--pattern", name, "--pattern", "SHA256SUMS", "--dir", str(folder))
+    lines = [line.split() for line in (folder / "SHA256SUMS").read_text(encoding="utf-8").splitlines()]
+    if [hashlib.sha256((folder / name).read_bytes()).hexdigest(), name] not in lines:
+        raise SystemExit(f"{name} is not what its SHA256SUMS says")
     return tag
 
 
@@ -359,6 +381,10 @@ def main(arguments):
             print(notes((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), from_tag(tag)), end="")
         case ["older", tag, folder]:
             older = fetch_older(from_tag(tag), Path(folder).absolute())
+            print(f"to update: {older}" if older else "::notice::no version was published before: no update to try")
+        case ["older-image", folder]:
+            version, = OWN_VERSION.findall((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+            older = fetch_older_image(version, Path(folder).absolute())
             print(f"to update: {older}" if older else "::notice::no version was published before: no update to try")
         case ["systems"] | ["systems", _]:
             before = output("git", "show", f"{arguments[1]}:Cargo.toml") if arguments[1:] else None
