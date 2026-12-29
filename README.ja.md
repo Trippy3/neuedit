@@ -43,12 +43,12 @@ Ubuntu 22.04 と 24.04 の amd64 に対応しています。
 
 #### APT で入れる
 
-初めに一度だけ、配布元を登録します。まず、パッケージの署名を確かめる鍵を入れます。フィンガープリントが `FINGERPRINT` と一致したときだけ、鍵が置かれます。
+初めに一度だけ、配布元を登録します。まず、パッケージの署名を確かめる鍵を入れます。フィンガープリントが `A5BAD9F911A44D32EE5D84C693BD8E68CB17D71F` と一致したときだけ、鍵が置かれます。
 
 ```bash
 key=$(mktemp) &&
   wget -nv -O "$key" https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg &&
-  [ "$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10 }')" = FINGERPRINT ] &&
+  [ "$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10 }')" = A5BAD9F911A44D32EE5D84C693BD8E68CB17D71F ] &&
   sudo install -m 644 "$key" /etc/apt/keyrings/neuedit-archive-keyring.gpg &&
   echo "The key is added" || echo "The key is NOT added" >&2
 ```

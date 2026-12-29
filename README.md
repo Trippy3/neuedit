@@ -45,12 +45,12 @@ For Ubuntu 22.04 and 24.04 on amd64.
 
 #### With apt
 
-Add the repository once. First the key that Neu Edit's packages are signed with. It is put in place only if its fingerprint is `FINGERPRINT`:
+Add the repository once. First the key that Neu Edit's packages are signed with. It is put in place only if its fingerprint is `A5BAD9F911A44D32EE5D84C693BD8E68CB17D71F`:
 
 ```bash
 key=$(mktemp) &&
   wget -nv -O "$key" https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg &&
-  [ "$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10 }')" = FINGERPRINT ] &&
+  [ "$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10 }')" = A5BAD9F911A44D32EE5D84C693BD8E68CB17D71F ] &&
   sudo install -m 644 "$key" /etc/apt/keyrings/neuedit-archive-keyring.gpg &&
   echo "The key is added" || echo "The key is NOT added" >&2
 ```
