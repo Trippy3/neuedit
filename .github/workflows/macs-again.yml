@@ -10,7 +10,7 @@ on:
 
 permissions: {}
 
-# Should GitHub start this for each attempt: one after another, and the next finds nothing to do.
+# GitHub starts this for each attempt.
 concurrency:
   group: macs-again-${{ github.event.workflow_run.id }}
 
@@ -18,8 +18,7 @@ jobs:
   again:
     if: contains(fromJSON('["cancelled", "failure"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-24.04
-    # It waits for what it has started.
-    timeout-minutes: 355
+    timeout-minutes: 5
     permissions:
       actions: write
       checks: read
