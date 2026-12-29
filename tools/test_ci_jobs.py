@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """python3 -I tools/test_ci_jobs.py"""
 
+import contextlib
+import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -186,6 +189,17 @@ class Repository(unittest.TestCase):
         # A tag, and a run by hand.
         self.assertEqual(self.told(None), self.EVERYTHING)
 
+    def test_a_history_that_is_cut_off(self):
+        tried = self.release_after({"packaging/linux/a.desktop": "a\n"})
+        self.earlier([(1, tried)])
+        for depth, told in ((2, self.EVERYTHING), (3, self.LIGHT)):
+            with self.subTest(depth), tempfile.TemporaryDirectory(prefix="neuedit-ci-") as folder:
+                self.git("clone", "-q", "--depth", str(depth), self.root.as_uri(), folder)
+                said = io.StringIO()
+                with mock.patch.object(ci_jobs, "ROOT", Path(folder)), contextlib.redirect_stderr(said):
+                    self.assertEqual(self.told(), told)
+                self.assertEqual("history" in said.getvalue(), depth == 2)
+
     def test_a_new_version_of_something_else(self):
         for files in ({"crates/a/src/main.rs": "b\n"}, {"packaging/macos/Info.plist": "b\n"}, {"tools/app_check.py": "b\n"},
                       {"tools/try-dmg.sh": "b\n"}, {".github/workflows/macos.yml": "b\n"}, {"rust-toolchain.toml": "b\n"},
@@ -233,6 +247,19 @@ class Repository(unittest.TestCase):
         lines = dict(line.split("=", 1) for line in ci_jobs.lines(ci_jobs.jobs("HEAD~1")))
         self.assertEqual(lines, {"systems": "[]", "deb": "false", "dmg": "false", "dmg_systems": "[]"})
         self.assertEqual(len(json.loads(dict(line.split("=", 1) for line in ci_jobs.lines(ci_jobs.jobs(None)))["systems"])), 3)
+
+
+class Workflows(unittest.TestCase):
+    def test_who_asks_has_the_whole_history(self):
+        """What was tried before may be any number of commits ago."""
+        asking = []
+        for workflow in sorted((release.ROOT / ".github/workflows").glob("*.yml")):
+            for job in re.split(r"^(?=  [\w-]+:$)", workflow.read_text(encoding="utf-8"), flags=re.MULTILINE):
+                if re.search(r"python3 -I tools/ci_jobs\.py", job):
+                    asking.append(workflow.name)
+                    with self.subTest(workflow.name):
+                        self.assertRegex(job, r"\n +fetch-depth: 0\b")
+        self.assertEqual(asking, ["macos.yml", "release.yml"])
 
 
 if __name__ == "__main__":

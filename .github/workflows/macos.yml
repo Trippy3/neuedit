@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2 # With what a pull request is merged into.
+          fetch-depth: 0 # What was tried before may be many commits ago.
       - id: systems
         env:
           ALL: ${{ inputs.all }}

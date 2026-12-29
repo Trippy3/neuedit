@@ -165,6 +165,8 @@ def without_version(name, text):
 def same_app(tried):
     """Whether HEAD comes after the commit `tried`, and is no other app on a Mac but for its version."""
     if subprocess.run(["git", "merge-base", "--is-ancestor", tried, "HEAD"], cwd=ROOT, capture_output=True).returncode:
+        if git("rev-parse", "--is-shallow-repository").strip() == "true":
+            raise Unknown("the history is cut off")
         return False
     files = changed_files(tried)
     versions = [name for name in files if name in ("Cargo.toml", LOCK)]
