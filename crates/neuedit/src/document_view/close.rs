@@ -10,6 +10,22 @@ use super::{DocumentEvent, DocumentView, save};
 /// What not saving costs, said under the question.
 pub const LOST_UNLESS_SAVED: &str = "保存しないと、変更は失われます。";
 
+/// What was decided about a document that is to close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    Stays,
+    /// What it held then is saved. It may have been edited since.
+    Saved,
+    /// Its edits are to be lost, as many as there were then (`DocumentView::edits`).
+    Dropped(u64),
+}
+
+impl Closing {
+    fn saved(saved: bool) -> Self {
+        if saved { Self::Saved } else { Self::Stays }
+    }
+}
+
 impl DocumentView {
     /// Ask whether the tab may close. Resolves `true` right away without unsaved edits;
     /// otherwise after the user chose to save (and saving worked) or to discard them.
@@ -17,10 +33,10 @@ impl DocumentView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> oneshot::Receiver<bool> {
+    ) -> oneshot::Receiver<Closing> {
         let (decided, decision) = oneshot::channel();
         if !self.dirty {
-            let _ = decided.send(true);
+            let _ = decided.send(Closing::Saved);
             return decision;
         }
         // Asked as the tab closes, so the answers need not say "close" (VS Code, macOS).
@@ -52,12 +68,14 @@ impl DocumentView {
             let close = match answer.await {
                 Some(0) => {
                     match this.update_in(cx, |this, window, cx| this.save_for_close(window, cx)) {
-                        Ok(saved) => saved.await == Ok(true),
-                        Err(_) => false,
+                        Ok(saved) => saved.await.unwrap_or(Closing::Stays),
+                        Err(_) => Closing::Stays,
                     }
                 }
-                Some(1) => true,
-                _ => false,
+                Some(1) => this
+                    .read_with(cx, |this, _| Closing::Dropped(this.edits()))
+                    .unwrap_or(Closing::Stays),
+                _ => Closing::Stays,
             };
             let _ = decided.send(close);
         })
@@ -65,21 +83,20 @@ impl DocumentView {
         decision
     }
 
-    /// Save the unsaved edits so the tab may close; the user has chosen to save. Resolves
-    /// `true` once saved, or once the user, told that another program changed the file,
-    /// chose to drop the edits; `false` if the tab is to stay (saving failed, which is
-    /// said, or the user cancelled).
+    /// Save the unsaved edits so the tab may close; the user has chosen to save. They may still
+    /// drop the edits, once told that another program changed the file. The tab stays if saving
+    /// failed, which is said, or the user cancelled.
     pub fn save_for_close(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> oneshot::Receiver<bool> {
+    ) -> oneshot::Receiver<Closing> {
         let (decided, decision) = oneshot::channel();
         if self.path().is_none() {
             cx.emit(DocumentEvent::Show);
             let saved = self.save_elsewhere(window, cx);
             cx.spawn(async move |_, _| {
-                let _ = decided.send(saved.await);
+                let _ = decided.send(Closing::saved(saved.await));
             })
             .detach();
             return decision;
@@ -87,23 +104,24 @@ impl DocumentView {
         // Asked only about unsaved edits: with nothing to save them against, they stay.
         let Some(expected) = self.expected_on_disk() else {
             self.report_over_tab("保存できないので、閉じませんでした。", window, cx);
-            let _ = decided.send(false);
+            let _ = decided.send(Closing::Stays);
             return decision;
         };
         match self.write(expected, window, cx) {
             Ok(()) => {
-                let _ = decided.send(true);
+                let _ = decided.send(Closing::Saved);
             }
             // Deleted meanwhile: saving makes it again, which is what the user chose.
             Err(SaveError::Changed { now: None }) => {
-                let _ = decided.send(self.write_or_report(Expected::Missing, window, cx));
+                let saved = self.write_or_report(Expected::Missing, window, cx);
+                let _ = decided.send(Closing::saved(saved));
             }
             Err(SaveError::Changed { now: Some(now) }) => {
                 self.confirm_overwrite_on_close(now, decided, window, cx)
             }
             Err(error) => {
                 self.report_unsaved(&error, window, cx);
-                let _ = decided.send(false);
+                let _ = decided.send(Closing::Stays);
             }
         }
         decision
@@ -114,7 +132,7 @@ impl DocumentView {
     fn confirm_overwrite_on_close(
         &mut self,
         now: Stamp,
-        decided: oneshot::Sender<bool>,
+        decided: oneshot::Sender<Closing>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -143,11 +161,13 @@ impl DocumentView {
             let answer = answer.await;
             let close = this
                 .update_in(cx, |this, window, cx| match answer {
-                    Some(0) => this.write_or_report(Expected::Unchanged(now), window, cx),
-                    Some(1) => true,
-                    _ => false,
+                    Some(0) => {
+                        Closing::saved(this.write_or_report(Expected::Unchanged(now), window, cx))
+                    }
+                    Some(1) => Closing::Dropped(this.edits()),
+                    _ => Closing::Stays,
                 })
-                .unwrap_or(false);
+                .unwrap_or(Closing::Stays);
             let _ = decided.send(close);
         })
         .detach();

@@ -34,7 +34,7 @@ mod svg;
 mod typography;
 
 pub use carry::{Carried, NewPage};
-pub use close::LOST_UNLESS_SAVED;
+pub use close::{Closing, LOST_UNLESS_SAVED};
 pub use outside::DiskStatus;
 pub use place::{FileName, Untitled, file_name};
 use place::{FilePlace, Place};

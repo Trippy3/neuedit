@@ -6,9 +6,10 @@ use std::time::Duration;
 use gpui_kit::*;
 use gpui_webview::WebView;
 
+use super::quit::Dropped;
 use super::{TabContent, Workspace};
 use crate::actions::CloseTab;
-use crate::document_view::{DocumentView, LOST_UNLESS_SAVED};
+use crate::document_view::{Closing, DocumentView, LOST_UNLESS_SAVED};
 use crate::input_order;
 
 /// Where the window is in closing something. The window's close button, Ctrl+W and a
@@ -89,15 +90,27 @@ impl Workspace {
             return;
         }
         self.close_state = CloseState::Confirming;
-        let decision = document.update(cx, |document, cx| document.confirm_close(window, cx));
+        let tab = document.entity_id();
+        let mut decision = document.update(cx, |document, cx| document.confirm_close(window, cx));
         cx.spawn_in(window, async move |this, cx| {
-            let close = decision.await == Ok(true);
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.close_state = CloseState::Idle;
-                if close {
-                    this.remove_tab(document.entity_id(), window, cx);
+            while let Some(dropped) = Dropped::by(tab, decision.await.unwrap_or(Closing::Stays)) {
+                let again = this.update_in(cx, |this, window, cx| {
+                    // Edited since: that is asked about too.
+                    if this.unsettled(&dropped, cx).contains(&document) {
+                        return Some(
+                            document.update(cx, |document, cx| document.confirm_close(window, cx)),
+                        );
+                    }
+                    this.close_state = CloseState::Idle;
+                    this.remove_tab(tab, window, cx);
+                    None
+                });
+                match again {
+                    Ok(Some(again)) => decision = again,
+                    _ => return,
                 }
-            });
+            }
+            let _ = this.update(cx, |this, _| this.close_state = CloseState::Idle);
         })
         .detach();
     }
@@ -209,15 +222,21 @@ impl Workspace {
             return true;
         }
         self.close_state = CloseState::Confirming;
-        let answer = self.ask_about(dirty, window, cx);
+        let mut answer = self.ask_about(dirty, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let close = answer.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if close {
-                    this.close_window(window, cx);
-                } else {
-                    this.close_state = CloseState::Idle;
+            let mut dropped = Dropped::default();
+            while let Some(more) = answer.await {
+                dropped = dropped.and(more);
+                let again = this.update_in(cx, |this, window, cx| {
+                    this.close_or_ask_again(&dropped, window, cx)
+                });
+                match again {
+                    Ok(Some(again)) => answer = again,
+                    _ => return,
                 }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.close_state = CloseState::Idle;
                 cx.notify();
             });
         })
@@ -225,23 +244,44 @@ impl Workspace {
         false
     }
 
+    /// Close the window, all of whose tabs were asked about. But a document can be used while the
+    /// next one's file dialog is open: what was edited since its answer is asked about again.
+    fn close_or_ask_again(
+        &mut self,
+        dropped: &Dropped,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<Option<Dropped>>> {
+        // Text being composed is no edit yet, and would be lost.
+        if self.is_composing(cx) {
+            return Some(Task::ready(None));
+        }
+        let left = self.unsettled(dropped, cx);
+        if !left.is_empty() {
+            return Some(self.ask_about(left, window, cx));
+        }
+        self.close_window(window, cx);
+        None
+    }
+
     /// Ask about the unsaved edits of `dirty`, and save those that are to be saved.
-    /// Resolves to whether all of them may close.
+    /// Resolves to those that are to be lost, or `None` if one of them is to stay.
     pub(super) fn ask_about(
         &mut self,
         dirty: Vec<Entity<DocumentView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Task<bool> {
+    ) -> Task<Option<Dropped>> {
         if dirty.len() > 1 {
             return self.ask_about_all(dirty, window, cx);
         }
         let Some(document) = dirty.into_iter().next() else {
-            return Task::ready(true);
+            return Task::ready(Some(Dropped::default()));
         };
         self.show_document(&document, window, cx);
         let decision = document.update(cx, |document, cx| document.confirm_close(window, cx));
-        cx.spawn(async move |_, _| decision.await == Ok(true))
+        let id = document.entity_id();
+        cx.spawn(async move |_, _| Dropped::by(id, decision.await.unwrap_or(Closing::Stays)))
     }
 
     /// One prompt for several tabs with unsaved edits: save them all, drop them all, or
@@ -251,7 +291,7 @@ impl Workspace {
         dirty: Vec<Entity<DocumentView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Task<bool> {
+    ) -> Task<Option<Dropped>> {
         let paths: Vec<PathBuf> = dirty
             .iter()
             .map(|document| {
@@ -282,22 +322,35 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| this.prompt_shown(false, cx));
             match answer {
                 Some(0) => Self::save_all(&this, &dirty, cx).await,
-                Some(1) => true,
-                _ => false,
+                Some(1) => Some(Self::drop_all(&dirty, cx)),
+                _ => None,
             }
         })
+    }
+
+    /// The edits that `documents` have now are to be lost.
+    fn drop_all(documents: &[Entity<DocumentView>], cx: &mut AsyncWindowContext) -> Dropped {
+        let edits = |document: &Entity<DocumentView>| {
+            let edits = document.read_with(cx, |document, _| document.edits());
+            Dropped::by(document.entity_id(), Closing::Dropped(edits))
+        };
+        documents
+            .iter()
+            .filter_map(edits)
+            .fold(Dropped::default(), Dropped::and)
     }
 
     /// Save each document in turn, as saving before closing one tab does (asking, if
     /// another program changed its file, whether to overwrite it; the document shows its
     /// tab before it asks, `DocumentEvent::Show`). At the first that stays unsaved (it
     /// could not be saved, which is said, or the user cancelled), stop and show its tab:
-    /// the window stays.
+    /// the window stays. Resolves as [`Self::ask_about`] does.
     async fn save_all(
         this: &WeakEntity<Self>,
         documents: &[Entity<DocumentView>],
         cx: &mut AsyncWindowContext,
-    ) -> bool {
+    ) -> Option<Dropped> {
+        let mut dropped = Dropped::default();
         for document in documents {
             let saved = this.update_in(cx, |_, window, cx| {
                 if !document.read(cx).is_dirty() {
@@ -305,19 +358,20 @@ impl Workspace {
                 }
                 Some(document.update(cx, |document, cx| document.save_for_close(window, cx)))
             });
-            let saved = match saved {
+            let closing = match saved {
                 Ok(None) => continue,
-                Ok(Some(saved)) => saved.await == Ok(true),
-                Err(_) => false,
+                Ok(Some(saved)) => saved.await.unwrap_or(Closing::Stays),
+                Err(_) => Closing::Stays,
             };
-            if !saved {
+            let Some(more) = Dropped::by(document.entity_id(), closing) else {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.show_document(document, window, cx)
                 });
-                return false;
-            }
+                return None;
+            };
+            dropped = dropped.and(more);
         }
-        true
+        Some(dropped)
     }
 
     pub(super) fn show_document(

@@ -14,7 +14,7 @@ use gpui_kit::*;
 use super::Workspace;
 use super::close::CloseState;
 use super::open::workspaces;
-use crate::document_view::DocumentView;
+use crate::document_view::{Closing, DocumentView};
 use crate::{front, input_order};
 
 /// How long to wait for a tab on its way to another window, or a window about to go.
@@ -26,6 +26,19 @@ const SETTLING: Duration = Duration::from_secs(3);
 pub struct Dropped(HashMap<EntityId, u64>);
 
 impl Dropped {
+    /// What `closing` says is to be lost of `document`. `None` if it is to stay.
+    pub(super) fn by(document: EntityId, closing: Closing) -> Option<Self> {
+        match closing {
+            Closing::Stays => None,
+            Closing::Saved => Some(Self::default()),
+            Closing::Dropped(edits) => Some(Self([(document, edits)].into())),
+        }
+    }
+
+    pub(super) fn and(self, more: Self) -> Self {
+        Self(self.0.into_iter().chain(more.0).collect())
+    }
+
     fn has(&self, document: &Entity<DocumentView>, cx: &App) -> bool {
         self.0.get(&document.entity_id()) == Some(&document.read(cx).edits())
     }
@@ -78,7 +91,7 @@ pub async fn confirm_quit(dropped: &mut Dropped, cx: &mut AsyncApp) -> bool {
                     front::raise(window, cx);
                     workspace.update(cx, |workspace, cx| {
                         let documents = workspace.unsettled(dropped, cx);
-                        workspace.ask_to_quit(documents.clone(), window, cx)
+                        workspace.ask_to_quit(documents, window, cx)
                     })
                 });
                 let Ok(asked) = asked else {
@@ -87,7 +100,7 @@ pub async fn confirm_quit(dropped: &mut Dropped, cx: &mut AsyncApp) -> bool {
                 let Some(agreed) = asked.await else {
                     return false;
                 };
-                dropped.0.extend(agreed);
+                *dropped = std::mem::take(dropped).and(agreed);
             }
         }
     }
@@ -142,39 +155,30 @@ fn next(dropped: &Dropped, cx: &mut App) -> Next {
 
 impl Workspace {
     /// The documents with unsaved edits that the user has not agreed to drop.
-    fn unsettled(&self, dropped: &Dropped, cx: &App) -> Vec<Entity<DocumentView>> {
+    pub(super) fn unsettled(&self, dropped: &Dropped, cx: &App) -> Vec<Entity<DocumentView>> {
         self.documents()
             .filter(|document| document.read(cx).is_dirty() && !dropped.has(document, cx))
             .cloned()
             .collect()
     }
 
-    /// Ask about `documents`; the window stays. `None` if one of them is to stay open,
-    /// else those whose edits are to be dropped.
+    /// Ask about `documents`; the window stays. `None` if one of them is to stay open.
     fn ask_to_quit(
         &mut self,
         documents: Vec<Entity<DocumentView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Task<Option<Vec<(EntityId, u64)>>> {
+    ) -> Task<Option<Dropped>> {
         self.close_state = CloseState::Confirming;
-        let answer = self.ask_about(documents.clone(), window, cx);
+        let answer = self.ask_about(documents, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let agreed = answer.await;
             this.update(cx, |this, cx| {
                 this.close_state = CloseState::Idle;
                 cx.notify();
-                agreed.then(|| {
-                    // What is still unsaved was not to be saved.
-                    documents
-                        .iter()
-                        .filter(|document| document.read(cx).is_dirty())
-                        .map(|document| (document.entity_id(), document.read(cx).edits()))
-                        .collect()
-                })
             })
-            .ok()
-            .flatten()
+            .ok()?;
+            agreed
         })
     }
 }

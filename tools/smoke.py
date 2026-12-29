@@ -2033,7 +2033,8 @@ def main():
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
         code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown,
         closing_long_texts, settings_tab, settings_and_documents, changing_settings,
-        following_the_desktop, new_files, closing_new_files, saving_as)}
+        following_the_desktop, new_files, closing_new_files, saving_as,
+        typing_while_closing)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -3232,6 +3233,54 @@ def saving_as(d, work):
         time.sleep(0.5)
         results.append(check("a picture is not offered to be saved", dialog.asked() == before))
         app.stop()
+    finally:
+        dialog.stop()
+    return results
+
+
+def typing_while_closing(d, work):
+    """Typing into a document that was saved to close it, while the next one's dialog is open."""
+    results = []
+    root = work / "typing-while-closing"
+    root.mkdir()
+    note = root / "note.txt"
+    note.write_text("note\n")
+    dialog = FileDialog(work / "typing-while-closing-dialog")
+    try:
+        for close in ("quitting", "closing the window"):
+            folder = root / close.split()[0]
+            folder.mkdir()
+            one, two = folder / "one.txt", folder / "two.txt"
+            app = App(d, note, env=dialog.env)
+            for text in "ab":
+                app.keys("Control_L", "n")
+                write_text(app, text)
+            before = dialog.asked()
+            if close == "quitting":
+                app.keys("Control_L", "q")
+            else:
+                app.request_close()
+            time.sleep(0.5)
+            app.keys("Return")
+            dialog.asked_again(before)
+            dialog.answer(one)
+            again = dialog.asked_again(before + 1)
+            app.keys("Control_L", "Shift_L", "Tab")
+            wait_for(lambda: app.title_has(titled(one.name)))
+            write_text(app, "z")
+            typed = wait_for(lambda: app.title_has("• one.txt"))
+            dialog.answer(two)
+            wait_for(two.exists)
+            time.sleep(0.5)
+            open_still = app.proc.poll() is None
+            if open_still:
+                app.keys("Return")  # Asked again, which opens on "save".
+            ended = app.wait(5) == 0
+            results.append(check(f"what is typed into a saved file while {close} asks about the next is asked about",
+                                 again and typed and open_still and ended and sorted(one.read_text()) == ["a", "z"] and two.read_text() == "b",
+                                 f"{again} {typed} {open_still} {ended} {one.read_text() if one.exists() else None}"))
+            app.stop()
+            wait_for(lambda: not window_titles())
     finally:
         dialog.stop()
     return results
