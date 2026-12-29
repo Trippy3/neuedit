@@ -73,6 +73,7 @@ If the workflow fails, do the same by hand in a clone of the tap: on a new branc
 - The tagged commit is on `main`, and CI passed for that very commit.
 - The package is built once. The files that were tried on Ubuntu 22.04 and 24.04 are the ones in the draft, by their checksums.
 - The disk image is built once, too. The one tried on macOS 15, 26 and 27 is the one in the draft. What it holds, its ad hoc signature and how the app starts, saves and ends are checked there; the warning of macOS about a downloaded app is not.
+- GitHub's Macs with macOS 27.0.1 do not show what WebKit draws, in Safari neither (seen in December 2026). `tools/app_check.py` tells the checks of SVGs as `UNSEEN` there, once `tools/page_probe.py` has found the same without Neu Edit. That is no success: before publishing, open the files of `python3 -I tools/drawings.py FOLDER` with the app from the draft on a real Mac with macOS 27, compare them with what the script says, and write down in the pull request what was seen. On macOS 15 and 26, and as soon as GitHub's macOS 27 shows such pages, an SVG that is not seen is an error.
 - A pull request leaves that disk image to download, once it was tried. It is what a release would hold, except for the version.
 - One `SHA256SUMS` lists all files, and GitHub attests where they come from.
 - The package installs on a clean system, and in another one it updates an older package: the newest candidate of the same version. A candidate, and a version that had none, updates the last version published.

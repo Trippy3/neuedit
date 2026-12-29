@@ -18,9 +18,11 @@ on:
       - packaging/macos/**
       - tools/app_check.py
       - tools/default_apps.py
+      - tools/drawings.py
       - tools/japanese_input.swift
       - tools/licenses.py
       - tools/package-app.py
+      - tools/page_probe.*
       - tools/start_check.py
       - Cargo.lock
       - Cargo.toml

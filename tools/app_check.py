@@ -12,8 +12,12 @@ With --japanese it only looks at what Japanese input shows and leaves, with macO
 method, which has to be in use (`japanese_input.swift`).
 
 Keys and menus need a permission of macOS. What could not be tried without it is told as SKIP
-and is not a success. Ends with 0 if everything was tried and is right, 1 if something is
-wrong, and 3 if nothing is wrong but not everything was tried.
+and is not a success. GitHub's Macs with macOS 27 do not show what WebKit draws. Only there, and only
+if a page without Neu Edit is not shown either (`page_probe.py`), an SVG that is not seen is told
+as UNSEEN: neither right nor wrong. Someone has to look at it on a real Mac (`drawings.py`).
+
+Ends with 0 if everything was tried and nothing is wrong, 1 if something is wrong, and 3 if nothing
+is wrong but not everything was tried.
 """
 
 import ctypes
@@ -29,6 +33,10 @@ import tempfile
 import time
 import zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import drawings  # noqa: E402
+import page_probe  # noqa: E402
 
 PATIENCE = 60
 # How often to open and close files, to see whether memory keeps growing.
@@ -77,6 +85,8 @@ VIEWING = [
 ]
 # The names in the menu for the view, between two lines.
 ZOOMING = ["拡大", "縮小", "実際のサイズ", "ウインドウに合わせる"]
+# The macOS of GitHub's Macs that may not show what WebKit draws.
+NOT_SHOWING = "27"
 DRAWINGS = [
     "an SVG is shown",
     "what an SVG runs and names does nothing",
@@ -168,6 +178,7 @@ class Check:
         self.log = self.folder / "marks.log"
         self.env = dict(os.environ, NE_INSTANCE_DIR=str(self.folder / "i"), NE_TIMING="1")
         self.results: dict[str, bool] = {}
+        self.unseen: tuple[str, ...] = ()
 
     def file(self, name: str, text: str = "# 見出し\n\n本文\n") -> Path:
         path = self.folder / name
@@ -400,52 +411,40 @@ class Check:
         self.shows("with a blank window, there is nothing to switch", source, show, True, (show, colors))
         self.quit()
 
-    def shows_color(self, wanted: str) -> bool:
-        """Whether the middle of the window is mostly red, green or blue. The display's own
-        colors differ a little from those that were asked for."""
+    def middle(self) -> str | None:
+        """The color in the middle of the window."""
         place = [self.tell(f"get {what} of window 1") or "" for what in ("position", "size")]
-        shot, plain = self.folder / "middle.png", self.folder / "middle.bmp"
+        shot = self.folder / "middle.png"
         if not all(place) or run("screencapture", "-x", "-R", ",".join(place).replace(" ", ""), shot).returncode:
-            return False
-        run("sips", "-s", "format", "bmp", shot, "--out", plain)
-        data = plain.read_bytes()
-        start, (width, height), bits = *struct.unpack_from("<I", data, 10), struct.unpack_from("<ii", data, 18), data[28]
-        line = (width * bits // 8 + 3) // 4 * 4
-        at = start + abs(height) // 2 * line + width // 2 * (bits // 8)
-        found = dict(zip(("blue", "green", "red"), data[at:at + 3]))
-        return all(found[wanted] > found[other] + 60 for other in found if other != wanted)
+            return None
+        return page_probe.color_in(shot)
 
     def drawings(self) -> None:
         """SVGs, which WebKit draws: they run and load nothing."""
-        drawn = lambda color, more="": ('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400">'
-                                        f'<rect width="600" height="400" fill="{color}"/>{more}</svg>\n')
-        shows = lambda color: wait_for(lambda: self.shows_color(color))
-        red = self.file("red.svg", drawn("#ff0000"))
-        self.file("red.css", "rect { fill: #ff0000 !important }")
-        self.open(red)
+        seen = set()
+
+        def shows(color: str, seconds: float = 15) -> bool:
+            def now() -> bool:
+                latest = self.middle()
+                seen.add(latest)
+                return color == latest
+            return wait_for(now, seconds)
+
+        files = drawings.write(self.folder)
+        self.open(files["red.svg"])
         self.comes_forward()
         self.needs_titles()
-        self.told("an SVG is shown", shows("red"))
+        first = shows("red")
 
-        turns = "document.querySelector('rect').setAttribute('fill', '#ff0000')"
-        whole = 'width="600" height="400"'
-        tries = "".join((
-            f"<script>{turns}</script>",
-            f'<image href="data:," onerror="{turns}"/>',
-            *(f'<image href="{name}" {whole}/>' for name in ("red.svg", f"file://{red}", "neuedit://localhost/red.svg")),
-            '<style>@import url("red.css");</style>',
-            f'<foreignObject {whole}><iframe xmlns="http://www.w3.org/1999/xhtml" src="red.svg" {whole}/></foreignObject>',
-        ))
-        self.open(self.file("tries.svg", drawn("#00ff00", tries)))
+        self.open(files["tries.svg"])
         green = shows("green")
         time.sleep(2)
-        self.told("what an SVG runs and names does nothing", green and self.shows_color("green"))
+        still = green and shows("green", 0)
 
-        # The second rule is for no element there is, until its first letter is deleted.
-        text = drawn("none", "<style>rect { fill: #ff0000 }\nx rect { fill: #0000ff }</style>")
-        path = self.file("edited.svg", text)
+        path = files["edited.svg"]
+        text = path.read_text(encoding="utf-8")
         self.open(path)
-        first = shows("red")
+        before = shows("red")
         self.tell('keystroke "e" using command down')
         time.sleep(1)
         # To the empty last line, however the first one is wrapped; up to that letter; delete.
@@ -453,9 +452,26 @@ class Check:
             self.tell(key)
             time.sleep(0.2)
         self.tell('keystroke "e" using command down')
-        self.told("its source shows before it is saved, and the file is left alone",
-                  first and shows("blue") and path.read_text() == text, first)
+        after = shows("blue")
+        same = path.read_text(encoding="utf-8") == text
         self.picture("svg")
+        self.tell_drawings((first, still, before and after and same), seen == {None} and same)
+
+    def tell_drawings(self, found: tuple[bool, ...], blank: bool) -> None:
+        """`blank`: there was never any color, and nothing else is wrong."""
+        if blank and self.may_not_show_pages() and page_probe.probe(self.folder) == page_probe.NOT_SHOWN:
+            for name in DRAWINGS:
+                print(f"UNSEEN  {name}", flush=True)
+            self.unseen = tuple(DRAWINGS)
+            return
+        for name, ok in zip(DRAWINGS, found, strict=True):
+            self.told(name, ok)
+
+    @staticmethod
+    def may_not_show_pages() -> bool:
+        """Everywhere else, an SVG that is not seen is an error."""
+        version = run("sw_vers", "-productVersion").stdout.split(".")[0]
+        return os.environ.get("GITHUB_ACTIONS") == "true" and version == NOT_SHOWING
 
     def quitting(self) -> None:
         """Asked by the Dock, with unsaved edits in two windows."""
@@ -681,7 +697,7 @@ class Check:
                 group()
             except NotAllowed as error:
                 print(f"      not allowed: {error}", flush=True)
-            except (RuntimeError, OSError, ValueError, IndexError, struct.error, subprocess.TimeoutExpired) as error:
+            except (RuntimeError, OSError, ValueError, IndexError, struct.error, subprocess.SubprocessError) as error:
                 print(f"FAIL  {group.__name__} did not get to its end  ({error!r})", flush=True)
                 fine = False
             self.kill()
@@ -689,18 +705,24 @@ class Check:
 
     def sum_up(self, fine: bool) -> int:
         """Tell what was not tried, and how it all went. Returns the exit code."""
-        skipped = [name for name in PLANNED if name not in self.results]
+        skipped = [name for name in PLANNED if name not in self.results and name not in self.unseen]
         for name in skipped:
             print(f"SKIP  {name}")
         passed = sum(self.results.values())
         failed = len(self.results) - passed
         total = f"{passed} passed, {failed} failed, {len(skipped)} not tried, of {len(PLANNED)}"
+        if self.unseen:
+            total = f"{total}; {len(self.unseen)} UNSEEN here"
         print(total)
         if skipped and os.environ.get("GITHUB_ACTIONS"):
             print(f"::warning::{self.name}: {len(skipped)} checks were not tried")
+        if self.unseen:
+            print(f"::warning::{self.name}: this Mac does not show what WebKit draws. To be looked at on a real Mac "
+                  f"with macOS {NOT_SHOWING} before a release: {'; '.join(self.unseen)}")
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             told = {True: "passed", False: "**failed**", None: "**not tried**"}
-            rows = "".join(f"| {name} | {told[self.results.get(name)]} |\n" for name in PLANNED)
+            rows = "".join(f"| {name} | {'**unseen**' if name in self.unseen else told[self.results.get(name)]} |\n"
+                           for name in PLANNED)
             with open(summary, "a", encoding="utf-8") as file:
                 file.write(f"### {self.name}: {total}\n\n| Check | |\n|---|---|\n{rows}\n")
         if failed or not fine:
