@@ -898,7 +898,9 @@ def quitting(d, work):
         app = App(d, a, b, title=title_b)
         app.keys("Control_L", "Shift_L", "n")
         second = new_window(d, app, title_b)
-        first = App.attach(d, app.proc, find_window(title_a))
+        first = App.attach(d, app.proc, app.win)
+        if not second or windows_titled(title_a) != [first.win]:
+            raise SystemExit(f"the tab did not move into a window of its own: {window_titles()}")
         if edit_a:
             activate(d, first.win)
             first.keys("x")
@@ -2737,11 +2739,16 @@ def screen_size():
 
 
 def new_window(d, app, title):
-    """The window titled `title` that `app`'s process opened, driven as an App."""
-    if not wait_for(lambda: find_window(title) is not None, 5.0):
+    """The window titled `title` that a tab of `app` moves into, driven as an App.
+
+    Until the tab has moved, the window it is in has the same title: that one does not count, and
+    is waited for to have another."""
+    others = lambda: [win for win in windows_titled(title) if win != app.win]
+    if not wait_for(others, 5.0):
         return None
-    win = find_window(title)
+    win = others()[0]
     wait_for(lambda: active_window() == win, 2.0)
+    wait_for(lambda: app.win not in windows_titled(title), 2.0)
     return App.attach(d, app.proc, win)
 
 
@@ -3502,14 +3509,16 @@ def folder_pane(d, work):
     # The rows: .git, docs, .env, a.bin, b.txt, page.html
     app = App(d, root / "b.txt")
     beside = lambda: app.pixel(200, 600)
+    # Not before the window is drawn.
+    wait_for(lambda: LIGHT(beside()))
     document = beside()
     app.keys("Control_L", "b")
-    shown = wait_for(lambda: beside() != document)
+    shown = wait_for(lambda: OTHER(beside(), document))
     app.click(*FOLDERS_BUTTON)
     hidden = wait_for(lambda: beside() == document)
     app.keys("Control_L", "b")
     results.append(check("Ctrl+B and the button show and hide the pane", shown and hidden
-                         and wait_for(lambda: beside() != document)))
+                         and wait_for(lambda: OTHER(beside(), document)), f"{shown} {hidden} {document} {beside()}"))
 
     app.keys("End")
     app.keys("x")
