@@ -87,6 +87,8 @@ VIEWING = [
 ZOOMING = ["拡大", "縮小", "実際のサイズ", "ウインドウに合わせる"]
 # The macOS of GitHub's Macs that may not show what WebKit draws.
 NOT_SHOWING = "27"
+# Told instead of a color if the window could not be looked at, which says nothing about what is in it.
+NO_PICTURE = "no picture"
 DRAWINGS = [
     "an SVG is shown",
     "what an SVG runs and names does nothing",
@@ -412,12 +414,13 @@ class Check:
         self.quit()
 
     def middle(self) -> str | None:
-        """The color in the middle of the window."""
+        """The color in the middle of the window, None if it has none of ours, or NO_PICTURE."""
         place = [self.tell(f"get {what} of window 1") or "" for what in ("position", "size")]
         shot = self.folder / "middle.png"
+        shot.unlink(missing_ok=True)  # Never the one before.
         if not all(place) or run("screencapture", "-x", "-R", ",".join(place).replace(" ", ""), shot).returncode:
-            return None
-        return page_probe.color_in(shot)
+            return NO_PICTURE
+        return page_probe.color_in(shot) if shot.is_file() else NO_PICTURE
 
     def drawings(self) -> None:
         """SVGs, which WebKit draws: they run and load nothing."""
@@ -455,10 +458,12 @@ class Check:
         after = shows("blue")
         same = path.read_text(encoding="utf-8") == text
         self.picture("svg")
+        if NO_PICTURE in seen:
+            print("      the window could not always be looked at", flush=True)
         self.tell_drawings((first, still, before and after and same), seen == {None} and same)
 
     def tell_drawings(self, found: tuple[bool, ...], blank: bool) -> None:
-        """`blank`: there was never any color, and nothing else is wrong."""
+        """`blank`: every look at the window worked, there was never any color, and nothing else is wrong."""
         if blank and self.may_not_show_pages() and page_probe.probe(self.folder) == page_probe.NOT_SHOWN:
             for name in DRAWINGS:
                 print(f"UNSEEN  {name}", flush=True)

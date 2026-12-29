@@ -112,6 +112,64 @@ class Told(unittest.TestCase):
                 self.assertNotIn("UNSEEN", said)
 
 
+class Looking(unittest.TestCase):
+    """A window that could not be looked at says nothing about what is in it."""
+
+    def looked(self, place="10, 20", taken=0, written=True, color=None):
+        """Goes through all of `drawings`, on a Mac where a page without Neu Edit is not shown."""
+        def run(*command, **_):
+            if command[0] == "sw_vers":
+                return mock.Mock(stdout="27.0.1\n", returncode=0)
+            if command[0] == "screencapture" and written:
+                Path(command[-1]).write_bytes(b"a picture")
+            return mock.Mock(stdout="", stderr="could not create image from rect", returncode=taken)
+
+        def color_in(picture):
+            if not picture.is_file():
+                raise page_probe.subprocess.CalledProcessError(1, "sips")
+            return color
+
+        check = app_check.Check.__new__(app_check.Check)
+        check.name, check.pictures, check.results, check.unseen = "Neu Edit", None, {}, ()
+        nothing = mock.Mock(return_value=True)
+        with (tempfile.TemporaryDirectory() as folder, mock.patch.object(app_check, "PLANNED", app_check.DRAWINGS),
+              mock.patch.object(app_check, "run", run), mock.patch.object(app_check.time, "sleep"),
+              mock.patch.object(app_check, "wait_for", lambda condition, seconds=15: bool(condition())),
+              mock.patch.multiple(app_check.Check, open=nothing, comes_forward=nothing, needs_titles=nothing, kill=nothing,
+                                  tell=lambda _, source: place if source.startswith("get ") else ""),
+              mock.patch.multiple(app_check.Check, **{name: lambda _: None for name in
+                                  ("starting", "refusing", "menus", "viewing", "quitting", "staying")}),
+              mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": ""}),
+              mock.patch.object(page_probe, "color_in", color_in),
+              mock.patch.object(page_probe, "probe", return_value=NOT_SHOWN), redirect_stdout(io.StringIO()) as said):
+            check.folder = Path(folder)
+            return check.sum_up(check.all()), said.getvalue()
+
+    def test_a_good_picture_without_a_color_is_unseen(self):
+        code, said = self.looked()
+        self.assertEqual(code, 0)
+        self.assertIn("3 UNSEEN here", said)
+
+    def test_no_good_picture_is_an_error(self):
+        for what, given in {
+            "screencapture fails": {"taken": 1, "written": False},
+            "screencapture fails, yet leaves a file": {"taken": 1, "written": True},
+            "screencapture leaves nothing": {"written": False},
+            "no place of the window": {"place": None},
+            "an empty place of the window": {"place": ""},
+        }.items():
+            with self.subTest(what):
+                code, said = self.looked(**given)
+                self.assertEqual(code, 1)
+                self.assertNotIn("UNSEEN", said)
+
+    def test_one_bad_picture_among_good_ones_is_no_excuse(self):
+        with mock.patch.object(app_check.Check, "middle", side_effect=[None, app_check.NO_PICTURE, None, None]):
+            code, said = self.looked()
+        self.assertEqual(code, 1)
+        self.assertNotIn("UNSEEN", said)
+
+
 class Samples(unittest.TestCase):
     def test_are_what_someone_is_told_to_open(self):
         with tempfile.TemporaryDirectory() as name:
