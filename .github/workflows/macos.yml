@@ -2,7 +2,8 @@ name: macOS
 
 # Every change to the app is tried on one version of macOS. The others come before a release:
 # for the pull request that sets the version, and for a run by hand that asks for them. Which
-# ones these are is in tools/release.py. `main` does not ask for this check.
+# ones these are is in tools/release.py, and which changes need a Mac in tools/ci_jobs.py.
+# Drafts wait for no Mac until they are ready. `main` does not ask for this check.
 on:
   workflow_dispatch:
     inputs:
@@ -11,22 +12,7 @@ on:
         type: boolean
         default: false
   pull_request:
-    paths:
-      - .github/workflows/macos.yml
-      - crates/**
-      - packaging/licenses/**
-      - packaging/macos/**
-      - tools/app_check.py
-      - tools/default_apps.py
-      - tools/drawings.py
-      - tools/japanese_input.swift
-      - tools/licenses.py
-      - tools/package-app.py
-      - tools/page_probe.*
-      - tools/start_check.py
-      - Cargo.lock
-      - Cargo.toml
-      - rust-toolchain.toml
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -42,6 +28,7 @@ env:
 jobs:
   systems:
     name: macos-systems
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -55,15 +42,19 @@ jobs:
         env:
           ALL: ${{ inputs.all }}
         run: |
-          base=(HEAD) # The same version: the everyday one.
-          [ "$GITHUB_EVENT_NAME" != pull_request ] || base=(HEAD^1)
-          [ "$ALL" != true ] || base=()
-          systems=$(python3 -I tools/release.py systems "${base[@]}")
-          echo "systems=$systems" | tee -a "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            told=$(python3 -I tools/ci_jobs.py HEAD^1)
+          elif [ "$ALL" = true ]; then
+            told=$(python3 -I tools/ci_jobs.py)
+          else # The same version: the everyday one.
+            told=systems=$(python3 -I tools/release.py systems HEAD)
+          fi
+          echo "$told" | tee -a "$GITHUB_OUTPUT"
 
   # One job for all of it: GitHub has few Macs, and each job waits for one.
   macos:
     needs: systems
+    if: needs.systems.outputs.systems != '[]'
     strategy:
       fail-fast: false
       matrix:
