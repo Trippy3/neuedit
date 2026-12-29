@@ -70,23 +70,19 @@ GitHub tells apt which version is the latest one with a delay, and for each file
 
 The key signs what runs as root on the computers of users:
 
-- It is for this alone, and has a long password of its own. Its secret half stays with the maintainer, not on GitHub, and never in this repository. The public half is `packaging/linux/neuedit-archive-keyring.gpg`. Both READMEs tell its fingerprint and compare it.
+- It is for this alone, and has a long password of its own. Its secret half stays with the maintainer, not on GitHub, and never in this repository. The public half is `packaging/linux/neuedit-archive-keyring.gpg`.
 - It was made with `gpg --quick-gen-key "Neu Edit Archive Signing Key" ed25519 sign never`. It has no end date: users have a copy of the public half, and would get no updates after that date.
-- A copy of the secret half and of the certificate that revokes it are on an encrypted medium that is not left in the computer. They are written there directly, not to the disk first: `gpg --armor --output MEDIUM/neuedit-key.asc --export-secret-keys FINGERPRINT` and `cp ~/.gnupg/openpgp-revocs.d/FINGERPRINT.rev MEDIUM/`.
-- Once a year, see that the copy can be read and used. In a folder that is thrown away: `export GNUPGHOME=$(mktemp -d)`, `gpg --import MEDIUM/neuedit-key.asc`, `echo test | gpg --clearsign | gpg --verify`, then `gpgconf --kill all`, `rm -r "$GNUPGHOME"` and `unset GNUPGHOME`. Look also who may publish releases, and whether the READMEs have the right fingerprint.
+- A copy of the secret half and of the certificate that revokes it are in a password manager, as text, or on an encrypted medium that is not left in the computer. They are written there directly, not to the disk first: `gpg --armor --output MEDIUM/neuedit-key.asc --export-secret-keys FINGERPRINT` and `cp ~/.gnupg/openpgp-revocs.d/FINGERPRINT.rev MEDIUM/`.
+- Once a year, see that the copy can be read and used. In a folder that is thrown away: `export GNUPGHOME=$(mktemp -d)`, `gpg --import MEDIUM/neuedit-key.asc`, `echo test | gpg --clearsign | gpg --verify`, then `gpgconf --kill all`, `rm -r "$GNUPGHOME"` and `unset GNUPGHOME`. Look also who may publish releases.
 - To change the key while it is safe, first release a version whose package brings the new public half to those who have the old one, signed by the old key.
 
 What if the key is lost, or known to others:
 
 - Revoking it reaches nobody by itself. The computers of users have a copy of the public half, look nowhere for news of it, and go on trusting it.
 - Users have to act: remove the old file and add the new key, as the README says. Until then a lost key means no updates for them, and a stolen one that whoever has it can sign packages for them. To be served such packages they would also have to be led to another place than our releases, or our account on GitHub be taken over.
-- So: make a new key, change the file and the fingerprint in both READMEs, release a version signed by the new one, and say what to do at the top of the README, in the release and in a security advisory. Those who only run `apt update` see an error about the signature, not the reason.
+- So: make a new key, change the file, release a version signed by the new one, and say what to do at the top of the README, in the release and in a security advisory. Those who only run `apt update` see an error about the signature, not the reason.
 
-What the rule for apt in the README is worth:
-
-- It keeps apt from taking another package from here by accident. It goes by the name in the signed index, `Origin`, which whoever has the key can change. `publish` refuses another name, and apt itself refuses a repository that changes it, until the user agrees. Someone who adds the repository for the first time after such a change is not protected by it.
-- A rule by the host would not depend on us, but the host is `github.com`, and would also hold for other repositories there.
-- It does not limit what `neuedit` itself may do: every package runs its scripts as root when it is installed.
+The READMEs keep the steps as short as those of other software: the key, the address, the package. The key is for this repository alone (`signed-by`). That nothing but `neuedit` is offered here is made sure of by `publish`, not by a rule that users would have to add.
 
 ### 4. Homebrew
 

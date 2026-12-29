@@ -43,57 +43,19 @@ Ubuntu 22.04 と 24.04 の amd64 に対応しています。
 
 #### APT で入れる
 
-初めに一度だけ、配布元を登録します。まず、パッケージの署名を確かめる鍵を入れます。フィンガープリントが `A5BAD9F911A44D32EE5D84C693BD8E68CB17D71F` と一致したときだけ、鍵が置かれます。
-
 ```bash
-key=$(mktemp) &&
-  wget -nv -O "$key" https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg &&
-  [ "$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10 }')" = A5BAD9F911A44D32EE5D84C693BD8E68CB17D71F ] &&
-  sudo install -m 644 "$key" /etc/apt/keyrings/neuedit-archive-keyring.gpg &&
-  echo "The key is added" || echo "The key is NOT added" >&2
+sudo wget -qO /etc/apt/keyrings/neuedit.gpg https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/neuedit.gpg] https://github.com/Trippy3/neuedit/releases latest/download/" | sudo tee /etc/apt/sources.list.d/neuedit.list
+sudo apt update && sudo apt install neuedit
 ```
 
-次に、配布元の場所と、そこから `neuedit` 以外を誤って取り込まないための設定を加えます。ほかの配布元と同じく、鍵の持ち主を信頼することが前提です。
+新しい版は、普段の `sudo apt update` と `sudo apt upgrade` で入ります。以前に `.deb` で入れた場合も、そのまま更新されます。
 
-```bash
-sudo tee /etc/apt/sources.list.d/neuedit.sources << 'END'
-Types: deb
-URIs: https://github.com/Trippy3/neuedit/releases/
-Suites: latest/download/
-Architectures: amd64
-Signed-By: /etc/apt/keyrings/neuedit-archive-keyring.gpg
-END
-
-sudo tee /etc/apt/preferences.d/neuedit << 'END'
-Package: *
-Pin: release o=Neu Edit
-Pin-Priority: -1
-
-Package: neuedit
-Pin: release o=Neu Edit
-Pin-Priority: 500
-END
-```
-
-続けてインストールします。以前に `.deb` で入れた場合は、そのまま更新されます。
-
-```bash
-sudo apt update
-sudo apt install neuedit
-```
-
-新しい版は、普段の `sudo apt update` と `sudo apt upgrade` で入ります。Neu Edit を削除するコマンドは次のとおりです。
+Neu Edit と配布元の登録を削除するコマンドは次のとおりです。
 
 ```bash
 sudo apt remove neuedit
-```
-
-配布元の登録も消すときは、次のコマンドを実行してください。
-
-```bash
-sudo rm /etc/apt/sources.list.d/neuedit.sources \
-  /etc/apt/preferences.d/neuedit \
-  /etc/apt/keyrings/neuedit-archive-keyring.gpg
+sudo rm /etc/apt/sources.list.d/neuedit.list /etc/apt/keyrings/neuedit.gpg
 ```
 
 #### ファイルから入れる
