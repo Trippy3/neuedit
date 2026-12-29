@@ -66,6 +66,8 @@ apt installs Neu Edit from the releases themselves: `releases/latest/download/` 
 
 Before the first release with it, and when `tools/apt_index.py` changes, run `python3 -I tools/try_apt.py`: installing, updating and what has to be refused, with the commands of the README, in containers and with a key that is thrown away. After publishing, do in a container what the README says, with the real address.
 
+GitHub tells apt which version is the latest one with a delay, and for each file apart. In the first minutes after publishing, `apt update` may get the old index, or a new `InRelease` with an old `Packages`. It fails then, keeps what it had, and works a little later: wait some minutes before trying it. If a version without a good index was published after all, making the one before the latest again (`gh release edit v0.1.0 --latest`) brings the old index back, with the same delay. The files of a published version cannot be changed.
+
 The key signs what runs as root on the computers of users:
 
 - It is for this alone, and has a long password of its own. Its secret half stays with the maintainer, not on GitHub, and never in this repository. The public half is `packaging/linux/neuedit-archive-keyring.gpg`. Both READMEs tell its fingerprint and compare it.
