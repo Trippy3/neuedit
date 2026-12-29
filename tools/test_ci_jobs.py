@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """python3 -I tools/test_ci_jobs.py"""
 
+import contextlib
+import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -10,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_earlier  # noqa: E402
 import ci_jobs  # noqa: E402
 import release  # noqa: E402
 
@@ -26,8 +30,10 @@ class Files(unittest.TestCase):
             "CHANGELOG.md": NOTHING,
             ".github/dependabot.yml": NOTHING,
             ".github/workflows/ci.yml": NOTHING,
+            ".github/workflows/macs-again.yml": NOTHING,
             "deny.toml": NOTHING,
             "tools/smoke.py": NOTHING,
+            "tools/ci_jobs.py": NOTHING,
             "tools/try_apt.py": NOTHING,
             "vendor/gpui-fast-linux/src/linux/x11/client.rs": NOTHING,
             "tools/apt_index.py": DEB,
@@ -103,9 +109,17 @@ class Repository(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+        self.earlier([])
+
+    def earlier(self, runs):
+        """What GitHub tells of runs on every macOS."""
+        patch = mock.patch.object(ci_earlier, "passed", side_effect=runs if isinstance(runs, Exception) else lambda: iter(runs))
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def git(self, *arguments):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments],
-                       cwd=self.root, check=True, capture_output=True)
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments],
+                              cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
 
     def commit(self, files):
         for name, text in files.items():
@@ -156,6 +170,65 @@ class Repository(unittest.TestCase):
         self.commit({"Cargo.toml": self.MANIFEST.replace("0.3.0", "0.4.0"), "Cargo.lock": "one\n"})
         self.assertEqual(self.told(), self.EVERYTHING)
 
+    LOCK = '[[package]]\nname = "neuedit"\nversion = "0.3.0"\n\n[[package]]\nname = "serde"\nversion = "0.3.0"\n'
+
+    def release_after(self, files, lock=lambda text: text.replace('"neuedit"\nversion = "0.3.0"', '"neuedit"\nversion = "0.4.0"')):
+        """A commit that was tried on every macOS, one with `files`, and the one that sets the version."""
+        self.commit({"Cargo.lock": self.LOCK})
+        tried = self.git("rev-parse", "HEAD")
+        self.commit({"docs/a.md": "a\n", **files})
+        self.commit({"Cargo.toml": self.MANIFEST.replace("0.3.0", "0.4.0"), "Cargo.lock": lock(self.LOCK), "CHANGELOG.md": "a\n"})
+        return tried
+
+    LIGHT = ([], True, True, [])
+
+    def test_a_new_version_of_what_was_tried(self):
+        tried = self.release_after({"tools/smoke.py": "a\n", "packaging/linux/a.desktop": "a\n"})
+        self.earlier([(2, "0" * 40), (1, tried)])  # The newer one is not in this repository.
+        self.assertEqual(self.told(), self.LIGHT)
+        # A tag, and a run by hand.
+        self.assertEqual(self.told(None), self.EVERYTHING)
+
+    def test_a_history_that_is_cut_off(self):
+        tried = self.release_after({"packaging/linux/a.desktop": "a\n"})
+        self.earlier([(1, tried)])
+        for depth, told in ((2, self.EVERYTHING), (3, self.LIGHT)):
+            with self.subTest(depth), tempfile.TemporaryDirectory(prefix="neuedit-ci-") as folder:
+                self.git("clone", "-q", "--depth", str(depth), self.root.as_uri(), folder)
+                said = io.StringIO()
+                with mock.patch.object(ci_jobs, "ROOT", Path(folder)), contextlib.redirect_stderr(said):
+                    self.assertEqual(self.told(), told)
+                self.assertEqual("history" in said.getvalue(), depth == 2)
+
+    def test_a_new_version_of_something_else(self):
+        for files in ({"crates/a/src/main.rs": "b\n"}, {"packaging/macos/Info.plist": "b\n"}, {"tools/app_check.py": "b\n"},
+                      {"tools/try-dmg.sh": "b\n"}, {".github/workflows/macos.yml": "b\n"}, {"rust-toolchain.toml": "b\n"},
+                      {"crates/a/Cargo.toml": "[dependencies]\n"}):
+            with self.subTest(list(files)):
+                self.earlier([(1, self.release_after(files))])
+                self.assertEqual(self.told(), self.EVERYTHING)
+                self.git("reset", "-q", "--hard", "HEAD~3")
+
+    def test_a_new_version_with_other_dependencies(self):
+        self.earlier([(1, self.release_after({}, lock=lambda text: text.replace("0.3.0", "0.4.0")))])
+        self.assertEqual(self.told(), self.EVERYTHING)
+
+    def test_a_commit_that_is_not_part_of_it(self):
+        self.release_after({})
+        self.git("checkout", "-q", "--detach", "HEAD~2")
+        self.commit({"docs/b.md": "b\n"})
+        aside = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-")
+        self.earlier([(1, aside)])
+        self.assertEqual(self.told(), self.EVERYTHING)
+
+    def test_github_does_not_answer(self):
+        self.release_after({})
+        for failure in (OSError("no gh"), subprocess.CalledProcessError(1, "gh"), KeyError("GITHUB_REPOSITORY"), ValueError("no JSON"), TypeError("null")):
+            with self.subTest(repr(failure)):
+                self.earlier(failure)
+                self.assertEqual(self.told(), self.EVERYTHING)
+
     def test_without_a_base(self):
         self.assertEqual(self.told(None), self.EVERYTHING)
 
@@ -174,6 +247,19 @@ class Repository(unittest.TestCase):
         lines = dict(line.split("=", 1) for line in ci_jobs.lines(ci_jobs.jobs("HEAD~1")))
         self.assertEqual(lines, {"systems": "[]", "deb": "false", "dmg": "false", "dmg_systems": "[]"})
         self.assertEqual(len(json.loads(dict(line.split("=", 1) for line in ci_jobs.lines(ci_jobs.jobs(None)))["systems"])), 3)
+
+
+class Workflows(unittest.TestCase):
+    def test_who_asks_has_the_whole_history(self):
+        """What was tried before may be any number of commits ago."""
+        asking = []
+        for workflow in sorted((release.ROOT / ".github/workflows").glob("*.yml")):
+            for job in re.split(r"^(?=  [\w-]+:$)", workflow.read_text(encoding="utf-8"), flags=re.MULTILINE):
+                if re.search(r"python3 -I tools/ci_jobs\.py", job):
+                    asking.append(workflow.name)
+                    with self.subTest(workflow.name):
+                        self.assertRegex(job, r"\n +fetch-depth: 0\b")
+        self.assertEqual(asking, ["macos.yml", "release.yml"])
 
 
 if __name__ == "__main__":

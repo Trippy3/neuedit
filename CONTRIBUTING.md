@@ -24,6 +24,7 @@ them lightly; language servers, completion and the like are out of scope.
    python3 -I tools/test_apt_index.py
    python3 -I tools/test_ci_jobs.py
    python3 -I tools/test_ci_again.py
+   python3 -I tools/test_ci_earlier.py
    python3 -I tools/test_default_apps.py
    python3 -I tools/licenses.py target/licenses
    tools/ime/unit.sh

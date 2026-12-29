@@ -1,7 +1,8 @@
 name: macOS
 
-# Every change to the app is tried on one version of macOS. The others come before a release:
-# for the pull request that sets the version, and for a run by hand that asks for them. Which
+# Every change to the app is tried on one version of macOS. The others come before a release: in
+# a run by hand on `main` that asks for them. The pull request that sets the version tries them
+# itself, unless such a run has tried the same app not long ago (tools/ci_earlier.py). Which
 # ones these are is in tools/release.py, and which changes need a Mac in tools/ci_jobs.py.
 # Drafts wait for no Mac until they are ready. `main` does not ask for this check.
 on:
@@ -31,16 +32,20 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # What was tried before.
     outputs:
       systems: ${{ steps.systems.outputs.systems }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2 # With what a pull request is merged into.
+          fetch-depth: 0 # What was tried before may be many commits ago.
       - id: systems
         env:
           ALL: ${{ inputs.all }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             told=$(python3 -I tools/ci_jobs.py HEAD^1)
