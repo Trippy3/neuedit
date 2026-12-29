@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Sizable as _, h_flex};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ne_core::kind::Mode;
@@ -14,7 +14,7 @@ use ne_core::shortcut::{self, Shortcut};
 
 use super::Workspace;
 use crate::actions::{OpenFiles, ToggleFolders};
-use crate::theme;
+use crate::{settings, theme};
 
 /// An icon button's tooltip: what it is, and its shortcut as the platform writes it.
 pub fn tip(name: &str, shortcut: Shortcut) -> String {
@@ -42,6 +42,7 @@ impl Workspace {
             .small()
             .ghost()
             .icon(segment_icon(IconName::PanelLeft, shown))
+            .disabled(self.shows_settings())
             .tooltip(tip(
                 if shown {
                     "サイドバーを非表示"
@@ -118,7 +119,7 @@ impl Workspace {
                     .ghost()
                     .icon(if dark { IconName::Moon } else { IconName::Sun })
                     .tooltip(tip("テーマを切り替える", Shortcut::ToggleTheme))
-                    .on_click(|_, window, cx| theme::toggle(window, cx)),
+                    .on_click(|_, _, cx| settings::toggle_theme(cx)),
             )
             .map(|this| {
                 #[cfg(not(target_os = "macos"))]

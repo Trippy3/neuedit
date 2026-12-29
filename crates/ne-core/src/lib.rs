@@ -22,6 +22,8 @@ pub mod outside;
 pub mod picture;
 pub mod placement;
 pub mod serve;
+pub mod settings;
+pub mod settings_file;
 pub mod shortcut;
 pub mod status;
 pub mod syntax;

@@ -12,7 +12,7 @@ use ne_core::kind::{FileKind, Mode};
 
 use super::{DiskStatus, DocumentView, code_actions, typography};
 use crate::picture::shelf::{self, Shelf};
-use crate::{mermaid::MermaidPlugin, theme, timing};
+use crate::{mermaid::MermaidPlugin, settings, theme, timing};
 
 /// The size of a tab's dot.
 pub const TAB_DOT: Pixels = px(6.);
@@ -26,6 +26,8 @@ impl DocumentView {
                 .child(error.clone())
                 .into_any_element();
         }
+        // One setting for both, each of which has a size of its own.
+        let scale = settings::current(cx).font_size.scale();
         match (self.mode, self.kind) {
             (Mode::View, FileKind::Markdown) => {
                 let (Some(state), Some(shelf)) = (&self.text_view, &self.shelf) else {
@@ -39,8 +41,8 @@ impl DocumentView {
                 // The view scrolls across the whole width, so its scrollbar sits at the
                 // window's edge; side padding keeps the text in a readable column.
                 let pictures = shelf.clone();
-                let side = typography::side_padding(self.width);
-                typography::styled(TextView::new(state))
+                let side = typography::side_padding(self.width, scale);
+                typography::styled(TextView::new(state), scale)
                     .plugin(MermaidPlugin(shelf.clone()))
                     .plugin(shelf.read(cx).texts())
                     .code_block_actions(|block, _, cx| code_actions::code_actions(block, cx))
@@ -68,6 +70,7 @@ impl DocumentView {
                     let view = Editor::new(editor)
                         .bordered(false)
                         .rounded_none()
+                        .text_size(cx.theme().mono_font_size * scale)
                         .size_full();
                     #[cfg(target_os = "macos")]
                     let view = div()

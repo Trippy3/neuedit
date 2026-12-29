@@ -7,6 +7,8 @@ extern crate gpui_kit as gpui;
 mod actions;
 mod assets;
 mod code_blocks;
+#[cfg(target_os = "linux")]
+mod desktop_theme;
 mod disk_watch;
 mod document_view;
 mod fonts;
@@ -14,6 +16,7 @@ mod front;
 mod html;
 mod input_order;
 mod linux;
+mod look;
 #[cfg(target_os = "macos")]
 mod macos;
 mod mermaid;
@@ -24,6 +27,7 @@ mod page_spot;
 mod picture;
 mod picture_view;
 mod prompt;
+mod settings;
 mod settings_view;
 mod svg_page;
 mod syntax_colors;
@@ -101,15 +105,20 @@ fn main() -> ExitCode {
     // Still single-threaded (the instance thread starts later), as `fonts::init` requires.
     fonts::init();
 
-    let (config, warning) = config::default_path()
-        .map(|path| config::load(&path))
-        .unwrap_or_default();
-    if let Some(warning) = warning {
+    let config_path = config::default_path();
+    let config = config_path
+        .as_deref()
+        .map_or_else(|| Ok(config::Config::default()), config::load);
+    if let (Some(path), Err(mistake)) = (&config_path, &config) {
+        let (path, reason) = (path.display(), &mistake.reason);
         caller.say(&format!(
-            "設定ファイルを読めないため、既定の設定で起動します。{warning}"
+            "設定ファイルを読めないため、既定の設定で起動します。{path}: {reason}"
         ));
     }
-    let theme_choice = args.theme.unwrap_or(config.theme);
+    let theme_for_now = args.theme;
+    // After `fonts::init`: it starts a thread.
+    #[cfg(target_os = "linux")]
+    let desktop = settings::follows_desktop(&config, theme_for_now).then(desktop_theme::ask);
 
     #[cfg(target_os = "linux")]
     let app = gpui_kit::platform::linux(gpui_kit::WindowingModes::X11);
@@ -138,7 +147,12 @@ fn main() -> ExitCode {
         code_blocks::init();
         prompt::init(cx);
         workspace::init(cx);
-        theme::init(theme_choice, cx);
+        theme::init(cx);
+        #[cfg(target_os = "linux")]
+        let dark_desktop = desktop.and_then(desktop_theme::Asked::dark);
+        #[cfg(not(target_os = "linux"))]
+        let dark_desktop = None;
+        settings::init(config_path, config, theme_for_now, dark_desktop, cx);
         actions::bind_keys(cx);
         // macOS has handed over the files the app was started for by now. Any that come later
         // take the window without a file.
@@ -187,9 +201,10 @@ fn main() -> ExitCode {
         opener::init(jobs, cx);
         cx.on_action(|_: &actions::Quit, cx| opener::quit(cx));
         cx.on_action(|_: &actions::OpenFiles, cx| workspace::choose_without_window(cx));
+        cx.on_action(|_: &actions::OpenSettings, cx| opener::open_settings(cx));
         #[cfg(target_os = "macos")]
         macos::init_menus(cx);
-        opener::run(queue, config.window, stays, stopper, cx);
+        opener::run(queue, stays, stopper, cx);
         cx.activate(true);
     });
     if unread.load(Ordering::Relaxed) {

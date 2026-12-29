@@ -17,11 +17,26 @@ pub const LOGO_SIZE: (f32, f32) = (188., 44.);
 /// The app's icon, the same for both backgrounds.
 pub const ICON: &str = "brand/icon.svg";
 
-fn brand(path: &str) -> Option<&'static [u8]> {
+/// The icons of the settings and of a window without a file. The first is also on the settings'
+/// tab.
+pub const ICON_SETTINGS: &str = "icons/own/settings.svg";
+pub const ICON_FOLDER: &str = "icons/own/folder.svg";
+pub const ICON_NEW_FILE: &str = "icons/own/new-file.svg";
+pub const ICON_MINUS: &str = "icons/own/minus.svg";
+pub const ICON_PLUS: &str = "icons/own/plus.svg";
+pub const ICON_TICK: &str = "icons/own/tick.svg";
+
+fn own(path: &str) -> Option<&'static [u8]> {
     match path {
         LOGO_LIGHT => Some(include_bytes!("../../../brand/logo-light.svg")),
         LOGO_DARK => Some(include_bytes!("../../../brand/logo-dark.svg")),
         ICON => Some(include_bytes!("../../../brand/icon.svg")),
+        ICON_SETTINGS => Some(include_bytes!("../assets/icons/settings.svg")),
+        ICON_FOLDER => Some(include_bytes!("../assets/icons/folder.svg")),
+        ICON_NEW_FILE => Some(include_bytes!("../assets/icons/new-file.svg")),
+        ICON_MINUS => Some(include_bytes!("../assets/icons/minus.svg")),
+        ICON_PLUS => Some(include_bytes!("../assets/icons/plus.svg")),
+        ICON_TICK => Some(include_bytes!("../assets/icons/tick.svg")),
         _ => None,
     }
 }
@@ -30,7 +45,7 @@ pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = brand(path) {
+        if let Some(bytes) = own(path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         if let Some(bytes) = ExtraIcons.load(path)? {
@@ -53,8 +68,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_icon_is_embedded() {
-        assert!(AppAssets.load(ICON).unwrap().is_some());
+    fn the_icons_are_embedded() {
+        for path in [
+            ICON,
+            ICON_SETTINGS,
+            ICON_FOLDER,
+            ICON_NEW_FILE,
+            ICON_MINUS,
+            ICON_PLUS,
+            ICON_TICK,
+        ] {
+            assert!(AppAssets.load(path).unwrap().is_some(), "{path}");
+        }
     }
 
     #[test]

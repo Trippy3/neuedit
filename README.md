@@ -200,7 +200,8 @@ On macOS, use `⌘` in place of `Ctrl`, except for `Ctrl+Tab`.
 | `Ctrl+W` | Close the tab |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (also `Ctrl+PageDown`, `Ctrl+PageUp`) |
 | `Ctrl+Shift+N` | Move the tab to a window of its own (or drag it out) |
-| `Ctrl+Shift+T` | Switch between Solarized Light and Dark |
+| `Ctrl+Shift+T` | Switch between Solarized Light and Dark until Neu Edit ends |
+| `Ctrl+,` | Open the settings |
 | `Ctrl++`, `Ctrl+-` | Zoom in, out (pictures) |
 | `Ctrl+0`, `Ctrl+1` | Fit a picture to the window, show it at its own size |
 | `Ctrl+Q` | Quit, closing every window (asks about unsaved edits first) |
@@ -211,10 +212,12 @@ On macOS, Neu Edit stays when its last window closes; `⌘Q` quits.
 The rendered views of Markdown and SVG show your unsaved edits. The rendered view of HTML
 shows the file as last loaded or saved: press `Ctrl+S` to see your edits.
 
-Settings are read from `~/.config/neuedit/config.toml`:
+The settings open in a tab. They are kept in `~/.config/neuedit/config.toml`, which can be
+edited by hand too; comments stay:
 
 ```toml
-theme = "dark"       # "light" (default) or "dark"
+theme = "dark"       # "system" (default: as the desktop is), "light" or "dark"
+font_size = 18       # of Markdown and source, 12 to 24 (default: 16)
 window = "windows"   # "tabs" (default) or "windows": one window per file
 ```
 

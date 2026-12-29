@@ -39,7 +39,7 @@ pub use render::{TAB_DOT, name_label, tab_dot};
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
 use crate::picture::shelf::Shelf;
 use crate::syntax_colors::SyntaxColors;
-use crate::{html, linux, theme, timing};
+use crate::{html, linux, timing};
 
 /// Emitted when the tab's label or the window title may need to change.
 pub enum DocumentEvent {
@@ -688,8 +688,8 @@ impl DocumentView {
         cx.spawn(async move |_, _| receiver.await.ok().flatten())
     }
 
-    fn toggle_theme(&mut self, _: &ToggleTheme, window: &mut Window, cx: &mut Context<Self>) {
-        theme::toggle(window, cx);
+    fn toggle_theme(&mut self, _: &ToggleTheme, _: &mut Window, cx: &mut Context<Self>) {
+        crate::settings::toggle_theme(cx);
     }
 }
 

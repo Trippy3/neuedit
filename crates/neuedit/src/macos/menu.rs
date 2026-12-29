@@ -16,8 +16,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSBundle, NSDictionary, NSString};
 
 use crate::actions::{
-    CloseTab, MoveToNewWindow, NextTab, OpenFiles, OwnSize, PreviousTab, Quit, Save, ToggleFolders,
-    ToggleMode, ToggleTheme, ZoomIn, ZoomOut, ZoomToFit,
+    CloseTab, MoveToNewWindow, NextTab, OpenFiles, OpenSettings, OwnSize, PreviousTab, Quit, Save,
+    ToggleFolders, ToggleMode, ToggleTheme, ZoomIn, ZoomOut, ZoomToFit,
 };
 
 actions!(macos, [About, HideApp, HideOthers, ShowAll, Minimize, Zoom]);
@@ -155,6 +155,8 @@ fn menus(dark: bool) -> Vec<Menu> {
     vec![
         Menu::new("Neu Edit").items([
             MenuItem::action(says(Command::About), About),
+            MenuItem::separator(),
+            MenuItem::action(says(Command::Own(Shortcut::Settings)), OpenSettings),
             MenuItem::separator(),
             MenuItem::action("Neu Editを非表示", HideApp),
             MenuItem::action("ほかを非表示", HideOthers),

@@ -205,7 +205,8 @@ macOS では `Ctrl` の代わりに `⌘` を使います。`Ctrl+Tab` は macOS
 | `Ctrl+W` | タブを閉じる |
 | `Ctrl+Tab`、`Ctrl+Shift+Tab` | 次のタブ、前のタブ（`Ctrl+PageDown`、`Ctrl+PageUp` でも可） |
 | `Ctrl+Shift+N` | タブを新しいウィンドウに移す（ドラッグでも可） |
-| `Ctrl+Shift+T` | Solarized の Light と Dark を切り替える |
+| `Ctrl+Shift+T` | Solarized の Light と Dark を、終了するまで切り替える |
+| `Ctrl+,` | 設定を開く |
 | `Ctrl++`、`Ctrl+-` | 画像を拡大する、縮小する |
 | `Ctrl+0`、`Ctrl+1` | 画像をウィンドウに合わせる、実際のサイズにする |
 | `Ctrl+Q` | すべてのウィンドウを閉じて終了する（未保存の編集は先に確認します） |
@@ -213,10 +214,11 @@ macOS では `Ctrl` の代わりに `⌘` を使います。`Ctrl+Tab` は macOS
 
 macOS では、最後のウィンドウを閉じてもアプリは終わりません。終了するには `⌘Q` を押します。
 
-設定は `~/.config/neuedit/config.toml` に書きます。
+設定はタブで開きます。内容は `~/.config/neuedit/config.toml` に保存され、手で書き換えることもできます。コメントは残ります。
 
 ```toml
-theme = "dark"       # "light"（既定）か "dark"
+theme = "dark"       # "system"（既定、OS の設定に合わせる）、"light"、"dark"
+font_size = 18       # Markdown とソースの文字サイズ。12 から 24（既定は 16）
 window = "windows"   # "tabs"（既定）か "windows"（1 ファイル 1 ウィンドウ）
 ```
 

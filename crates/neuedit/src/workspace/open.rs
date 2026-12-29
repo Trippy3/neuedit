@@ -9,6 +9,7 @@ use ne_core::config::WindowMode;
 use ne_core::told;
 
 use super::{Workspace, window_title};
+use crate::actions::OpenSettings;
 use crate::document_view::{DiskStatus, FileName};
 use crate::{front, input_order, timing};
 
@@ -218,6 +219,25 @@ pub async fn open_blank(cx: &mut AsyncApp) -> anyhow::Result<()> {
         })
     });
     opening.await?;
+    Ok(())
+}
+
+/// Open the settings in a window without a file.
+pub async fn open_with_settings(cx: &mut AsyncApp) -> anyhow::Result<()> {
+    open_blank(cx).await?;
+    let blank = cx.update(|cx| {
+        let windows = takers(None, cx).into_iter();
+        windows
+            .filter(|(_, workspace)| workspace.read(cx).blank)
+            .collect::<Vec<_>>()
+    });
+    if let Some((handle, workspace)) = blank.into_iter().next() {
+        handle.update(cx, |_, window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_settings(&OpenSettings, window, cx);
+            });
+        })?;
+    }
     Ok(())
 }
 

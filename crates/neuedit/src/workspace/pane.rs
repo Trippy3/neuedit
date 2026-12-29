@@ -5,8 +5,8 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::*;
 
-use super::Workspace;
 use super::folder_pane::{FolderPane, PaneEvent};
+use super::{TabContent, Workspace};
 use crate::actions::ToggleFolders;
 use crate::opener;
 
@@ -77,7 +77,7 @@ impl Workspace {
             let had_keyboard = folders.focus_handle(cx).contains_focused(window, cx);
             folders.update(cx, |folders, cx| folders.set_shown(shown, cx));
             if !shown && had_keyboard {
-                self.focus_document(window, cx);
+                self.focus_shown(window, cx);
             }
         }
         cx.notify();
@@ -113,7 +113,7 @@ impl Workspace {
                 let is_selected = (self.active_document())
                     .is_some_and(|document| document.read(cx).path() == path);
                 if is_selected {
-                    self.focus_document(window, cx);
+                    self.focus_shown(window, cx);
                 } else if self.accepts_files() {
                     opener::open_into(window.window_handle(), vec![path.clone()], cx);
                 }
@@ -126,14 +126,17 @@ impl Workspace {
                     }
                 });
             }
-            PaneEvent::Leave => self.focus_document(window, cx),
+            PaneEvent::Leave => self.focus_shown(window, cx),
         }
     }
 
-    /// Give the keyboard to the document, or to the view that stands for one.
-    fn focus_document(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.active_document() {
-            Some(document) => document.update(cx, |document, cx| document.focus(window, cx)),
+    /// Give the keyboard to what the selected tab shows, or to the view without a tab.
+    pub(super) fn focus_shown(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.tabs.active_item().map(|tab| &tab.content) {
+            Some(TabContent::Document(document)) => {
+                document.update(cx, |document, cx| document.focus(window, cx));
+            }
+            Some(TabContent::Settings { view, .. }) => view.focus_handle(cx).focus(window, cx),
             None => self.focus_handle.focus(window, cx),
         }
     }

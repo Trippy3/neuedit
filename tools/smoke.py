@@ -1745,7 +1745,7 @@ def many_pictures_in_markdown(d, work):
 
 
 def settings_tab(d, work):
-    """Trial: a tab that is not a document (Ctrl+,)."""
+    """The tab with the settings (Ctrl+,) among those with documents."""
     results = []
     settings, title = "設定 — Neu Edit", lambda name: f"{name} — Neu Edit"
     a, page = work / "s.env", work / "s.html"
@@ -1824,13 +1824,214 @@ def settings_tab(d, work):
     return results
 
 
+def settings_and_documents(d, work):
+    """Which document is shown when the settings are closed, and what waited meanwhile."""
+    results = []
+    settings, title = "設定 — Neu Edit", lambda name: f"{name} — Neu Edit"
+    root = work / "between"
+    root.mkdir()
+    files = [root / name for name in ("a.env", "b.env", "c.env")]
+    for file in files:
+        file.write_bytes(b"A=1\n")
+
+    def to_front(app):
+        """The last tab, which is that of the settings."""
+        (x, y), (close, _) = app.origin(), app.last_tab_close_button()
+        app.drag(close - 40, 17, x + FIRST_TAB - 20, y + 17)
+
+    app = App(d, *files, title=title("c.env"))
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "Tab")
+    second = wait_for(lambda: app.title_has(title("b.env")))
+    app.keys("Control_L", "comma")
+    to_front(app)
+    shown = wait_for(lambda: app.title_has(settings))
+    app.keys("Control_L", "Tab")
+    moved = wait_for(lambda: app.title_has(title("a.env")))
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "comma")
+    app.keys("Control_L", "w")
+    results.append(check("closed, the settings leave the document seen before, also after they were moved",
+                         second and shown and moved and wait_for(lambda: app.title_has(title("b.env"))),
+                         f"{second} {shown} {moved} {window_titles()}"))
+
+    app.keys("Control_L", "Tab")
+    last = wait_for(lambda: app.title_has(title("c.env")))
+    app.keys("Control_L", "comma")
+    to_front(app)
+    app.click(*app.last_tab_close_button())
+    still = app.title_has(settings)
+    app.keys("Control_L", "w")
+    results.append(check("…and one beside them if that is gone", last and still
+                         and wait_for(lambda: app.title_has(title("a.env"))), f"{last} {still} {window_titles()}"))
+
+    # The rows: a.env, b.env, c.env
+    app.keys("Control_L", "b")
+    app.keys("Control_L", "comma")
+    (root / "0.txt").write_text("0\n")
+    time.sleep(1.0)
+    app.keys("Control_L", "w")
+    time.sleep(1.0)
+    app.click(120, 78)
+    results.append(check("a file made while the settings are shown is in the folder pane afterwards",
+                         wait_for(lambda: app.title_has(title("0.txt"))), f"{window_titles()}"))
+    app.keys("Control_L", "b")
+    app.keys("Control_L", "comma")
+    app.click(*FOLDERS_BUTTON)
+    app.keys("Control_L", "w")
+    time.sleep(0.5)
+    plain = app.pixel(200, 600)
+    app.click(*FOLDERS_BUTTON)
+    results.append(check("the button of the folder pane does nothing in the settings",
+                         wait_for(lambda: OTHER(app.pixel(200, 600), plain))))
+    app.stop()
+    return results
+
+
+# Where the settings are in a window of 1100 x 820.
+THEMES = {"system": (318, 199), "light": (550, 199), "dark": (782, 199)}
+SMALLER, LARGER = (793, 308), (872, 308)
+IN_TABS, IN_WINDOWS = (729, 461), (834, 461)
+AS_MARKDOWN, AS_TEXT = (729, 514), (834, 514)
+CHECK_FOR_UPDATES = (871, 601)
+
+
+def changing_settings(d, work):
+    """What is picked in the settings counts at once, in every window, and is kept in the file."""
+    results = []
+    settings, title = "設定 — Neu Edit", lambda name: f"{name} — Neu Edit"
+    note, other = work / "set.md", work / "set-other.env"
+    note.write_text("# " + "HHHH " * 4 + "\n\ntext\n")
+    other.write_bytes(b"A=1\n")
+    config = work / "set-config" / "neuedit" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("# mine\ntheme = \"light\"  # by day\n")
+    env = {"XDG_CONFIG_HOME": str(config.parent.parent)}
+    has = lambda text: wait_for(lambda: text in config.read_text())
+    ground = lambda app: app.pixel(1000, 400)
+
+    app = App(d, note, env=env)
+    app.keys("Control_L", "comma")
+    wait_for(lambda: app.title_has(settings))
+    # Beside the name under the first picture. The pointer stays where it is: moving it would
+    # have the window drawn again, and hide that a frame was missing.
+    framed = lambda: any(OTHER(color, ground(app)) for color in app.row(255, 200, 16))
+    before = framed()
+    app.keys("Tab")
+    results.append(check("the first Tab key shows where the keyboard is", not before and wait_for(framed), f"{before}"))
+    app.click(*THEMES["dark"])
+    dark = wait_for(lambda: DARK(ground(app)))
+    results.append(check("a theme that is picked counts at once and is kept, with the comments",
+                         dark and has("# mine\ntheme = \"dark\"  # by day\n"), f"{dark} {config.read_text()!r}"))
+    app.click(*LARGER)
+    app.click(*LARGER)
+    app.click(*SMALLER)
+    larger = has("font_size = 17")
+    app.click(*IN_WINDOWS)
+    app.click(*AS_TEXT)
+    app.click(*CHECK_FOR_UPDATES)
+    results.append(check("so do the others", larger and has('window = "windows"') and has('new_file = "text"')
+                         and has("check = true"), repr(config.read_text())))
+    before = config.read_text()
+    app.keys("Control_L", "Shift_L", "t")
+    light = wait_for(lambda: LIGHT(ground(app)))
+    app.keys("Control_L", "Shift_L", "t")
+    results.append(check("Ctrl+Shift+T is not kept",
+                         light and wait_for(lambda: DARK(ground(app))) and config.read_text() == before))
+    config.write_text(before.replace('"dark"', '"light"'))
+    results.append(check("a change by hand is followed", wait_for(lambda: LIGHT(ground(app)))))
+    app.click(*IN_TABS)
+    has('window = "tabs"')
+
+    app.keys("Control_L", "w")
+    wait_for(lambda: app.title_has(title("set.md")))
+    # The heading: that of a larger text covers more.
+    marks = lambda: (lambda paper: sum(OTHER(color, paper) for y in range(40, 110) for color in app.row(y, 0, 1000)))(ground(app))
+    small = marks()
+    app.keys("Control_L", "comma")
+    for _ in range(5):
+        app.click(*LARGER)
+    app.keys("Control_L", "w")
+    results.append(check("the text of a document is larger", has("font_size = 22") and wait_for(lambda: marks() > small * 1.3),
+                         f"{small} -> {marks()}"))
+
+    run_ne(other)
+    wait_for(lambda: app.title_has(title("set-other.env")))
+    app.keys("Control_L", "Shift_L", "n")
+    second = new_window(d, app, title("set-other.env"))
+    activate(d, app.win)
+    app.keys("Control_L", "comma")
+    app.click(*THEMES["dark"])
+    results.append(check("every window follows", second is not None and wait_for(lambda: DARK(ground(second)))
+                         and wait_for(lambda: DARK(ground(app)))))
+
+    config.chmod(0o444)
+    app.click(*THEMES["light"])
+    refused = wait_for(lambda: DARK(ground(app))) and has('theme = "dark"')
+    config.chmod(0o644)
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "comma")
+    time.sleep(0.5)
+    app.click(*THEMES["light"])
+    results.append(check("what cannot be written is not in use; once it can be, it is",
+                         refused and has('theme = "light"') and wait_for(lambda: LIGHT(ground(app))),
+                         f"{refused} {config.read_text()!r}"))
+    app.click(*SMALLER)
+    app.keys("Control_L", "q")
+    ended = app.wait(5)
+    results.append(check("a change right before the end is kept", ended == 0 and has("font_size = 21"),
+                         f"{ended} {config.read_text()!r}"))
+    app.stop()
+    return results
+
+
+def following_the_desktop(d, work):
+    """Light or dark as the desktop is, unless a theme is set."""
+    results = []
+    note = work / "as-desktop.md"
+    note.write_text("# HELLO\n")
+    desktop = work / "desktop"
+    dialog = FileDialog(desktop)
+    try:
+        (desktop / "scheme").write_text("1")
+        begun = time.monotonic()
+        proc = subprocess.Popen([BINARY, "--foreground", str(note)], env=dict(NE_ENV, **dialog.env),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        app = App.attach(d, proc, None)
+        seen = []
+        while time.monotonic() - begun < 3:
+            app.win = app.win or find_window("as-desktop.md — Neu Edit")
+            color = app.pixel(900, 500) if app.win else None
+            if color is not None and color not in seen:
+                seen.append(color)
+            time.sleep(0.002)
+        results.append(check("on a dark desktop, no light window shows first",
+                             bool(seen) and all(map(DARK, seen)), f"{[hex(color) for color in seen]}"))
+        activate(d, app.win)
+        (desktop / "scheme").write_text("2")
+        light = wait_for(lambda: LIGHT(app.pixel(900, 500)))
+        (desktop / "scheme").write_text("1")
+        results.append(check("it goes from dark to light and back with the desktop",
+                             light and wait_for(lambda: DARK(app.pixel(900, 500)))))
+        app.keys("Control_L", "Shift_L", "t")
+        other = wait_for(lambda: LIGHT(app.pixel(900, 500)))
+        app.keys("Control_L", "Shift_L", "t")
+        results.append(check("Ctrl+Shift+T shows the other theme for now",
+                             other and wait_for(lambda: DARK(app.pixel(900, 500)))))
+        app.stop()
+    finally:
+        dialog.stop()
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
         code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown,
-        closing_long_texts, settings_tab)}
+        closing_long_texts, settings_tab, settings_and_documents, changing_settings,
+        following_the_desktop)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -3095,7 +3296,7 @@ def folder_pane(d, work):
     try:
         app = blank_window(d, dialog.env)
         app.keys("Control_L", "b")
-        app.click(125, 400)
+        app.click(125, 413)  # the button in the middle of the pane
         asked = dialog.asked_again(0)
         dialog.answer(root)
         app.click(*row(4))

@@ -132,9 +132,16 @@ impl Workspace {
         if closing_active {
             self.show_active(false, window, cx);
         }
+        let closing_settings = self.shows_settings();
         // A WebView dropped while its window is open is released by gpui-webview.
         self.tabs.remove(index);
         if closing_active {
+            // The settings were a look aside. Without that document, the next tab is shown.
+            if closing_settings
+                && let Some(before) = self.last_document.and_then(|id| self.position_of(id))
+            {
+                self.tabs.select(before);
+            }
             self.show_active(true, window, cx);
         }
         self.update_title(window, cx);

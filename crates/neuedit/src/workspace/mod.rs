@@ -27,15 +27,17 @@ use gpui_kit::*;
 use ne_core::tabs::Tabs;
 
 pub use choose::choose_without_window;
-pub use open::{open_blank, open_paths};
+pub use open::{open_blank, open_paths, open_with_settings};
 pub use quit::{Dropped, close_all, confirm_quit};
 
 use crate::actions::{NextTab, OpenSettings, PreviousTab, Save, ToggleMode, ToggleTheme};
+use crate::assets::ICON_SETTINGS;
 use crate::document_view::{
     DiskStatus, DocumentEvent, DocumentView, TAB_DOT, file_name, name_label, tab_dot,
 };
+use crate::look::icon;
+use crate::settings;
 use crate::settings_view::SettingsView;
-use crate::theme;
 use close::CloseState;
 use detach::DraggedTab;
 
@@ -60,6 +62,9 @@ fn window_title(path: Option<&Path>, dirty: bool, disk: &DiskStatus) -> String {
         .unwrap_or_default();
     format!("{dot}{}{word} — Neu Edit", file_name(path))
 }
+
+/// How high the tab bar is with a tab in it.
+const TAB_BAR: Pixels = px(32.);
 
 /// What a tab shows.
 #[derive(Clone)]
@@ -102,6 +107,7 @@ pub struct Workspace {
     blank: bool,
     /// The keyboard's place while there is no document.
     focus_handle: FocusHandle,
+    blank_buttons: blank::Buttons,
     /// The system's dialog to choose files is open for this window.
     choosing: bool,
     /// Prompts open in this window. While any is, the selected WebView stays hidden.
@@ -109,6 +115,9 @@ pub struct Workspace {
     /// The document whose tab is being dragged (`detach`). Cleared by any release inside
     /// the window, so it never outlives its drag.
     dragging: Option<Entity<DocumentView>>,
+    /// The document shown last, which is shown again when the settings are closed. Not where
+    /// its tab is: that may change meanwhile.
+    last_document: Option<EntityId>,
     /// The tab this window was opened for, until it is here (`detach`).
     arriving: Option<detach::Arriving>,
     /// How far the tab bar is scrolled, when the tabs are wider than the window.
@@ -171,14 +180,25 @@ impl Workspace {
         menus::watch(window, cx);
         cx.observe_window_bounds(window, |this, _, _| this.reveal_tab())
             .detach();
+        // The × of another tab had it, say, and went with that tab.
+        cx.on_focus_lost(window, |this, window, cx| {
+            if this.active_document().is_none() {
+                this.focus_shown(window, cx);
+            }
+        })
+        .detach();
+        cx.observe_window_appearance(window, |_, _, cx| settings::system_changed(cx))
+            .detach();
         Self {
             tabs: Tabs::default(),
             close_state: CloseState::Idle,
             blank: false,
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_index(0).tab_stop(false),
+            blank_buttons: blank::Buttons::new(cx),
             choosing: false,
             prompts: 0,
             dragging: None,
+            last_document: None,
             arriving: None,
             tab_scroll: ScrollHandle::new(),
             notice: None,
@@ -276,18 +296,21 @@ impl Workspace {
     }
 
     /// Show or hide the selected tab's document (its WebView, its keyboard focus).
-    fn show_active(&self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_active(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let covered = self.prompts > 0;
         if shown {
             self.reveal_tab();
         }
         match self.tabs.active_item().map(|tab| &tab.content) {
-            Some(TabContent::Document(document)) => document.update(cx, |document, cx| {
-                document.set_covered(covered, cx);
-                document.set_active(shown, window, cx);
-            }),
+            Some(TabContent::Document(document)) => {
+                self.last_document = Some(document.entity_id());
+                document.update(cx, |document, cx| {
+                    document.set_covered(covered, cx);
+                    document.set_active(shown, window, cx);
+                });
+            }
             Some(TabContent::Settings { view, .. }) if shown => {
-                view.focus_handle(cx).focus(window, cx);
+                view.update(cx, |view, cx| view.shown(window, cx));
             }
             _ => {}
         }
@@ -369,9 +392,15 @@ impl Workspace {
         let mut hints = ne_core::tabs::folder_hints(&paths).into_iter();
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
             let id = tab.id();
+            let selected = self.tabs.active() == Some(index);
             let document = tab.document().map(|document| document.read(cx));
             let label = document.map_or("設定".into(), |document| file_name(document.path()));
             let hint = document.and_then(|_| hints.next().flatten());
+            let icon_color = if selected {
+                cx.theme().tab_active_foreground
+            } else {
+                cx.theme().tab_foreground
+            };
             let close = {
                 let this = this.clone();
                 Button::new(("close-tab", index))
@@ -383,6 +412,11 @@ impl Workspace {
                         let _ = this.update(cx, |this, cx| this.close(id, window, cx));
                     })
             };
+            let dot =
+                document.and_then(|document| tab_dot(document.is_dirty(), document.disk_status()));
+            // The dot's room is kept, or the tabs would shift at the first edit.
+            let dot = div().size(TAB_DOT).children(dot);
+            let end = h_flex().gap_1().items_center().child(dot).child(close);
             let dragged = DraggedTab::new(id, tab.document().cloned(), label.clone());
             let (start, drop, middle) = (this.clone(), this.clone(), this.clone());
             // The tab's prefix sits outside the tab, so the mark goes with the close button.
@@ -415,7 +449,11 @@ impl Workspace {
                         cx,
                     )
                     .into_any_element(),
-                    None => div().child(label).into_any_element(),
+                    None => h_flex()
+                        .gap(px(7.))
+                        .child(icon(ICON_SETTINGS, px(16.), icon_color))
+                        .child(div().line_height(relative(1.5)).child(label))
+                        .into_any_element(),
                 })
                 .children(hint.map(|hint| {
                     div()
@@ -425,18 +463,11 @@ impl Workspace {
                         .text_color(cx.theme().muted_foreground)
                         .child(hint)
                 }))
-                .suffix(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        // Its room is kept, or the tabs would shift at the first edit.
-                        .child(div().size(TAB_DOT).children(document.and_then(|document| {
-                            tab_dot(document.is_dirty(), document.disk_status())
-                        })))
-                        .child(close),
-                )
+                .suffix(end)
         });
         TabBar::new("tabs")
+            // As high as with tabs in it, which it has soon.
+            .min_h(TAB_BAR)
             .selected_index(self.tabs.active().unwrap_or_default())
             .track_scroll(&self.tab_scroll)
             .children(tabs)
@@ -465,7 +496,10 @@ impl Render for Workspace {
             card => (None, card.map(|card| card.absolute().top_3().left_0())),
         };
         let pane = self.pane(window, cx);
-        let blank = self.blank.then(|| self.blank_view(cx));
+        let blank = self.blank.then(|| {
+            self.blank_buttons.keyboard.look(window, cx);
+            self.blank_view(window, cx)
+        });
         #[cfg(target_os = "macos")]
         let switches_mode = self.switches_mode(cx);
         // Elsewhere nothing shows that the key does nothing here.
@@ -492,7 +526,7 @@ impl Render for Workspace {
                 // Says so if it is the only tab.
                 .on_action(cx.listener(Self::move_to_new_window))
             })
-            .on_action(|_: &ToggleTheme, window, cx| theme::toggle(window, cx))
+            .on_action(|_: &ToggleTheme, _, cx| settings::toggle_theme(cx))
             .on_action(cx.listener(Self::close_tab))
             .when(self.tabs.len() > 1, |this| {
                 this.on_action(cx.listener(Self::next_tab))

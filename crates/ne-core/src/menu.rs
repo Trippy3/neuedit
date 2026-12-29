@@ -82,6 +82,7 @@ pub const WINDOW: &[Item] = &[
     Item::Menu("表示", VIEW),
     Item::Menu("タブ", TABS),
     Item::Line,
+    own(Shortcut::Settings),
     Item::Do(Command::About),
     Item::Line,
     own(Shortcut::Quit),
