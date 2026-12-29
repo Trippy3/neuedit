@@ -1,0 +1,35 @@
+name: Macs again
+
+# GitHub gives up jobs that wait 15 minutes for a Mac. They are run again here, a few times at
+# most: tools/ci_again.py. This has the right to do so, and therefore runs the code of `main`
+# alone, never that of the run it looks at.
+on:
+  workflow_run:
+    workflows: [macOS, Release]
+    types: [completed]
+
+permissions: {}
+
+# Should GitHub start this for each attempt: one after another, and the next finds nothing to do.
+concurrency:
+  group: macs-again-${{ github.event.workflow_run.id }}
+
+jobs:
+  again:
+    if: contains(fromJSON('["cancelled", "failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    # It waits for what it has started.
+    timeout-minutes: 355
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: python3 -I tools/ci_again.py "$RUN"
