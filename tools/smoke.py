@@ -3509,9 +3509,11 @@ def folder_pane(d, work):
     # The rows: .git, docs, .env, a.bin, b.txt, page.html
     app = App(d, root / "b.txt")
     beside = lambda: app.pixel(200, 600)
-    # Not before the window is drawn.
-    wait_for(lambda: LIGHT(beside()))
+    started = time.monotonic()
+    drawn = wait_for(lambda: LIGHT(beside()))
     document = beside()
+    results.append(check("the window is drawn before anything is pressed", drawn,
+                         f"{document} after {time.monotonic() - started:.1f} s"))
     app.keys("Control_L", "b")
     shown = wait_for(lambda: OTHER(beside(), document))
     app.click(*FOLDERS_BUTTON)
