@@ -95,6 +95,11 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             while let Some(dropped) = Dropped::by(tab, decision.await.unwrap_or(Closing::Stays)) {
                 let again = this.update_in(cx, |this, window, cx| {
+                    // Text being composed is no edit yet, and would be lost.
+                    if document.read(cx).is_composing(cx) {
+                        this.close_state = CloseState::Idle;
+                        return None;
+                    }
                     // Edited since: that is asked about too.
                     if this.unsettled(&dropped, cx).contains(&document) {
                         return Some(

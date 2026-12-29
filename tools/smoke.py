@@ -2034,7 +2034,7 @@ def main():
         code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown,
         closing_long_texts, settings_tab, settings_and_documents, changing_settings,
         following_the_desktop, new_files, closing_new_files, saving_as, nothing_is_lost,
-        typing_while_closing)}
+        saving_where_a_link_led, typing_while_closing)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -3328,6 +3328,100 @@ def nothing_is_lost(d, work):
         results.append(check("an SVG saved under another name is shown in its new size",
                              wide and saved and wait_for(lambda: app.pixel(450, 420) == RED) and app.pixel(250, 420) != RED,
                              f"{wide} {saved} {[hex(app.pixel(x, 420)) for x in (250, 450)]}"))
+        stop(app)
+    finally:
+        dialog.stop()
+    return results
+
+
+def saving_where_a_link_led(d, work):
+    """A document's link comes to lead to another file that holds the same: that is not written unasked."""
+    results = []
+    root = work / "saving-where-a-link-led"
+    root.mkdir()
+    dialog = FileDialog(work / "saving-where-a-link-led-dialog")
+    link, first, second = root / "link.txt", root / "first.txt", root / "second.txt"
+    texts = lambda: (first.read_text(), second.read_text())
+    same = ("same\n", "same\n")
+
+    def edited(*others):
+        """The link is open and edited, and leads to the second file since."""
+        first.write_text("same\n")
+        second.write_text("same\n")
+        replace_link(link, first)
+        app = App(d, *others, link, title=titled(link.name), env=dialog.env)
+        write_text(app, "x")
+        replace_link(link, second)
+        time.sleep(0.7)
+        return app
+
+    def stop(app):
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+    def answer(app, *keys):
+        time.sleep(0.5)
+        if app.proc.poll() is None:
+            for key in keys:
+                app.keys(key)
+            time.sleep(0.4)
+
+    try:
+        app = edited(second)
+        app.keys("Control_L", "s")
+        answer(app, "Return")
+        results.append(check("Ctrl+S does not write another tab's file that the link has come to lead to",
+                             texts() == same and app.title_has("• link.txt"), f"{texts()} {window_titles()}"))
+        app.keys("Control_L", "w")
+        answer(app, "Return")  # save and close
+        answer(app, "Return")  # the report
+        results.append(check("…nor does saving it to close, which keeps the tab",
+                             texts() == same and app.title_has("• link.txt"), f"{texts()} {window_titles()}"))
+        stop(app)
+
+        app = edited()
+        app.keys("Control_L", "s")
+        answer(app, "Return")  # The question opens on "cancel".
+        kept = texts() == same and app.title_has("• link.txt")
+        app.keys("Control_L", "s")
+        answer(app, "Tab", "Tab", "Return")
+        results.append(check("one that is not open is asked about, and written if agreed to",
+                             kept and texts() == ("same\n", "xsame\n") and app.title_has(titled(link.name)),
+                             f"{kept} {texts()} {window_titles()}"))
+        stop(app)
+
+        app = edited()
+        app.keys("Control_L", "q")
+        answer(app, "Return")  # save
+        asked = app.proc.poll() is None and texts() == same
+        answer(app, "Tab", "Tab", "Return")
+        results.append(check("quitting asks about it too, and ends once it is saved",
+                             asked and app.wait(5) == 0 and texts() == ("same\n", "xsame\n"), f"{asked} {texts()}"))
+        stop(app)
+
+        first.write_text("same\n")
+        second.write_text("same\n")
+        replace_link(link, first)
+        app = App(d, link, env=dialog.env)
+        write_text(app, "x")
+        save_with(app, dialog, first, "Control_L", "Shift_L", "s")
+        named = wait_for(lambda: app.title_has(titled(first.name)))
+        replace_link(link, second)
+        write_text(app, "y")
+        app.keys("Control_L", "s")
+        time.sleep(0.5)
+        results.append(check("saved as the file its link led to, it is that file and no longer the link",
+                             named and texts() == ("xysame\n", "same\n"), f"{named} {texts()} {window_titles()}"))
+
+        late = root / "late.txt"
+        before = dialog.asked()
+        app.keys("Control_L", "Shift_L", "s")
+        dialog.asked_again(before)
+        late.symlink_to(second)
+        dialog.answer(late)
+        answer(app, "Return")
+        results.append(check("a link that came while the dialog was open is asked about, though its file is old",
+                             texts() == ("xysame\n", "same\n") and app.title_has(first.name), f"{texts()} {window_titles()}"))
         stop(app)
     finally:
         dialog.stop()

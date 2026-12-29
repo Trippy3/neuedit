@@ -326,11 +326,18 @@ impl DocumentView {
         if let Some(page) = self.page.as_ref().filter(|_| self.kind != FileKind::Svg) {
             page.set(document::encode(&text, decoded.format));
         }
+        self.has_read_its_file();
+        let file = self
+            .opened
+            .as_ref()
+            .ok()
+            .and_then(|opened| opened.file.clone());
         self.opened = Ok(Opened {
             text: text.clone(),
             format: decoded.format,
             stamp,
             rights,
+            file,
         });
         self.show_text(text, window, cx);
         self.refresh_counts(cx);
@@ -393,6 +400,7 @@ impl DocumentView {
             } => self.take_from_disk(decoded, stamp, rights, window, cx),
             // Back as it was: dropping the edits is all there is to do.
             Reaction::InSync => {
+                self.has_read_its_file();
                 if let Ok(opened) = &self.opened {
                     let text = opened.text.clone();
                     self.show_text(text, window, cx);

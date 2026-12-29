@@ -15,7 +15,6 @@ use std::fs;
 use std::hash::{DefaultHasher, Hasher as _};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
 
 use crate::access::{self, Access};
 use crate::rights::{self, Rights};
@@ -198,8 +197,6 @@ pub fn read(path: &Path) -> io::Result<Loaded> {
 #[derive(Debug)]
 pub struct There {
     pub stamp: Stamp,
-    /// When it came to be there or was last changed, in any way.
-    pub changed: SystemTime,
     file: fs::File,
 }
 
@@ -212,16 +209,8 @@ pub fn look(path: &Path) -> io::Result<Option<There>> {
     };
     Ok(Some(There {
         stamp: Stamp::of_file(&file)?,
-        changed: changed(&file.metadata()?),
         file,
     }))
-}
-
-fn changed(metadata: &fs::Metadata) -> SystemTime {
-    use std::os::unix::fs::MetadataExt as _;
-    let seconds = Duration::from_secs(metadata.ctime().try_into().unwrap_or(0));
-    let more = Duration::from_nanos(metadata.ctime_nsec().try_into().unwrap_or(0));
-    SystemTime::UNIX_EPOCH + seconds + more
 }
 
 /// The path that identifies a file however it was named: symlinks and `..` resolved.
@@ -436,12 +425,19 @@ impl Temporary {
         checked();
         let Some(there) = there else {
             access::give(&self.file, &self.path.with_extension("new"), access)?;
-            return match rename_to_new(&self.path, target) {
+            let made = rename_exclusively(&self.path, target).or_else(|error| {
+                // Not all disks can.
+                match cannot_rename_exclusively(&error) {
+                    true => self.make_new(target),
+                    false => Err(error),
+                }
+            });
+            return match made {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     let now = look(target)?.map(|there| there.stamp);
                     Err(SaveError::Changed { now })
                 }
-                renamed => Ok(renamed?),
+                made => Ok(made?),
             };
         };
         if !Rights::of(&there.file)?.give(&self.file)? {
@@ -449,25 +445,53 @@ impl Temporary {
         }
         Ok(fs::rename(&self.path, target)?)
     }
-}
 
-/// Rename `from` to `to`, where there must be no file: `AlreadyExists` if there is one.
-fn rename_to_new(from: &Path, to: &Path) -> io::Result<()> {
-    match rename_exclusively(from, to) {
-        // Not all disks can.
-        Err(error)
-            if matches!(
-                error.raw_os_error(),
-                Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)
-            ) =>
-        {
-            rename_to_reserved(from, to)
+    /// Put it at `target`, where there must be no file, without renaming: by a second name for
+    /// it, or on disks without those (FAT) by writing a new file. Neither can replace a file.
+    fn make_new(&self, target: &Path) -> io::Result<()> {
+        match fs::hard_link(&self.path, target) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => self.write_new(target),
+            Ok(()) => {
+                // There under its own name already.
+                let _ = fs::remove_file(&self.path);
+                Ok(())
+            }
+            exists => exists,
         }
-        renamed => renamed,
+    }
+
+    /// If this fails halfway, an empty file stays: by its name, a file of others that has come
+    /// in its place could be removed.
+    fn write_new(&self, target: &Path) -> io::Result<()> {
+        let mut new = create_private(target)?;
+        let written = rights::clear_acl(&new)
+            .and_then(|()| io::copy(&mut open(&self.path)?, &mut new))
+            .and_then(|_| match Rights::of(&self.file)?.give(&new)? {
+                true => new.sync_all(),
+                false => Err(access::not_kept()),
+            });
+        match written {
+            Ok(()) => {
+                let _ = fs::remove_file(&self.path);
+                Ok(())
+            }
+            Err(error) => {
+                let _ = new.set_len(0);
+                Err(error)
+            }
+        }
     }
 }
 
-/// [`rename_to_new`] in one step.
+/// Make a file at `path`, where there must be none, that only its owner can read.
+fn create_private(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// Rename `from` to `to`, where there must be no file: `AlreadyExists` if there is one.
 fn rename_exclusively(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt as _;
     let name = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
@@ -494,15 +518,11 @@ fn rename_exclusively(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// [`rename_to_new`] by taking the name with an empty file first, which only one can.
-fn rename_to_reserved(from: &Path, to: &Path) -> io::Result<()> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(to)?;
-    fs::rename(from, to).inspect_err(|_| {
-        let _ = fs::remove_file(to);
-    })
+fn cannot_rename_exclusively(error: &io::Error) -> bool {
+    let codes = [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP];
+    error
+        .raw_os_error()
+        .is_some_and(|code| codes.contains(&code))
 }
 
 /// The file a save replaces: a symlink's target rather than the link itself.
@@ -547,10 +567,7 @@ fn create_temporary(target: &Path) -> io::Result<Temporary> {
         // Without the target's name, which may be as long as a name can be.
         let name = format!(".neuedit-{}-{attempt}.tmp", std::process::id());
         let path = folder.join(name);
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        match options.open(&path) {
+        match create_private(&path) {
             Ok(file) => return Ok(Temporary { file, path }),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
@@ -739,16 +756,24 @@ mod tests {
 
     #[test]
     fn a_disk_that_cannot_rename_so_replaces_nothing_either() {
-        let dir = tempfile::tempdir().unwrap();
-        let [from, there, new] = ["from", "there", "new"].map(|name| dir.path().join(name));
-        fs::write(&from, "mine").unwrap();
-        fs::write(&there, "theirs").unwrap();
-        let refused = rename_to_reserved(&from, &there).unwrap_err();
-        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(&there).unwrap(), b"theirs");
-        rename_to_reserved(&from, &new).unwrap();
-        assert_eq!(fs::read(&new).unwrap(), b"mine");
-        assert_eq!(names_in(dir.path()), vec!["new", "there"]);
+        use std::os::unix::fs::PermissionsExt as _;
+        type Make = fn(&Temporary, &Path) -> io::Result<()>;
+        for make in [Temporary::make_new as Make, Temporary::write_new] {
+            let dir = tempfile::tempdir().unwrap();
+            let [there, new] = ["there", "new"].map(|name| dir.path().join(name));
+            fs::write(&there, "theirs").unwrap();
+            let temporary = write_temporary(&new, b"mine").unwrap();
+            let readable = fs::Permissions::from_mode(0o644);
+            temporary.file.set_permissions(readable).unwrap();
+            let refused = make(&temporary, &there).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&there).unwrap(), b"theirs");
+            make(&temporary, &new).unwrap();
+            assert_eq!(fs::read(&new).unwrap(), b"mine");
+            let mode = fs::metadata(&new).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o644);
+            assert_eq!(names_in(dir.path()), vec!["new", "there"]);
+        }
     }
 
     #[test]

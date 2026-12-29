@@ -129,9 +129,12 @@ impl DocumentView {
     /// Whether this document is the file `name` leads to, and can show it. Two documents
     /// can be: a link may come to lead to a file open in another tab. An HTML document
     /// whose link leads to a file it may not show (`serve::may_be_page`) only follows
-    /// that file, waiting for the link to come back; named, the file opens on its own.
+    /// that file, waiting for the link to come back; named, the file opens on its own. The
+    /// document is still the file it was read from, if its link has moved on since.
     pub fn is_file(&self, name: &FileName) -> bool {
-        self.file()
-            .is_some_and(|file| file == name.identity && may_hold(self.kind, file))
+        let leads_there = self
+            .file()
+            .is_some_and(|file| file == name.identity && may_hold(self.kind, file));
+        leads_there || self.holds(name)
     }
 }

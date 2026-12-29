@@ -2,23 +2,21 @@
 //! From then on it is that file. The editor stays as it is, with its cursor and its undo
 //! history; what the file is, and so how it can be shown, follows its new name.
 
-use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use gpui_kit::*;
 use ne_core::access::Access;
-use ne_core::disk::{self, Expected, SaveError, There};
+use ne_core::agreed;
+use ne_core::disk::{self, Expected, SaveError};
 use ne_core::kind::{FileKind, Mode};
 use ne_core::{document, untitled};
 
 use super::place::{FilePlace, Place};
-use super::{DocumentEvent, DocumentView, FileName, may_hold, save};
+use super::{DocumentEvent, DocumentView, FileName, save, target};
 use crate::actions::SaveAs;
-use crate::workspace;
 
 const NO_DIALOG: &str = "保存先を選ぶ画面を開けませんでした。";
-const MOVED: &str = "保存先のリンクが別のファイルを指すようになりました。もう一度保存してください";
 
 impl DocumentView {
     /// Whether the document can be saved under another name: a picture has no text to save.
@@ -91,17 +89,6 @@ impl DocumentView {
         if refused.unwrap_or(true) {
             return false;
         }
-        // By where its path leads now: that is where it would be written to.
-        let own = this.read_with(cx, |this, _| this.leads_to(&name));
-        if own.unwrap_or(false) {
-            let saved = this.update_in(cx, |this, window, cx| {
-                if let Some(expected) = this.expected_on_disk() {
-                    this.save_expecting(expected, window, cx);
-                }
-                !this.dirty
-            });
-            return saved.unwrap_or(false);
-        }
         let there = match disk::look(&path) {
             Ok(there) => there,
             Err(error) => {
@@ -111,9 +98,13 @@ impl DocumentView {
                 return false;
             }
         };
-        if let Some(there) = &there
-            && !was_agreed_to(there, asked)
-        {
+        // Its own file is as good as agreed to while it is as the document knows it.
+        let own = this.read_with(cx, |this, _| {
+            let known = this.opened.as_ref().ok().map(|opened| opened.stamp);
+            this.holds(&name) && known == there.as_ref().map(|there| there.stamp)
+        });
+        let agreed = own.unwrap_or(false) || was_agreed_to(&path, asked);
+        if there.is_some() && !agreed {
             let replace = this.update_in(cx, |this, window, cx| {
                 this.confirm_replacing(&path, window, cx)
             });
@@ -141,26 +132,6 @@ impl DocumentView {
             saved.unwrap_or(false)
         });
         saved.unwrap_or(false)
-    }
-
-    /// Say so and return `true` if the file `name` is open in another tab: two tabs would then
-    /// hold the same file, each with its own text. Not to be called from within a document
-    /// (`is_open_beside`).
-    fn refuse_open_file(
-        this: &WeakEntity<Self>,
-        name: &FileName,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> bool {
-        if !workspace::is_open_beside(this.entity_id(), name, cx) {
-            return false;
-        }
-        let message = format!(
-            "{} は別のタブで開いているので、そこには保存できません。別の名前で保存するか、そのタブを閉じてからやり直してください。",
-            super::file_name(&name.opened_by)
-        );
-        let _ = this.update(cx, |this, cx| this.report(&message, window, cx));
-        true
     }
 
     fn confirm_replacing(
@@ -205,21 +176,13 @@ impl DocumentView {
                 read: opened.rights.as_ref(),
                 path,
             });
-        let moved = Cell::new(false);
-        let may_be = |file: &Path| {
-            moved.set(disk::identity(file) != name.identity);
-            !moved.get() && may_hold(kind, file)
-        };
-        let saved = disk::save_new(&path, &bytes, expected, access, may_be);
-        let saved = saved.map_err(|error| match moved.get() {
-            true => SaveError::Io(std::io::Error::other(MOVED)),
-            false => error,
-        })?;
+        let saved = target::write(&path, &name.identity, kind, &bytes, expected, access)?;
         self.opened = Ok(super::Opened {
             text,
             format,
             stamp: saved.stamp,
             rights: saved.rights,
+            file: Some(name.identity.clone()),
         });
         self.place = Place::File(FilePlace::of(path));
         self.recolor(cx);
@@ -265,11 +228,11 @@ impl DocumentView {
     }
 }
 
-/// Whether the dialog that opened at `asked` has asked about replacing the file that is `there`.
-/// It cannot have shown one that came or changed since. On macOS, GPUI may give another name
-/// than the one that was asked about: it takes off an ending that a bug of the system adds.
-fn was_agreed_to(there: &There, asked: SystemTime) -> bool {
-    !cfg!(target_os = "macos") && there.changed < asked
+/// Whether the dialog that opened at `asked` has asked about replacing the file at `path`. On
+/// macOS that is never certain: GPUI may give another name than the one that was asked about, as
+/// it takes off an ending that a bug of the system adds.
+fn was_agreed_to(path: &Path, asked: SystemTime) -> bool {
+    !cfg!(target_os = "macos") && agreed::is_what_was_asked_about(path, asked)
 }
 
 /// What a file named `path` that holds the text `bytes` is.

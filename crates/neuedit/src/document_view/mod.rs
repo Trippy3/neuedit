@@ -32,6 +32,7 @@ mod scroll;
 mod spot;
 mod status;
 mod svg;
+mod target;
 mod typography;
 
 pub use carry::{Carried, NewPage};
@@ -65,6 +66,9 @@ struct Opened {
     stamp: Stamp,
     /// Who could read the file then, for a copy of it. `None`: not known.
     rights: Option<Rights>,
+    /// The file it was read from or last saved to (`target`). `None`: where its path leads,
+    /// which may be open in another tab.
+    file: Option<PathBuf>,
 }
 
 /// Whether a document of `kind` may hold the file `file` (where its path leads): read
@@ -75,6 +79,7 @@ pub(super) fn may_hold(kind: FileKind, file: &Path) -> bool {
     kind != FileKind::Html || serve::may_be_page(file)
 }
 
+/// Read the file `path`, which is no link (`disk::identity`).
 fn open(path: &Path) -> Result<Opened, String> {
     let len = std::fs::metadata(path)
         .map_err(|error| disk::why(&error))?
@@ -93,6 +98,7 @@ fn open(path: &Path) -> Result<Opened, String> {
         format: decoded.format,
         stamp: loaded.stamp,
         rights: loaded.rights,
+        file: Some(path.to_path_buf()),
     })
 }
 
@@ -104,6 +110,7 @@ impl Opened {
             format: Format::default(),
             stamp: Stamp::of(&[]),
             rights: None,
+            file: None,
         }
     }
 }

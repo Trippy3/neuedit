@@ -2,11 +2,13 @@
 //! without asking.
 
 use gpui_kit::*;
+use ne_core::access::Access;
 use ne_core::disk::{self, Expected, SaveError, Stamp};
 use ne_core::document;
 use ne_core::kind::FileKind;
 
-use super::{DiskStatus, DocumentView, file_name, may_hold};
+use super::target::Agreed;
+use super::{DiskStatus, DocumentView, file_name, target};
 use crate::actions::Save;
 
 impl DocumentView {
@@ -29,6 +31,23 @@ impl DocumentView {
         if !self.dirty && self.disk != DiskStatus::Deleted {
             return;
         }
+        if !self.leads_elsewhere() {
+            self.save_unless_changed(window, cx);
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let agreed = Self::agree_on_file(&this, cx).await;
+            let _ = this.update_in(cx, |this, window, cx| match agreed {
+                Agreed::Stays => {}
+                Agreed::AsKnown => this.save_unless_changed(window, cx),
+                Agreed::Over(expected) => this.save_expecting(expected, window, cx),
+                Agreed::Discard => this.discard_and_reload(window, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn save_unless_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(expected) = self.expected_on_disk() {
             self.save_expecting(expected, window, cx);
         }
@@ -124,9 +143,10 @@ impl DocumentView {
             return Err(not_open());
         };
         let bytes = document::encode(&text, opened.format);
-        // Asked about the file the save writes, wherever the link leads by now.
-        let kind = self.kind;
-        let saved = disk::save_if(&path, &bytes, expected, |file| may_hold(kind, file))?;
+        // If it is not settled which, it is where the path leads (`agree_on_file`).
+        let file = opened.file.get_or_insert_with(|| disk::identity(&path));
+        let access = Access::OwnerOnly;
+        let saved = target::write(&path, file, self.kind, &bytes, expected, access)?;
         opened.stamp = saved.stamp;
         opened.rights = saved.rights;
         opened.text = text;

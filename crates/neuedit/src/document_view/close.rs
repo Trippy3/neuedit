@@ -5,6 +5,7 @@ use gpui_kit::*;
 
 use ne_core::disk::{Expected, SaveError, Stamp};
 
+use super::target::Agreed;
 use super::{DocumentEvent, DocumentView, save};
 
 /// What not saving costs, said under the question.
@@ -97,6 +98,27 @@ impl DocumentView {
             let saved = self.save_elsewhere(window, cx);
             cx.spawn(async move |_, _| {
                 let _ = decided.send(Closing::saved(saved.await));
+            })
+            .detach();
+            return decision;
+        }
+        if self.leads_elsewhere() {
+            cx.spawn_in(window, async move |this, cx| {
+                let agreed = Self::agree_on_file(&this, cx).await;
+                let closing = this.update_in(cx, |this, window, cx| match agreed {
+                    Agreed::Stays => Err(Closing::Stays),
+                    Agreed::AsKnown => Ok(this.save_for_close(window, cx)),
+                    Agreed::Over(expected) => {
+                        Err(Closing::saved(this.write_or_report(expected, window, cx)))
+                    }
+                    Agreed::Discard => Err(Closing::Dropped(this.edits())),
+                });
+                let closing = match closing {
+                    Ok(Ok(saved)) => saved.await.unwrap_or(Closing::Stays),
+                    Ok(Err(closing)) => closing,
+                    Err(_) => Closing::Stays,
+                };
+                let _ = decided.send(closing);
             })
             .detach();
             return decision;

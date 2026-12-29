@@ -1,6 +1,7 @@
 //! Neu Edit's core, free of GPUI so it can be tested on its own.
 
 pub mod access;
+pub mod agreed;
 pub mod anchor;
 pub mod bridge;
 pub mod clause;
