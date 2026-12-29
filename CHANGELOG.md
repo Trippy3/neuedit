@@ -6,6 +6,8 @@ that means before 1.0.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-29
+
 - Open PNG, JPEG, WebP and GIF images in tabs. Zoom with `Ctrl` (`⌘` on macOS) and the mouse wheel, `+` or `-`; `0` fits the image to the window and `1` shows it at its actual size. The same controls appear over the image when the mouse moves. Neu Edit never modifies these files
 - Play animated GIF and WebP images. If an animation is too large, only the first frame is shown, and the status line says so
 - View and edit SVG files. `Ctrl+E` (`⌘E` on macOS) switches between the image and its source, and the image includes unsaved changes. If the source has an error, the last valid image stays and the status line shows the line number. Scripts in an SVG do not run, and external files are not loaded

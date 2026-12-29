@@ -5230,7 +5230,7 @@ dependencies = [
 
 [[package]]
 name = "ne-core"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "image",
  "libc",
@@ -5242,7 +5242,7 @@ dependencies = [
 
 [[package]]
 name = "neuedit"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "data-url",
