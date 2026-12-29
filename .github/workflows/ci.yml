@@ -44,6 +44,7 @@ jobs:
           python3 -I tools/test_apt_index.py
           python3 -I tools/test_ci_jobs.py
           python3 -I tools/test_ci_again.py
+          python3 -I tools/test_ci_earlier.py
       - name: The check of default apps
         run: python3 -I tools/test_default_apps.py
       - name: The check of what a Mac shows

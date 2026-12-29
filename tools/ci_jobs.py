@@ -11,7 +11,9 @@ Compares HEAD with the commit BASE, and prints lines for $GITHUB_OUTPUT:
     dmg_systems=[...]    the versions of macOS to try the disk image on besides
 
 A file that no rule names counts as code of the app. Without BASE, for a new version, and
-whenever it cannot be told what has changed, the answer is everything.
+whenever it cannot be told what has changed, the answer is everything. Only if the same app was
+tried on every macOS not long ago (tools/ci_earlier.py), a new version is not tried on all of
+them again before its tag: then the disk image is made, and tried where it was made.
 """
 
 import json
@@ -23,6 +25,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_earlier  # noqa: E402
 import release  # noqa: E402
 
 ROOT = release.ROOT
@@ -45,6 +48,7 @@ RULES = [
     (".github/dependabot.yml", set()),
     (".github/workflows/ci.yml", set()),
     (".github/workflows/advisories.yml", set()),
+    (".github/workflows/macs-again.yml", set()),
     # For Linux alone. On a Mac, nothing depends on the vendored crate.
     ("packaging/linux/*", {DEB}),
     ("tools/package-deb.sh", {DEB}),
@@ -60,8 +64,9 @@ RULES = [
     ("tools/ime/*", set()),
     ("tools/prompts/*", set()),
     ("vendor/gpui-fast-linux/*", set()),
-    # The CI workflow runs them.
+    # The CI workflow runs them, and every pull request this.
     ("tools/test_*.py", set()),
+    ("tools/ci_*.py", set()),
     ("tools/package-dmg.sh", {DMG}),
     ("tools/try-dmg.sh", {DMG}),
     ("tools/package-app.py", {MAC, DMG}),
@@ -75,6 +80,9 @@ MANIFESTS = ("Cargo.toml", "crates/*/Cargo.toml")
 LOCK = "Cargo.lock"
 SECTION = re.compile(r"^\s*\[+(.*?)\]+\s*(?:#.*)?$")
 DEPENDENCIES = re.compile(r"(?:^|\.)(?:dev-|build-)?dependencies(?:\.[^.]+)?$")
+
+
+OWN_LOCKED = re.compile(r'^(name = "(?:ne-core|neuedit)"\nversion = )".*"$', re.MULTILINE)
 
 
 class Unknown(Exception):
@@ -107,7 +115,12 @@ def beside_dependencies(manifest):
 
 def mac_dependencies(folder):
     """All that is built on a Mac for the workspace in `folder`, tests included, and with which features."""
-    told = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", MAC_TARGET],
+    # Also with the official GPUI.
+    return [resolved(folder, *options) for options in ((), ("--no-default-features",))]
+
+
+def resolved(folder, *options):
+    told = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", MAC_TARGET, *options],
                           cwd=folder, check=True, stdout=subprocess.PIPE, text=True).stdout
     metadata = json.loads(told.replace(str(Path(folder).resolve()), ""))
     return {node["id"]: (sorted(node["features"]), sorted(json.dumps(one, sort_keys=True) for one in node["deps"]))
@@ -144,6 +157,32 @@ def of_manifests(base, files):
     return {MAC} if mac_dependencies_differ(base) else set()
 
 
+def without_version(name, text):
+    """The text of Cargo.toml or Cargo.lock, whatever the version of Neu Edit."""
+    return OWN_LOCKED.sub(r"\1", text) if name == LOCK else release.OWN_VERSION.sub("", text)
+
+
+def same_app(tried):
+    """Whether HEAD comes after the commit `tried`, and is no other app on a Mac but for its version."""
+    if subprocess.run(["git", "merge-base", "--is-ancestor", tried, "HEAD"], cwd=ROOT, capture_output=True).returncode:
+        return False
+    files = changed_files(tried)
+    versions = [name for name in files if name in ("Cargo.toml", LOCK)]
+    if needs([name for name in files if name not in versions]) & {MAC, DMG}:
+        return False
+    return all(without_version(name, git("show", f"{tried}:{name}")) == without_version(name, git("show", f"HEAD:{name}"))
+               for name in versions)
+
+
+def tried_before():
+    """The run that tried this app on every macOS, or None."""
+    try:
+        return next((run for run, commit in ci_earlier.passed() if same_app(commit)), None)
+    except (Unknown, OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+        warn(f"cannot tell what was tried before: {error!r}")
+        return None
+
+
 def everything():
     return {"systems": release.systems(own_manifest()), "deb": True, "dmg": True, "dmg_systems": release.systems(own_manifest())}
 
@@ -156,7 +195,11 @@ def compared(base):
     files = changed_files(base)
     everyday = release.systems(own_manifest(), git("show", f"{base}:Cargo.toml"))
     if len(everyday) != 1:  # Another version: a release is prepared.
-        return everything()
+        run = tried_before()
+        if run is None:
+            return everything()
+        print(f"::notice::tried on every macOS before, but for the version: run {run}", file=sys.stderr)
+        return {"systems": [], "deb": True, "dmg": True, "dmg_systems": []}
     manifests = [name for name in files if name == LOCK or is_manifest(name)]
     needed = needs([name for name in files if name not in manifests])
     if manifests:
