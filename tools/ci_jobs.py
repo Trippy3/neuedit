@@ -69,6 +69,7 @@ RULES = [
     ("tools/ci_*.py", set()),
     ("tools/package-dmg.sh", {DMG}),
     ("tools/try-dmg.sh", {DMG}),
+    ("tools/try-dmg-update.sh", {DMG}),
     ("tools/package-app.py", {MAC, DMG}),
     ("packaging/macos/*", {MAC, DMG}),
     ("packaging/*", {MAC, DMG, DEB}),

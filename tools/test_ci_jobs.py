@@ -42,6 +42,7 @@ class Files(unittest.TestCase):
             "packaging/linux/io.github.Trippy3.neuedit.desktop": DEB,
             "tools/package-dmg.sh": IMAGE,
             "tools/try-dmg.sh": IMAGE,
+            "tools/try-dmg-update.sh": IMAGE,
             "packaging/licenses/taffy.txt": IMAGE | DEB,
             "tools/licenses.py": IMAGE | DEB,
             ".github/workflows/release.yml": IMAGE | DEB,

@@ -4,9 +4,11 @@
 import hashlib
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -222,6 +224,35 @@ class Older(unittest.TestCase):
 
         with mock.patch.object(release, "output", output), mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r"):
             return release.fetch_older(version, self.into)
+
+    def image(self, version, releases, spoil=False):
+        """What is fetched for a Mac, if each of `releases` has its disk image."""
+
+        def output(*command):
+            match command:
+                case ["gh", "api", "--paginate", "repos/o/r/releases", *_]:
+                    return "\n".join(releases)
+                case ["gh", "release", "download", tag, "--pattern", name, "--pattern", "SHA256SUMS", "--dir", folder]:
+                    self.assertEqual(name, release.dmg_file(tag[1:]))
+                    Path(folder).mkdir()
+                    Path(folder, name).write_text(tag)
+                    Path(folder, "SHA256SUMS").write_text(f"{hashlib.sha256(tag.encode() + b'x' * spoil).hexdigest()}  {name}\n")
+                case _:
+                    self.fail(command)
+
+        with mock.patch.object(release, "output", output), mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r"):
+            return release.fetch_older_image(version, self.into)
+
+    def test_a_mac_updates_what_people_have(self):
+        for version, releases, older in (("0.4.0", ["v0.4.0", "v0.4.0-rc.1", "v0.3.2", "v0.3.10", "nightly"], "v0.3.10"),
+                                         ("0.4.0-rc.2", ["v0.4.0-rc.1", "v0.3.2"], "v0.3.2"), ("0.1.0", ["v0.1.0"], None)):
+            with self.subTest(version):
+                self.assertEqual(self.image(version, releases), older)
+                shutil.rmtree(self.into, ignore_errors=True)
+
+    def test_a_disk_image_that_is_not_the_right_one_stops_it(self):
+        with self.assertRaises(SystemExit):
+            self.image("0.4.0", ["v0.3.2"], spoil=True)
 
     def test_the_first_candidate_updates_nothing(self):
         self.assertIsNone(self.fetch("0.1.0-rc.1", ["v0.1.0-rc.1"]))
@@ -483,6 +514,65 @@ class IndexForApt(GitHub):
         listed = self.draft["assets"]
         self.releases[1] = {**self.draft, "assets": [{**file, "digest": "sha256:0"} for file in listed]}
         self.refused("not the ones")
+
+
+class TryingTheDiskImage(unittest.TestCase):
+    """The steps of the job `try-dmg`, which go on after a failure, but not with a file that is not the one made."""
+
+    def setUp(self):
+        workflow = (release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        job = re.search(r"^  try-dmg:\n(.*?)^  [\w-]+:$", workflow, flags=re.MULTILINE | re.DOTALL)[1]
+        self.steps = re.split(r"^      (?=- )", job, flags=re.MULTILINE)[1:]
+
+    def step(self, words):
+        found, = [step for step in self.steps if words in step]
+        return found
+
+    def condition(self, step):
+        found = re.search(r"^        if: (.*)$", step, flags=re.MULTILINE)
+        return found[1] if found else "${{ success() }}"
+
+    def test_the_checksum_is_a_step_of_its_own(self):
+        verified = self.step("shasum -a 256 --check --strict SHA256SUMS")
+        self.assertIn("\n        id: verified\n", verified)
+        self.assertNotIn("tools/", verified)
+        self.assertEqual(self.condition(verified), "${{ success() }}")
+
+    def test_nothing_uses_a_disk_image_that_is_not_verified(self):
+        verified = self.steps.index(self.step("id: verified"))
+        for number, step in enumerate(self.steps):
+            if "tools/" in step:
+                condition = self.condition(step)
+                with self.subTest(condition):
+                    self.assertGreater(number, verified)
+                    self.assertTrue("success()" in condition or "steps.verified.outcome == 'success'" in condition
+                                    or "steps.installed.outcome == 'success'" in condition)
+        self.assertIn("steps.verified.outcome == 'success'", self.condition(self.step("id: installed")))
+
+    def test_no_update_without_the_version_before(self):
+        self.assertIn("steps.older.outcome != 'failure'", self.condition(self.step("id: installed")))
+        self.assertIn("name: older-image", self.step("id: older\n"))
+
+    def installed(self, wanted, files):
+        """What the step that installs calls the script with, given the files there are."""
+        run = textwrap.dedent(re.search(r"^        run: \|\n(.*)", self.step("id: installed"), flags=re.MULTILINE | re.DOTALL)[1])
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ["dmg/new.dmg", *files]:
+                path = Path(folder, name)
+                path.parent.mkdir(exist_ok=True)
+                path.touch()
+            script = Path(folder, "tools/try-dmg-update.sh")
+            script.parent.mkdir()
+            script.write_text('#!/bin/bash\necho "$@"\n', encoding="utf-8")
+            script.chmod(0o755)
+            return subprocess.run(["bash", "-e", "-c", run], cwd=folder, env={**os.environ, "OLDER": wanted},
+                                  capture_output=True, text=True)
+
+    def test_the_version_before_is_there_if_it_is_wanted(self):
+        self.assertEqual(self.installed("true", ["older-image/old.dmg"]).stdout, "dmg/new.dmg older-image/old.dmg\n")
+        self.assertEqual(self.installed("false", []).stdout, "dmg/new.dmg\n")
+        missing = self.installed("true", [])
+        self.assertEqual((missing.returncode, missing.stdout), (1, "::error::the version before is not here\n"))
 
 
 if __name__ == "__main__":
