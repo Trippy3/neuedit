@@ -37,31 +37,45 @@ impl Rights {
         })
     }
 
-    /// Give `file` these. Returns whether it lets the same people do the same then, but for its
-    /// owner, who is always the user: only an administrator can give a file away.
+    /// Give `file`, which only its owner may read, these. Returns whether it lets the same people
+    /// do the same then, but for its owner, who is always the user: only an administrator can
+    /// give a file away. If not, it is still open to nobody else.
     pub(crate) fn give(&self, file: &File) -> io::Result<bool> {
         let has = Self::of(file)?;
         if has.group != self.group {
-            // SAFETY: the file is open. To fail is usual, for a group the user is not in: the
-            // comparison below tells.
+            // SAFETY: the file is open. To fail is usual, for a group the user is not in.
             unsafe { libc::fchown(file.as_raw_fd(), libc::uid_t::MAX, self.group) };
         }
-        // Before the mode, which could open what an ACL from the folder says.
-        if has.acl != self.acl {
-            let _ = acl::set(file, self.acl.as_deref());
+        // Each is looked at before the next, which may open the file: to its group, or to those
+        // that an ACL from the folder names.
+        if !self.fits_group(Self::of(file)?.group) {
+            return Ok(false);
         }
-        if Self::of(file)?.mode != self.mode {
+        if has.acl != self.acl && acl::set(file, self.acl.as_deref()).is_err() {
+            return Ok(false);
+        }
+        let has = Self::of(file)?;
+        if has.acl != self.acl {
+            return Ok(false);
+        }
+        if has.mode != self.mode {
             let _ = file.set_permissions(Permissions::from_mode(self.mode));
         }
         Ok(Self::of(file)?.lets_in_as(self))
     }
 
+    /// Whether the same people may do the same if the file has `group`. It does not matter which
+    /// group may do what everyone may.
+    fn fits_group(&self, group: u32) -> bool {
+        let (of_group, others) = (self.mode >> 3 & 0o7, self.mode & 0o7);
+        self.group == group || (self.acl.is_none() && of_group == others)
+    }
+
     /// Whether the same people may do the same as with `other`.
     fn lets_in_as(&self, other: &Self) -> bool {
-        let (group, others) = (self.mode >> 3 & 0o7, self.mode & 0o7);
-        // It does not matter which group may do what everyone may.
-        let same_group = self.group == other.group || (self.acl.is_none() && group == others);
-        self.mode & FOR_ALL == other.mode & FOR_ALL && self.acl == other.acl && same_group
+        self.mode & FOR_ALL == other.mode & FOR_ALL
+            && self.acl == other.acl
+            && self.fits_group(other.group)
     }
 }
 
@@ -109,6 +123,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let file = File::create(dir.path().join("a")).unwrap();
+        file.set_permissions(Permissions::from_mode(0o600)).unwrap();
         // "daemon" on Linux and macOS: no one's own.
         for (mode, kept) in [(0o640, false), (0o644, true)] {
             let rights = Rights {
@@ -117,6 +132,9 @@ mod tests {
                 acl: None,
             };
             assert_eq!(rights.give(&file).unwrap(), kept, "{mode:o}");
+            // Not for a moment is it open to the wrong group.
+            let mode = if kept { mode } else { 0o600 };
+            assert_eq!(Rights::of(&file).unwrap().mode, mode);
         }
     }
 }

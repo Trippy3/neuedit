@@ -36,10 +36,18 @@ impl Acl {
         }
     }
 
-    fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> io::Result<bool> {
         let mut entry = ptr::null_mut();
         // SAFETY: the ACL is live, and the entry is only pointed to.
-        unsafe { acl_get_entry(self.0, FIRST, &mut entry) != 0 }
+        if unsafe { acl_get_entry(self.0, FIRST, &mut entry) } == 0 {
+            return Ok(false);
+        }
+        let error = io::Error::last_os_error();
+        // What it says if there is no first one.
+        match error.raw_os_error() {
+            Some(libc::EINVAL) => Ok(true),
+            _ => Err(error),
+        }
     }
 
     fn bytes(&self) -> io::Result<Vec<u8>> {
@@ -74,7 +82,7 @@ pub(super) fn of(file: &File) -> io::Result<Option<Vec<u8>>> {
             };
         }
     };
-    if acl.is_empty() {
+    if acl.is_empty()? {
         return Ok(None);
     }
     acl.bytes().map(Some)

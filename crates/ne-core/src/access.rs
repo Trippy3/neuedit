@@ -75,12 +75,12 @@ pub(crate) fn not_kept() -> io::Error {
 
 /// The mode for a file without an ACL which would have `usual`, with the contents of `source`.
 fn no_wider(usual: &Rights, source: &Rights) -> u32 {
-    // Its ACL may keep out someone whom the mode alone would let in.
-    if source.acl.is_some() {
+    // An ACL may keep out someone whom the mode alone would let in, and its folder's may too.
+    if source.acl.is_some() || usual.acl.is_some() {
         return OWNER_ONLY;
     }
     let (group, others) = (source.mode >> 3 & 0o6, source.mode & 0o6);
-    let (group, others) = if usual.group == source.group && usual.acl.is_none() {
+    let (group, others) = if usual.group == source.group {
         (group, others)
     } else {
         // Those of one group may be among the others of the other file: only what everyone
@@ -130,28 +130,43 @@ mod tests {
         }
     }
 
-    /// Change the ACL of `path`. Without the tool for it, or on a disk without ACLs, there is
-    /// nothing to try: `false`.
+    /// Change the ACL of `path` with the system's own tool. `false` if that cannot be done here:
+    /// without `setfacl`, or on a disk without ACLs. macOS always can, and so can the machines of
+    /// CI: there it is a failure, so that a test is not taken for one that has tried it.
     fn change_acl(path: &Path, rule: Rule) -> bool {
-        let mut command = if cfg!(target_os = "macos") {
-            std::process::Command::new("/bin/chmod")
+        let macos = cfg!(target_os = "macos");
+        let (program, option) = if macos {
+            ("/bin/chmod", "+a")
         } else {
-            std::process::Command::new("setfacl")
+            ("setfacl", "-m")
         };
-        let arguments: &[&str] = match (rule, cfg!(target_os = "macos")) {
-            (Rule::LetIn, true) => &["+a", "daemon allow read"],
-            (Rule::LetIn, false) => &["-m", "u:65534:r--,g::---,o::---"],
-            (Rule::LetInToNewFiles, true) => &["+a", "daemon allow read,write,file_inherit"],
-            (Rule::LetInToNewFiles, false) => &["-m", "d:u:65534:rw"],
+        let rule = match (rule, macos) {
+            (Rule::LetIn, true) => "daemon allow read",
+            (Rule::LetIn, false) => "u:65534:r--,g::---,o::---",
+            (Rule::KeepOut, true) => "daemon deny read",
+            (Rule::KeepOut, false) => "u:65534:---,g::r--,o::r--",
+            (Rule::LetInToNewFiles, true) => "daemon allow read,write,file_inherit",
+            (Rule::LetInToNewFiles, false) => "d:u:65534:rw",
+            (Rule::KeepOutOfNewFiles, true) => "daemon deny read,file_inherit",
+            (Rule::KeepOutOfNewFiles, false) => "d:u:65534:---,d:g::---,d:m::r--,d:o::r--",
         };
-        let done = command.args(arguments).arg(path).status();
-        done.is_ok_and(|status| status.success())
+        let mut command = std::process::Command::new(program);
+        let done = command.args([option, rule]).arg(path).output();
+        let changed = done.as_ref().is_ok_and(|done| done.status.success());
+        let must = macos || std::env::var_os("CI").is_some();
+        assert!(changed || !must, "ACLs were not tried: {done:?}");
+        if !changed {
+            eprintln!("ACLs were not tried: {done:?}");
+        }
+        changed
     }
 
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug)]
     enum Rule {
         LetIn,
+        KeepOut,
         LetInToNewFiles,
+        KeepOutOfNewFiles,
     }
 
     #[test]
@@ -193,13 +208,13 @@ mod tests {
     }
 
     #[test]
-    fn those_named_in_an_acl_get_only_what_everyone_had() {
+    fn a_copy_is_private_if_an_acl_is_involved() {
         let named = |mode| Rights {
             acl: Some(vec![1]),
             ..plain(mode)
         };
         assert_eq!(no_wider(&named(0o664), &plain(0o640)), 0o600);
-        assert_eq!(no_wider(&named(0o664), &plain(0o644)), 0o644);
+        assert_eq!(no_wider(&named(0o664), &plain(0o644)), 0o600);
         assert_eq!(no_wider(&plain(0o644), &named(0o644)), 0o600);
     }
 
@@ -312,21 +327,55 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_lets_in_nobody_its_folder_keeps_out() {
+        let elsewhere = tempfile::tempdir().unwrap();
+        let source = elsewhere.path().join("source");
+        fs::write(&source, "x").unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o644)).unwrap();
+        let read = rights_of(&source);
+        for rule in [Rule::KeepOutOfNewFiles, Rule::LetInToNewFiles] {
+            let dir = tempfile::tempdir().unwrap();
+            if !change_acl(dir.path(), rule) {
+                return;
+            }
+            let made = |name: &str, access: Access| {
+                let made = dir.path().join(name);
+                save_new(&made, b"x", Expected::Missing, access, |_| true).unwrap();
+                rights_of(&made)
+            };
+            // What the folder says holds for a new file, as when any program makes it.
+            let usual = dir.path().join("usual");
+            fs::write(&usual, "x").unwrap();
+            assert!(rights_of(&usual).acl.is_some(), "{rule:?}");
+            assert_eq!(made("new", Access::Usual), rights_of(&usual), "{rule:?}");
+            let copy = made("copy", copy_of(&source, &read));
+            assert_eq!((copy.mode, copy.acl), (0o600, None), "{rule:?}");
+        }
+    }
+
+    #[test]
     fn a_file_replaced_keeps_its_acl() {
         let dir = tempfile::tempdir().unwrap();
-        let (there, plain) = (dir.path().join("there"), dir.path().join("plain"));
-        fs::write(&there, "x").unwrap();
-        fs::write(&plain, "x").unwrap();
-        if !change_acl(&there, Rule::LetIn) {
-            return;
+        let there = |name: &str| {
+            let there = dir.path().join(name);
+            fs::write(&there, "x").unwrap();
+            there
+        };
+        for (name, rule) in [("in", Rule::LetIn), ("out", Rule::KeepOut)] {
+            let there = there(name);
+            if !change_acl(&there, rule) {
+                return;
+            }
+            let before = rights_of(&there);
+            assert!(before.acl.is_some(), "{rule:?}");
+            save(&there, b"y", Expected::Unchanged(Stamp::of(b"x"))).unwrap();
+            assert_eq!(rights_of(&there), before, "{rule:?}");
+            assert_eq!(fs::read(&there).unwrap(), b"y");
         }
-        let before = rights_of(&there);
-        assert!(before.acl.is_some());
-        save(&there, b"y", Expected::Unchanged(Stamp::of(b"x"))).unwrap();
-        assert_eq!(rights_of(&there), before);
-        assert_eq!(fs::read(&there).unwrap(), b"y");
         // Nor does it get the one its folder gives to new files.
+        let plain = there("plain");
         let before = rights_of(&plain);
+        assert_eq!(before.acl, None);
         assert!(change_acl(dir.path(), Rule::LetInToNewFiles));
         save(&plain, b"y", Expected::Anything).unwrap();
         assert_eq!(rights_of(&plain), before);
