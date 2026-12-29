@@ -223,6 +223,35 @@ class Older(unittest.TestCase):
         with mock.patch.object(release, "output", output), mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r"):
             return release.fetch_older(version, self.into)
 
+    def image(self, version, releases, spoil=False):
+        """What is fetched for a Mac, if each of `releases` has its disk image."""
+
+        def output(*command):
+            match command:
+                case ["gh", "api", "--paginate", "repos/o/r/releases", *_]:
+                    return "\n".join(releases)
+                case ["gh", "release", "download", tag, "--pattern", name, "--pattern", "SHA256SUMS", "--dir", folder]:
+                    self.assertEqual(name, release.dmg_file(tag[1:]))
+                    Path(folder).mkdir()
+                    Path(folder, name).write_text(tag)
+                    Path(folder, "SHA256SUMS").write_text(f"{hashlib.sha256(tag.encode() + b'x' * spoil).hexdigest()}  {name}\n")
+                case _:
+                    self.fail(command)
+
+        with mock.patch.object(release, "output", output), mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r"):
+            return release.fetch_older_image(version, self.into)
+
+    def test_a_mac_updates_what_people_have(self):
+        for version, releases, older in (("0.4.0", ["v0.4.0", "v0.4.0-rc.1", "v0.3.2", "v0.3.10", "nightly"], "v0.3.10"),
+                                         ("0.4.0-rc.2", ["v0.4.0-rc.1", "v0.3.2"], "v0.3.2"), ("0.1.0", ["v0.1.0"], None)):
+            with self.subTest(version):
+                self.assertEqual(self.image(version, releases), older)
+                shutil.rmtree(self.into, ignore_errors=True)
+
+    def test_a_disk_image_that_is_not_the_right_one_stops_it(self):
+        with self.assertRaises(SystemExit):
+            self.image("0.4.0", ["v0.3.2"], spoil=True)
+
     def test_the_first_candidate_updates_nothing(self):
         self.assertIsNone(self.fetch("0.1.0-rc.1", ["v0.1.0-rc.1"]))
         self.assertFalse(self.into.exists())
