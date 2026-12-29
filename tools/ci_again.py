@@ -14,7 +14,11 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release  # noqa: E402
 
 TIMES = 5
 # In the words of GitHub. If they change, nothing is run again.
@@ -60,9 +64,13 @@ def stands_at(kind, name):
 
 
 def never_got_a_mac(job):
+    """Whether it was for one of the Macs in tools/release.py, and ended for that reason alone."""
     if job["conclusion"] != "cancelled" or job["runner_name"]:
         return False
-    return any(GIVEN_UP in note["message"] for note in ask(f"check-runs/{job['id']}/annotations"))
+    if len(job["labels"]) != 1 or job["labels"][0] not in release.SYSTEMS.values():
+        return False
+    reasons = [note["message"] for note in ask(f"check-runs/{job['id']}/annotations") if note["annotation_level"] != "notice"]
+    return bool(reasons) and all(GIVEN_UP in reason for reason in reasons)
 
 
 def is_newest(run):
