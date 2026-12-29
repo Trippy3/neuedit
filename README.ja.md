@@ -39,13 +39,70 @@ neuedit report.html notes.md .env
 
 ### Ubuntu
 
-Ubuntu 22.04 と 24.04 の amd64 向けの `.deb` は、[Releases](https://github.com/Trippy3/neuedit/releases) から入手できます。ファイルを確かめて入れるコマンドは、各リリースのページにあります。まだリリースがないときは、[ビルド](#ビルド)して使ってください。更新するときも、新しい `.deb` を同じ手順で入れてください。削除するコマンドは次のとおりです。
+Ubuntu 22.04 と 24.04 の amd64 に対応しています。
+
+#### APT で入れる
+
+初めに一度だけ、配布元を登録します。まず、パッケージの署名を確かめる鍵を入れます。フィンガープリントが `A5BAD9F911A44D32EE5D84C693BD8E68CB17D71F` と一致したときだけ、鍵が置かれます。
+
+```bash
+key=$(mktemp) &&
+  wget -nv -O "$key" https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg &&
+  [ "$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10 }')" = A5BAD9F911A44D32EE5D84C693BD8E68CB17D71F ] &&
+  sudo install -m 644 "$key" /etc/apt/keyrings/neuedit-archive-keyring.gpg &&
+  echo "The key is added" || echo "The key is NOT added" >&2
+```
+
+次に、配布元の場所と、そこから `neuedit` 以外を誤って取り込まないための設定を加えます。ほかの配布元と同じく、鍵の持ち主を信頼することが前提です。
+
+```bash
+sudo tee /etc/apt/sources.list.d/neuedit.sources << 'END'
+Types: deb
+URIs: https://github.com/Trippy3/neuedit/releases/
+Suites: latest/download/
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/neuedit-archive-keyring.gpg
+END
+
+sudo tee /etc/apt/preferences.d/neuedit << 'END'
+Package: *
+Pin: release o=Neu Edit
+Pin-Priority: -1
+
+Package: neuedit
+Pin: release o=Neu Edit
+Pin-Priority: 500
+END
+```
+
+続けてインストールします。以前に `.deb` で入れた場合は、そのまま更新されます。
+
+```bash
+sudo apt update
+sudo apt install neuedit
+```
+
+新しい版は、普段の `sudo apt update` と `sudo apt upgrade` で入ります。Neu Edit を削除するコマンドは次のとおりです。
 
 ```bash
 sudo apt remove neuedit
 ```
 
-以前に自分でビルドした場合は、`~/.cargo/bin/neuedit` が先に見つかり、そちらが起動することがあります。不要なら `cargo uninstall neuedit` で削除してください。
+配布元の登録も消すときは、次のコマンドを実行してください。
+
+```bash
+sudo rm /etc/apt/sources.list.d/neuedit.sources \
+  /etc/apt/preferences.d/neuedit \
+  /etc/apt/keyrings/neuedit-archive-keyring.gpg
+```
+
+#### ファイルから入れる
+
+各[リリース](https://github.com/Trippy3/neuedit/releases)に `.deb` と、それを確かめて入れるコマンドがあります。更新するときも、新しい `.deb` を同じ手順で入れてください。
+
+#### 自分でビルドしたことがある場合
+
+`~/.cargo/bin/neuedit` が先に見つかり、そちらが起動することがあります。不要なら `cargo uninstall neuedit` で削除してください。
 
 ### macOS
 

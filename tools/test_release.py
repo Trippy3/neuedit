@@ -14,6 +14,7 @@ from unittest import mock
 spec = importlib.util.spec_from_file_location("release", Path(__file__).with_name("release.py"))
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
+from try_apt import make_deb, make_key  # noqa: E402  (`release` has found the folder)
 
 ORDER = ["0.1.0-rc.1", "0.1.0-rc.2", "0.1.0-rc.10", "0.1.0", "0.1.1", "0.2.0-rc.1", "0.2.0", "0.10.0", "1.0.0"]
 CHANGELOG = """# Changelog
@@ -257,7 +258,7 @@ class Older(unittest.TestCase):
             shutil.rmtree(self.into)
 
 
-class Drafts(unittest.TestCase):
+class GitHub(unittest.TestCase):
     """GitHub is played by `github`, which forgets the tag of a draft when a change does not name it."""
 
     def setUp(self):
@@ -291,6 +292,13 @@ class Drafts(unittest.TestCase):
             forgotten = {"tag_name": "untagged-1"} if self.forgets or "tag_name" not in change else {}
             self.releases[number] = {**self.releases[number], **change, **forgotten}
         return self.releases[number]
+
+class Drafts(GitHub):
+    def setUp(self):
+        super().setUp()
+        patched = mock.patch.object(release, "check_index")  # Has tests of its own, below.
+        self.check_index = patched.start()
+        self.addCleanup(patched.stop)
 
     def test_text_goes_on_top_and_the_tag_stays(self):
         release.introduce("v0.1.0", "New.\n")
@@ -338,6 +346,143 @@ class Drafts(unittest.TestCase):
         with self.subTest("no such tag"), self.assertRaises(subprocess.CalledProcessError):
             release.publish("v0.1.0")
         self.assertEqual(self.changes, [])
+
+
+class IndexForApt(GitHub):
+    """With real packages and signatures. The files of the draft are those in the folder `held`."""
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.key, self.other = (make_key(self.folder / f"home-{name}", name) for name in ("one", "two"))
+        self.held = self.folder / "held"
+        self.held.mkdir()
+        self.hold("0.1.0")
+        for name, stand_in in {"download": self.download, "upload": self.upload, "attested": self.attested,
+                               "key_of": lambda tag: self.key.read_bytes()}.items():
+            self.patch(release, name, stand_in)
+        self.patch(release.apt_index, "KEY", self.key)
+        self.patch(release.os.environ, "GNUPGHOME", str(self.folder / "home-one"), "dict")
+        self.unattested = False
+
+    def patch(self, where, name, value, kind="object"):
+        patched = mock.patch.dict(where, {name: value}) if kind == "dict" else mock.patch.object(where, name, value)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def hold(self, version):
+        """A package of `version`, by the name of 0.1.0's, and its SHA256SUMS."""
+        deb = self.held / "neuedit_0.1.0-1_amd64.deb"
+        shutil.move(make_deb(self.folder, version), deb)
+        (self.held / "SHA256SUMS").write_text(f"{hashlib.sha256(deb.read_bytes()).hexdigest()}  {deb.name}\n")
+        self.list_held()
+
+    def list_held(self):
+        files = [{"name": path.name, "digest": f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"}
+                 for path in sorted(self.held.iterdir())]
+        self.releases[1] = {**self.draft, "assets": files}
+
+    def download(self, tag, folder, names):
+        for name in names:
+            shutil.copy(self.held / name, folder)
+
+    def upload(self, tag, paths):
+        for path in paths:
+            shutil.copy(path, self.held)
+        self.list_held()
+
+    def attested(self, deb, tag):
+        if self.unattested:
+            raise subprocess.CalledProcessError(1, "gh")
+
+    def refused(self, why=""):
+        with self.assertRaisesRegex((SystemExit, subprocess.CalledProcessError), why):
+            release.publish("v0.1.0")
+        self.assertTrue(self.draft["draft"])
+        self.assertNotIn(False, [change.get("draft") for change in self.changes])
+
+    def test_it_is_added_may_be_made_again_and_is_published(self):
+        for _ in range(2):
+            release.sign_apt("v0.1.0")
+            self.assertEqual([file["name"] for file in self.draft["assets"]],
+                             ["InRelease", "Packages", "SHA256SUMS", "neuedit_0.1.0-1_amd64.deb"])
+        self.assertTrue(self.draft["draft"])
+        release.publish("v0.1.0")
+        self.assertFalse(self.draft["draft"])
+
+    def test_it_is_only_for_a_draft_in_order(self):
+        with self.assertRaisesRegex(SystemExit, "candidate"):
+            release.sign_apt("v0.1.0-rc.1")
+        self.releases[1] = {**self.draft, "tag_name": "untagged-1"}
+        with self.assertRaisesRegex(SystemExit, "untagged-1"):
+            release.sign_apt("v0.1.0")
+
+    def test_nothing_is_published_without_it(self):
+        self.refused("sign-apt")
+        release.sign_apt("v0.1.0")
+        for name in release.apt_index.FILES:
+            kept = (self.held / name).read_bytes()
+            (self.held / name).unlink()
+            self.list_held()
+            with self.subTest(name):
+                self.refused("sign-apt")
+            (self.held / name).write_bytes(kept)
+
+    def test_nothing_is_published_without_the_key_of_the_tag(self):
+        release.sign_apt("v0.1.0")
+        with mock.patch.object(release.apt_index, "KEY", self.folder / "none.gpg"):
+            self.refused("no key")
+        with mock.patch.object(release, "key_of", lambda tag: self.other.read_bytes()):
+            self.refused("another key")
+
+    def test_nothing_is_published_that_apt_would_refuse(self):
+        release.sign_apt("v0.1.0")
+        good = {path.name: path.read_bytes() for path in self.held.iterdir()}
+        more = good["Packages"] + b"\nPackage: sudo\n"
+        with mock.patch.dict(release.os.environ, GNUPGHOME=str(self.folder / "home-two")):
+            foreign = release.apt_index.sign(release.apt_index.release_file(good["Packages"]), self.other)
+        with mock.patch.object(release.apt_index, "ORIGIN", "Ubuntu"):  # The rule in the README goes by this name.
+            renamed = release.apt_index.sign(release.apt_index.release_file(good["Packages"]), self.key)
+        for what, files in {
+            "another name, signed": {"InRelease": renamed},
+            "a changed index": {"Packages": more},
+            "a changed signature": {"InRelease": good["InRelease"].replace(b"Neu Edit", b"Old Edit")},
+            "another key": {"InRelease": foreign},
+            "more than Neu Edit, signed": {"Packages": more, "InRelease": release.apt_index.sign(
+                release.apt_index.release_file(more), self.key)},
+        }.items():
+            for name, data in {**good, **files}.items():
+                (self.held / name).write_bytes(data)
+            self.list_held()
+            with self.subTest(what):
+                self.refused()
+
+    def test_nothing_is_published_for_a_package_that_changed_since(self):
+        release.sign_apt("v0.1.0")
+        deb = self.held / "neuedit_0.1.0-1_amd64.deb"
+        data = deb.read_bytes() + b"x"
+        with self.subTest("without its checksum"):
+            deb.write_bytes(data)
+            self.list_held()
+            self.refused("SHA256SUMS")
+        with self.subTest("with its checksum"):
+            (self.held / "SHA256SUMS").write_text(f"{hashlib.sha256(data).hexdigest()}  {deb.name}\n")
+            self.list_held()
+            self.refused("does not describe")
+        with self.subTest("another version"):
+            self.hold("0.1.1")
+            self.refused()
+
+    def test_nothing_is_published_that_was_made_elsewhere_or_is_not_what_was_checked(self):
+        release.sign_apt("v0.1.0")
+        self.unattested = True
+        self.refused()
+        self.unattested = False
+        listed = self.draft["assets"]
+        self.releases[1] = {**self.draft, "assets": [{**file, "digest": "sha256:0"} for file in listed]}
+        self.refused("not the ones")
 
 
 if __name__ == "__main__":
