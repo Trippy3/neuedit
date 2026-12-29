@@ -32,9 +32,8 @@ impl Workspace {
         State {
             source: self.switches_mode(cx)
                 && self
-                    .tabs
-                    .active_item()
-                    .is_some_and(|tab| tab.document.read(cx).mode() == Mode::Source),
+                    .active_document()
+                    .is_some_and(|document| document.read(cx).mode() == Mode::Source),
             sidebar: self.folders_shown(),
             dark: cx.theme().mode.is_dark(),
         }
@@ -42,8 +41,7 @@ impl Workspace {
 
     /// Whether the selected file can be shown rendered and as its source.
     pub(super) fn switches_mode(&self, cx: &App) -> bool {
-        self.tabs
-            .active_item()
-            .is_some_and(|tab| tab.document.read(cx).switches_mode())
+        self.active_document()
+            .is_some_and(|document| document.read(cx).switches_mode())
     }
 }

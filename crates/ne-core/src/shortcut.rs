@@ -5,6 +5,7 @@
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Shortcut {
+    Settings,
     OpenFiles,
     /// Show or hide the folder pane.
     ToggleFolders,
@@ -66,6 +67,10 @@ const fn bind(shortcut: Shortcut, key: Key, shift: bool) -> Binding {
 }
 
 pub const BINDINGS: &[Binding] = &[
+    Binding {
+        held: Held::CmdOnMac,
+        ..bind(Shortcut::Settings, Key::Char(','), false)
+    },
     bind(Shortcut::OpenFiles, Key::Char('o'), false),
     bind(Shortcut::ToggleFolders, Key::Char('b'), false),
     bind(Shortcut::ToggleMode, Key::Char('e'), false),
@@ -127,6 +132,7 @@ impl Key {
             "Page_Up" => Some(Key::PageUp),
             "Page_Down" => Some(Key::PageDown),
             "F10" => Some(Key::F10),
+            "comma" => Some(Key::Char(',')),
             _ => {
                 let mut chars = name.chars();
                 match (chars.next(), chars.next()) {

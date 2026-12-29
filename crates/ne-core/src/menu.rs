@@ -101,6 +101,7 @@ impl Command {
             Command::SelectAll => words("すべてを選択", "すべて選択"),
             Command::Find => "検索…",
             Command::Own(shortcut) => match shortcut {
+                Shortcut::Settings => "設定…",
                 Shortcut::OpenFiles => "開く…",
                 Shortcut::Save => "保存",
                 Shortcut::ToggleMode if state.source => words("閲覧に戻る", "プレビューを表示"),

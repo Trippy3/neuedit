@@ -92,7 +92,11 @@ fn failures(named: &[FileName], cx: &mut App) -> Vec<String> {
             continue;
         };
         let workspace = workspace.read(cx);
-        let Some(document) = workspace.tabs.get(index).map(|tab| tab.document.read(cx)) else {
+        let Some(document) = workspace
+            .tabs
+            .get(index)
+            .and_then(|tab| Some(tab.document()?.read(cx)))
+        else {
             continue;
         };
         if let Some(error) = document.failure() {
@@ -145,7 +149,7 @@ fn place(
     }
     for (handle, workspace) in cx.update(|cx| takers(into, cx)) {
         let (accepts, blank) = workspace.read_with(cx, |workspace, _| {
-            (workspace.accepts_files(), workspace.blank)
+            (workspace.accepts_files(), workspace.without_file())
         });
         if !accepts || (mode == WindowMode::Windows && !blank) {
             continue;
@@ -187,7 +191,9 @@ fn takers(
 ) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
     let mut windows = workspaces(cx);
     windows.reverse();
-    windows.sort_by_key(|(handle, workspace)| (Some(*handle) != into, !workspace.read(cx).blank));
+    windows.sort_by_key(|(handle, workspace)| {
+        (Some(*handle) != into, !workspace.read(cx).without_file())
+    });
     windows
 }
 
@@ -260,7 +266,10 @@ fn tabs_named(name: &FileName, cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Wor
     for same_path in [true, false] {
         for (handle, workspace) in &workspaces {
             let index = workspace.read(cx).tabs.position(|tab| {
-                let document = tab.document.read(cx);
+                let Some(document) = tab.document() else {
+                    return false;
+                };
+                let document = document.read(cx);
                 if same_path {
                     document.opened_as(name)
                 } else {

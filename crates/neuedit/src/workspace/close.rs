@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::*;
 use gpui_webview::WebView;
 
-use super::Workspace;
+use super::{TabContent, Workspace};
 use crate::actions::CloseTab;
 use crate::document_view::{DocumentView, LOST_UNLESS_SAVED};
 use crate::input_order;
@@ -53,21 +53,33 @@ impl Workspace {
 
     pub(super) fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.active_item() {
-            let document = tab.document.clone();
+            let id = tab.id();
             if !self.busy(window) && self.is_composing(cx) {
-                self.after_composition(window, cx, |this, window, cx| {
-                    this.close_document(document, window, cx);
+                self.after_composition(window, cx, move |this, window, cx| {
+                    this.close(id, window, cx);
                 });
                 return;
             }
-            self.close_document(document, window, cx);
+            self.close(id, window, cx);
         } else if self.blank && !self.busy(window) {
             self.close_window(window, cx);
         }
     }
 
     /// Close one tab, after asking about unsaved edits. The last tab closes the window.
-    pub(super) fn close_document(
+    pub(super) fn close(&mut self, tab: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.position_of(tab).and_then(|index| self.tabs.get(index)) else {
+            return;
+        };
+        match entry.document().cloned() {
+            Some(document) => self.close_document(document, window, cx),
+            // There is nothing to ask about.
+            None if !self.busy(window) => self.remove_tab(tab, window, cx),
+            None => {}
+        }
+    }
+
+    fn close_document(
         &mut self,
         document: Entity<DocumentView>,
         window: &mut Window,
@@ -83,23 +95,36 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.close_state = CloseState::Idle;
                 if close {
-                    this.remove_document(&document, window, cx);
+                    this.remove_tab(document.entity_id(), window, cx);
                 }
             });
         })
         .detach();
     }
 
-    pub(super) fn remove_document(
+    pub(super) fn remove_tab(
         &mut self,
-        document: &Entity<DocumentView>,
+        tab: EntityId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.tabs.position(|tab| &tab.document == document) else {
+        let Some(index) = self.position_of(tab) else {
             return;
         };
-        if self.tabs.len() == 1 {
+        let only = self.tabs.len() == 1;
+        if only
+            && let Some(TabContent::Settings {
+                from_blank: true, ..
+            }) = self.tabs.get(index).map(|tab| &tab.content)
+        {
+            self.tabs.remove(index);
+            self.blank = true;
+            self.focus_handle.focus(window, cx);
+            self.update_title(window, cx);
+            cx.notify();
+            return;
+        }
+        if only {
             self.close_window(window, cx);
             return;
         }
@@ -121,9 +146,8 @@ impl Workspace {
     pub(super) fn is_composing(&self, cx: &App) -> bool {
         cfg!(target_os = "macos")
             && self
-                .tabs
-                .active_item()
-                .is_some_and(|tab| tab.document.read(cx).is_composing(cx))
+                .active_document()
+                .is_some_and(|document| document.read(cx).is_composing(cx))
     }
 
     /// End the composition, which leaves its text in the document as an edit, and then do
@@ -151,7 +175,7 @@ impl Workspace {
         if self.busy(window) || !self.is_composing(cx) {
             return self.request_close(window, cx);
         }
-        self.after_composition(window, cx, |this, window, cx| {
+        self.after_composition(window, cx, move |this, window, cx| {
             if this.request_close(window, cx) {
                 this.close_window(window, cx);
             }
@@ -165,7 +189,7 @@ impl Workspace {
         if self.busy(window) {
             return false;
         }
-        let documents: Vec<_> = self.tabs.iter().map(|tab| tab.document.clone()).collect();
+        let documents: Vec<_> = self.documents().cloned().collect();
         let dirty: Vec<_> = documents
             .iter()
             .filter(|document| document.read(cx).is_dirty())
@@ -287,7 +311,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(index) = self.tabs.position(|tab| &tab.document == document) {
+        if let Some(index) = self.position_of(document.entity_id()) {
             self.select(index, window, cx);
         }
     }
@@ -301,7 +325,7 @@ impl Workspace {
     /// (approved, unreleased).
     pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_state = CloseState::Releasing;
-        let documents: Vec<_> = self.tabs.iter().map(|tab| tab.document.clone()).collect();
+        let documents: Vec<_> = self.documents().cloned().collect();
         let released: Vec<WeakEntity<WebView>> = documents
             .iter()
             .filter_map(|document| document.update(cx, |document, cx| document.take_webview(cx)))

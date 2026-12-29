@@ -30,10 +30,11 @@ pub use choose::choose_without_window;
 pub use open::{open_blank, open_paths};
 pub use quit::{Dropped, close_all, confirm_quit};
 
-use crate::actions::{NextTab, PreviousTab, Save, ToggleMode, ToggleTheme};
+use crate::actions::{NextTab, OpenSettings, PreviousTab, Save, ToggleMode, ToggleTheme};
 use crate::document_view::{
     DiskStatus, DocumentEvent, DocumentView, TAB_DOT, file_name, name_label, tab_dot,
 };
+use crate::settings_view::SettingsView;
 use crate::theme;
 use close::CloseState;
 use detach::DraggedTab;
@@ -60,11 +61,37 @@ fn window_title(path: Option<&Path>, dirty: bool, disk: &DiskStatus) -> String {
     format!("{dot}{}{word} — Neu Edit", file_name(path))
 }
 
+/// What a tab shows.
+#[derive(Clone)]
+enum TabContent {
+    Document(Entity<DocumentView>),
+    /// `from_blank`: the window had no file when it was opened, and has none again after it.
+    Settings {
+        view: Entity<SettingsView>,
+        from_blank: bool,
+    },
+}
+
 struct TabEntry {
-    document: Entity<DocumentView>,
-    _subscription: Subscription,
-    /// Redraws the tab bar and status line as the document changes.
-    _observation: Subscription,
+    content: TabContent,
+    /// A document's events, and redrawing the tab bar and status line as it changes.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl TabEntry {
+    fn id(&self) -> EntityId {
+        match &self.content {
+            TabContent::Document(document) => document.entity_id(),
+            TabContent::Settings { view, .. } => view.entity_id(),
+        }
+    }
+
+    fn document(&self) -> Option<&Entity<DocumentView>> {
+        match &self.content {
+            TabContent::Document(document) => Some(document),
+            TabContent::Settings { .. } => None,
+        }
+    }
 }
 
 pub struct Workspace {
@@ -94,6 +121,49 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    fn active_document(&self) -> Option<&Entity<DocumentView>> {
+        self.tabs.active_item().and_then(TabEntry::document)
+    }
+
+    fn documents(&self) -> impl Iterator<Item = &Entity<DocumentView>> {
+        self.tabs.iter().filter_map(TabEntry::document)
+    }
+
+    fn position_of(&self, tab: EntityId) -> Option<usize> {
+        self.tabs.position(|entry| entry.id() == tab)
+    }
+
+    fn shows_settings(&self) -> bool {
+        self.tabs
+            .active_item()
+            .is_some_and(|tab| tab.document().is_none())
+    }
+
+    /// No file is in it: the next one may come here, also where each has its own window.
+    fn without_file(&self) -> bool {
+        self.blank || (!self.tabs.is_empty() && self.documents().next().is_none())
+    }
+
+    /// Select the settings of this window, which has them once at most.
+    fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.accepts_files() {
+            return;
+        }
+        if let Some(index) = self.tabs.position(|tab| tab.document().is_none()) {
+            self.select(index, window, cx);
+            return;
+        }
+        let content = TabContent::Settings {
+            view: cx.new(SettingsView::new),
+            from_blank: self.blank,
+        };
+        let entry = TabEntry {
+            content,
+            _subscriptions: Vec::new(),
+        };
+        self.insert_entry(entry, window, cx);
+    }
+
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         open::register(window, cx);
         close::watch_close_button(window, cx);
@@ -131,6 +201,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let entry = Self::entry(document, window, cx);
+        self.insert_entry(entry, window, cx);
+    }
+
+    fn insert_entry(&mut self, entry: TabEntry, window: &mut Window, cx: &mut Context<Self>) {
         self.blank = false;
         self.show_active(false, window, cx);
         self.tabs.push(entry);
@@ -145,16 +219,18 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> TabEntry {
         TabEntry {
-            _subscription: cx.subscribe_in(&document, window, Self::on_document_event),
-            _observation: cx.observe(&document, |_, _, cx| cx.notify()),
-            document,
+            _subscriptions: vec![
+                cx.subscribe_in(&document, window, Self::on_document_event),
+                cx.observe(&document, |_, _, cx| cx.notify()),
+            ],
+            content: TabContent::Document(document),
         }
     }
 
     /// Read the file of the tab at `index` again, if it could not be opened before.
     fn try_again(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let failed = self.tabs.get(index).and_then(|tab| {
-            let document = tab.document.read(cx);
+            let document = tab.document()?.read(cx);
             document.failure().map(|_| document.path().to_path_buf())
         });
         let Some(path) = failed else {
@@ -194,9 +270,8 @@ impl Workspace {
             self.prompts.saturating_sub(1)
         };
         let covered = self.prompts > 0;
-        if let Some(tab) = self.tabs.active_item() {
-            tab.document
-                .update(cx, |document, cx| document.set_covered(covered, cx));
+        if let Some(document) = self.active_document() {
+            document.update(cx, |document, cx| document.set_covered(covered, cx));
         }
     }
 
@@ -206,11 +281,15 @@ impl Workspace {
         if shown {
             self.reveal_tab();
         }
-        if let Some(tab) = self.tabs.active_item() {
-            tab.document.update(cx, |document, cx| {
+        match self.tabs.active_item().map(|tab| &tab.content) {
+            Some(TabContent::Document(document)) => document.update(cx, |document, cx| {
                 document.set_covered(covered, cx);
                 document.set_active(shown, window, cx);
-            });
+            }),
+            Some(TabContent::Settings { view, .. }) if shown => {
+                view.focus_handle(cx).focus(window, cx);
+            }
+            _ => {}
         }
     }
 
@@ -243,9 +322,13 @@ impl Workspace {
 
     fn update_title(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.tell_pane(cx);
-        let title = match self.tabs.active_item() {
-            Some(tab) => {
-                let document = tab.document.read(cx);
+        if self.shows_settings() {
+            window.set_window_title("設定 — Neu Edit");
+            return;
+        }
+        let title = match self.active_document() {
+            Some(document) => {
+                let document = document.read(cx);
                 window_title(
                     Some(document.path()),
                     document.is_dirty(),
@@ -270,8 +353,8 @@ impl Workspace {
         cx: &mut Context<Self>,
         act: impl FnOnce(&mut DocumentView, &mut Context<DocumentView>),
     ) {
-        if let Some(tab) = self.tabs.active_item() {
-            tab.document.update(cx, act);
+        if let Some(document) = self.active_document() {
+            document.update(cx, act);
         }
     }
 
@@ -279,34 +362,29 @@ impl Workspace {
         let this = cx.entity().downgrade();
         // Tabs of files that share a name say which folder each is in.
         let paths: Vec<PathBuf> = self
-            .tabs
-            .iter()
-            .map(|tab| tab.document.read(cx).path().to_path_buf())
+            .documents()
+            .map(|document| document.read(cx).path().to_path_buf())
             .collect();
         let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
         let mut hints = ne_core::tabs::folder_hints(&paths).into_iter();
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
-            let document = tab.document.read(cx);
-            let label = file_name(document.path());
-            let hint = hints.next().flatten();
-            let dirty = document.is_dirty();
+            let id = tab.id();
+            let document = tab.document().map(|document| document.read(cx));
+            let label = document.map_or("設定".into(), |document| file_name(document.path()));
+            let hint = document.and_then(|_| hints.next().flatten());
             let close = {
                 let this = this.clone();
-                let document = tab.document.clone();
                 Button::new(("close-tab", index))
                     .ghost()
                     .xsmall()
                     .label("×")
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
-                        let document = document.clone();
-                        let _ =
-                            this.update(cx, |this, cx| this.close_document(document, window, cx));
+                        let _ = this.update(cx, |this, cx| this.close(id, window, cx));
                     })
             };
-            let dragged = DraggedTab::new(tab.document.clone(), label.clone());
+            let dragged = DraggedTab::new(id, tab.document().cloned(), label.clone());
             let (start, drop, middle) = (this.clone(), this.clone(), this.clone());
-            let middle_document = tab.document.clone();
             // The tab's prefix sits outside the tab, so the mark goes with the close button.
             let aria_label = match &hint {
                 Some(hint) => format!("{label} — {hint}"),
@@ -325,17 +403,20 @@ impl Workspace {
                 // A middle click closes the tab, as its × does (asking about unsaved edits).
                 .on_mouse_up(MouseButton::Middle, move |_, window, cx| {
                     cx.stop_propagation();
-                    let document = middle_document.clone();
-                    let _ = middle.update(cx, |this, cx| this.close_document(document, window, cx));
+                    let _ = middle.update(cx, |this, cx| this.close(id, window, cx));
                 })
-                .child(name_label(
-                    ("tab-name", index),
-                    label,
-                    document.shown_path(),
-                    document.disk_status(),
-                    document.disk_note(),
-                    cx,
-                ))
+                .child(match document {
+                    Some(document) => name_label(
+                        ("tab-name", index),
+                        label,
+                        document.shown_path(),
+                        document.disk_status(),
+                        document.disk_note(),
+                        cx,
+                    )
+                    .into_any_element(),
+                    None => div().child(label).into_any_element(),
+                })
                 .children(hint.map(|hint| {
                     div()
                         .flex_none()
@@ -349,11 +430,9 @@ impl Workspace {
                         .gap_1()
                         .items_center()
                         // Its room is kept, or the tabs would shift at the first edit.
-                        .child(
-                            div()
-                                .size(TAB_DOT)
-                                .children(tab_dot(dirty, document.disk_status())),
-                        )
+                        .child(div().size(TAB_DOT).children(document.and_then(|document| {
+                            tab_dot(document.is_dirty(), document.disk_status())
+                        })))
                         .child(close),
                 )
         });
@@ -371,7 +450,11 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = self.tabs.active_item().map(|tab| tab.document.clone());
+        let active = self.active_document().cloned();
+        let settings = match self.tabs.active_item().map(|tab| &tab.content) {
+            Some(TabContent::Settings { view, .. }) => Some(view.clone()),
+            _ => None,
+        };
         // An HTML page is a window of its own, above all that is drawn here: the notice
         // takes room from it. Elsewhere it floats, so that the text does not move.
         let over_page = active
@@ -391,7 +474,10 @@ impl Render for Workspace {
         v_flex()
             .id("workspace")
             .on_action(cx.listener(Self::choose_files))
-            .on_action(cx.listener(Self::toggle_folders))
+            .on_action(cx.listener(Self::open_settings))
+            .when(settings.is_none(), |this| {
+                this.on_action(cx.listener(Self::toggle_folders))
+            })
             // From the folder pane, or without a file; the document has its own.
             // The menu bar of macOS offers what is handled here, and greys out the rest.
             .when(switches_mode, |this| {
@@ -440,6 +526,7 @@ impl Render for Workspace {
                                 .flex_1()
                                 .min_h_0()
                                 .children(active)
+                                .children(settings)
                                 .children(blank)
                                 .children(floating),
                         ),

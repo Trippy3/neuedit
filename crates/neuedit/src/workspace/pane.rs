@@ -54,8 +54,9 @@ impl Render for PaneEdge {
 }
 
 impl Workspace {
+    /// Not beside the settings; it is back with the next document.
     pub(super) fn folders_shown(&self) -> bool {
-        self.pane.shown
+        self.pane.shown && !self.shows_settings()
     }
 
     pub(super) fn toggle_folders(
@@ -87,8 +88,16 @@ impl Workspace {
         let Some((folders, _)) = &self.pane.folders else {
             return;
         };
-        let path = (self.tabs.active_item()).map(|tab| tab.document.read(cx).path().to_path_buf());
-        folders.update(cx, |folders, cx| folders.set_current(path.as_deref(), cx));
+        let shown = self.folders_shown();
+        let path = self
+            .active_document()
+            .map(|document| document.read(cx).path().to_path_buf());
+        folders.update(cx, |folders, cx| {
+            folders.set_current(path.as_deref(), cx);
+            if folders.is_shown() != shown {
+                folders.set_shown(shown, cx);
+            }
+        });
     }
 
     fn on_pane_event(
@@ -101,8 +110,8 @@ impl Workspace {
         match event {
             PaneEvent::Open(path) => {
                 // Selecting it would do nothing if it is selected.
-                let is_selected = (self.tabs.active_item())
-                    .is_some_and(|tab| tab.document.read(cx).path() == path);
+                let is_selected = (self.active_document())
+                    .is_some_and(|document| document.read(cx).path() == path);
                 if is_selected {
                     self.focus_document(window, cx);
                 } else if self.accepts_files() {
@@ -123,8 +132,8 @@ impl Workspace {
 
     /// Give the keyboard to the document, or to the view that stands for one.
     fn focus_document(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.tabs.active_item() {
-            Some(tab) => (tab.document).update(cx, |document, cx| document.focus(window, cx)),
+        match self.active_document() {
+            Some(document) => document.update(cx, |document, cx| document.focus(window, cx)),
             None => self.focus_handle.focus(window, cx),
         }
     }
@@ -133,11 +142,10 @@ impl Workspace {
     pub(super) fn pane(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let window_width = window.viewport_size().width;
         let width = self.pane.width_in(window_width);
-        if let Some(tab) = self.tabs.active_item() {
-            tab.document
-                .update(cx, |document, _| document.set_width(window_width - width));
+        if let Some(document) = self.active_document() {
+            document.update(cx, |document, _| document.set_width(window_width - width));
         }
-        let (folders, _) = self.pane.folders.as_ref().filter(|_| self.pane.shown)?;
+        let (folders, _) = (self.pane.folders.as_ref()).filter(|_| self.folders_shown())?;
         let edge = resize_handle("pane-edge", Axis::Horizontal)
             .inside(HandleEdge::Trailing)
             .on_drag(PaneEdge, |edge: &PaneEdge, _, _, cx| {

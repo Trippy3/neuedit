@@ -9,6 +9,7 @@ actions!(
     neuedit,
     [
         OpenFiles,
+        OpenSettings,
         ToggleFolders,
         ToggleMode,
         ToggleTheme,
@@ -28,6 +29,7 @@ actions!(
 
 pub fn action_for(shortcut: Shortcut) -> Box<dyn Action> {
     match shortcut {
+        Shortcut::Settings => Box::new(OpenSettings),
         Shortcut::OpenFiles => Box::new(OpenFiles),
         Shortcut::ToggleFolders => Box::new(ToggleFolders),
         Shortcut::ToggleMode => Box::new(ToggleMode),

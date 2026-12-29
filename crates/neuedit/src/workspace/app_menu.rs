@@ -141,13 +141,9 @@ impl Workspace {
             return;
         }
         let from = from.unwrap_or_else(|| self.focus_handle.clone());
-        let page = self
-            .tabs
-            .active_item()
-            .map(|tab| tab.document.clone())
-            .filter(|document| {
-                document.read(cx).shows_page() && document.focus_handle(cx).contains(&from, window)
-            });
+        let page = self.active_document().cloned().filter(|document| {
+            document.read(cx).shows_page() && document.focus_handle(cx).contains(&from, window)
+        });
         let now = Now {
             state: self.menu_state(cx),
             switches_mode: self.switches_mode(cx),
@@ -175,7 +171,7 @@ impl Workspace {
         };
         self.page_makes_room(false, cx);
         // What was chosen may have asked something, or shown another file.
-        let selected = self.tabs.active_item().map(|tab| &tab.document);
+        let selected = self.active_document();
         if let Some(page) = open.page.filter(|page| selected == Some(page))
             && !window.has_active_prompt()
         {

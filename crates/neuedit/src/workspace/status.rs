@@ -8,9 +8,8 @@ use super::Workspace;
 impl Workspace {
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let line = self
-            .tabs
-            .active_item()
-            .map(|tab| tab.document.read(cx).status_line(cx));
+            .active_document()
+            .map(|document| document.read(cx).status_line(cx));
         let (path, items) = match line {
             Some(line) => (line.path, line.items),
             None => (String::new(), Vec::new()),

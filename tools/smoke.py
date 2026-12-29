@@ -1744,13 +1744,93 @@ def many_pictures_in_markdown(d, work):
     return results
 
 
+def settings_tab(d, work):
+    """Trial: a tab that is not a document (Ctrl+,)."""
+    results = []
+    settings, title = "設定 — Neu Edit", lambda name: f"{name} — Neu Edit"
+    a, page = work / "s.env", work / "s.html"
+    a.write_bytes(b"A=1\n")
+    page.write_text(COLOR_PAGE)
+    comma = lambda app: app.keys("Control_L", "comma")
+
+    app = App(d, a)
+    comma(app)
+    shown = wait_for(lambda: app.title_has(settings))
+    app.keys("Control_L", "Tab")
+    back = wait_for(lambda: app.title_has(title("s.env")))
+    comma(app)
+    again = wait_for(lambda: app.title_has(settings))
+    app.keys("Control_L", "w")
+    results.append(check("Ctrl+, opens one tab, Ctrl+Tab goes to and fro, Ctrl+W closes it",
+                         shown and back and again and wait_for(lambda: app.title_has(title("s.env"))), f"{window_titles()}"))
+    app.keys("Control_L", "w")
+    results.append(check("there was only one", app.wait(5) == 0))
+    app.stop()
+
+    app = App(d, a)
+    comma(app)
+    app.keys("z")
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "s")
+    app.keys("Control_L", "b")
+    app.keys("Control_L", "Shift_L", "n")
+    app.keys("Control_L", "Tab")
+    results.append(check("typing, Ctrl+E, S, B and Shift+N do nothing there",
+                         a.read_bytes() == b"A=1\n" and wait_for(lambda: app.title_has(title("s.env")))
+                         and not app.title_has("•") and len(window_titles()) == len(set(window_titles())), f"{window_titles()}"))
+    plain = app.pixel(200, 600)
+    app.keys("Control_L", "b")
+    beside = wait_for(lambda: app.pixel(200, 600) != plain)
+    comma(app)
+    gone = wait_for(lambda: app.pixel(200, 600) == plain)
+    app.keys("Control_L", "Tab")
+    results.append(check("the folder pane is hidden there and back afterwards",
+                         beside and gone and wait_for(lambda: app.pixel(200, 600) != plain)))
+    app.keys("x")
+    comma(app)
+    app.request_close()
+    results.append(check("closing the window asks about the document behind it",
+                         app.wait(1.5) is None and app.title_has("• s.env")))
+    app.stop()
+
+    app = App(d, page)
+    red = wait_for(lambda: app.pixel(550, 500) == 0xff0000)
+    app.click(550, 500)
+    comma(app)
+    hidden = wait_for(lambda: app.title_has(settings)) and wait_for(lambda: app.pixel(550, 500) not in (None, 0xff0000))
+    app.keys("Control_L", "Tab")
+    results.append(check("from an HTML page with the keyboard, which is hidden and comes back",
+                         red and hidden and wait_for(lambda: app.pixel(550, 500) == 0xff0000), f"{red} {hidden}"))
+    comma(app)
+    app.request_close()
+    code = app.wait(5)
+    err = app.stop()
+    results.append(check("a window with a page and the settings closes cleanly", code == 0, f"{code}: {err[-300:]}"))
+
+    config_home = work / "windows-config"
+    (config_home / "neuedit").mkdir(parents=True)
+    (config_home / "neuedit" / "config.toml").write_text('window = "windows"\n')
+    app = blank_window(d, {"XDG_CONFIG_HOME": str(config_home)})
+    comma(app)
+    opened = wait_for(lambda: find_window(settings) is not None)
+    app.keys("Control_L", "w")
+    results.append(check("closed again, a window without a file is one again",
+                         opened and wait_for(lambda: find_window(BLANK) is not None) and app.wait(0.5) is None))
+    comma(app)
+    run_ne(a)
+    results.append(check("a file comes into a window with nothing but settings",
+                         wait_for(lambda: find_window(title("s.env")) == app.win), f"{window_titles()}"))
+    app.stop()
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
         code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown,
-        closing_long_texts)}
+        closing_long_texts, settings_tab)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return

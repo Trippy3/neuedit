@@ -77,9 +77,8 @@ impl Workspace {
             cx.theme().mode.is_dark()
         };
         let switching = self
-            .tabs
-            .active_item()
-            .map(|tab| tab.document.clone())
+            .active_document()
+            .cloned()
             .filter(|document| document.read(cx).switches_mode());
         h_flex()
             .h_full()

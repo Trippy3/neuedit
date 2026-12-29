@@ -143,9 +143,7 @@ fn next(dropped: &Dropped, cx: &mut App) -> Next {
 impl Workspace {
     /// The documents with unsaved edits that the user has not agreed to drop.
     fn unsettled(&self, dropped: &Dropped, cx: &App) -> Vec<Entity<DocumentView>> {
-        self.tabs
-            .iter()
-            .map(|tab| &tab.document)
+        self.documents()
             .filter(|document| document.read(cx).is_dirty() && !dropped.has(document, cx))
             .cloned()
             .collect()
