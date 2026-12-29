@@ -118,7 +118,7 @@ pub struct Workspace {
     prompts: usize,
     /// The document whose tab is being dragged (`detach`). Cleared by any release inside
     /// the window, so it never outlives its drag.
-    dragging: Option<Entity<DocumentView>>,
+    dragging: Option<DraggedTab>,
     /// The document shown last, which is shown again when the settings are closed. Not where
     /// its tab is: that may change meanwhile.
     last_document: Option<EntityId>,

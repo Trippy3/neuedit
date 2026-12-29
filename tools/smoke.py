@@ -3407,6 +3407,19 @@ def detaching_tabs(d, work):
                          f"dropped at {(to_x, to_y)}, window at {placed}, from {(x, y)} {(width, height)}"))
     app.stop()
 
+    # The settings stay in their window, and a notice says so.
+    app = App(d, a, title="a.env — Neu Edit")
+    app.keys("Control_L", "comma")
+    opened = wait_for(lambda: app.title_has("設定 — Neu Edit"))
+    x, y = app.origin()
+    middle = app.size()[0] // 2
+    before = app.pixel(middle, 50)
+    app.drag(app.last_tab_close_button()[0] - 40, 17, to_x, to_y)
+    told = wait_for(lambda: OTHER(app.pixel(middle, 50), before))
+    results.append(check("the settings dragged out of the window stay, and a notice says so",
+                         opened and told and app.title_has("設定 — Neu Edit"), f"{opened} {told}"))
+    app.stop()
+
     # 60. Dragging a tab onto another tab puts it there; the selection stays on its tab.
     app = App(d, a, b, title="b.env — Neu Edit")
     selected_color = app.pixel(app.last_tab_close_button()[0] - 40, 8)

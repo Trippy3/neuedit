@@ -47,6 +47,7 @@ const PAGE_SCROLL_WAIT: Duration = Duration::from_millis(300);
 const KEYBOARD_WAITS: (usize, Duration) = (10, Duration::from_millis(100));
 
 const ONLY_TAB: &str = "タブが 1 つだけなので、新しいウィンドウには移しません";
+const SETTINGS_STAY: &str = "設定は新しいウィンドウに移せません";
 const COMPOSING: &str = "変換中の文字を確定してから、もう一度タブを移してください";
 const NOT_MOVED: &str = "タブを新しいウィンドウに移せませんでした。もう一度試してください";
 
@@ -103,7 +104,7 @@ impl Workspace {
     /// Note that `dragged` started, to know it when the button is released outside the
     /// window.
     pub(super) fn start_tab_drag(&mut self, dragged: &DraggedTab) {
-        self.dragging = dragged.document.clone();
+        self.dragging = Some(dragged.clone());
     }
 
     /// A tab dropped on the tab at `index` takes its place. (A tab of another window is
@@ -116,19 +117,22 @@ impl Workspace {
     }
 
     /// The left button released outside the window: a tab of this window being dragged
-    /// moves into a window of its own there.
+    /// moves into a window of its own there. The settings stay, and a notice says so.
     pub(super) fn on_mouse_up_outside(
         &mut self,
         event: &MouseUpEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(document) = self.dragging.take() else {
+        let Some(dragged) = self.dragging.take() else {
             return;
         };
         if !cx.has_active_drag() {
             return;
         }
+        let Some(document) = dragged.document else {
+            return self.notify_user(SETTINGS_STAY, cx);
+        };
         let origin = window.bounds().origin + event.position - GRAB;
         self.detach(document, origin, window, cx);
     }
