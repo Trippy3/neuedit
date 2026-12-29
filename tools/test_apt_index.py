@@ -95,23 +95,19 @@ class Readme(unittest.TestCase):
     """What users are told, in both languages."""
 
     def test_the_commands_are_the_same(self):
-        for what in ("--show-keys", "tee /etc/apt", "apt install neuedit", "rm /etc/apt"):
+        for what in ("apt install neuedit", "rm /etc/apt"):
             self.assertEqual(try_apt.commands_of(what), try_apt.commands_of(what, "README.ja.md"))
 
     def test_what_is_added_is_what_is_removed(self):
-        added = try_apt.commands_of("--show-keys") + try_apt.commands_of("tee /etc/apt")
-        files = [sorted(set(re.findall(r"/etc/apt/\S+/\S*neuedit\S*", commands)))
-                 for commands in (added, try_apt.commands_of("rm /etc/apt"))]
+        files = [sorted(set(re.findall(r"/etc/apt/[a-z./]*neuedit[a-z.]*", commands)))
+                 for commands in (try_apt.commands_of("apt install neuedit"), try_apt.commands_of("rm /etc/apt"))]
         self.assertEqual(files[0], files[1])
-        self.assertEqual(len(files[0]), 3)
+        self.assertEqual(len(files[0]), 2)
 
-    @unittest.skipUnless(apt_index.KEY.is_file(), "there is no key yet")
-    def test_the_key_is_the_one_that_is_told(self):
-        shown = apt_index.fingerprint(apt_index.KEY)
-        for readme in ("README.md", "README.ja.md"):
-            with self.subTest(readme):
-                text = (apt_index.KEY.parents[2] / readme).read_text(encoding="utf-8")
-                self.assertEqual((text.count(shown), text.count("FINGERPRINT")), (2, 0))  # Told, and compared.
+    def test_the_key_they_fetch_is_the_one_here(self):
+        path = apt_index.KEY.relative_to(apt_index.KEY.parents[2])
+        self.assertTrue(apt_index.KEY.is_file())
+        self.assertIn(f"{try_apt.GITHUB}/raw/main/{path}\n", try_apt.commands_of("apt install neuedit"))
 
 
 if __name__ == "__main__":

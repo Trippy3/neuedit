@@ -45,57 +45,20 @@ For Ubuntu 22.04 and 24.04 on amd64.
 
 #### With apt
 
-Add the repository once. First the key that Neu Edit's packages are signed with. It is put in place only if its fingerprint is `A5BAD9F911A44D32EE5D84C693BD8E68CB17D71F`:
-
 ```bash
-key=$(mktemp) &&
-  wget -nv -O "$key" https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg &&
-  [ "$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10 }')" = A5BAD9F911A44D32EE5D84C693BD8E68CB17D71F ] &&
-  sudo install -m 644 "$key" /etc/apt/keyrings/neuedit-archive-keyring.gpg &&
-  echo "The key is added" || echo "The key is NOT added" >&2
+sudo wget -qO /etc/apt/keyrings/neuedit.gpg https://github.com/Trippy3/neuedit/raw/main/packaging/linux/neuedit-archive-keyring.gpg
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/neuedit.gpg] https://github.com/Trippy3/neuedit/releases latest/download/" | sudo tee /etc/apt/sources.list.d/neuedit.list
+sudo apt update && sudo apt install neuedit
 ```
 
-Then the address, and a rule that keeps apt from taking anything but `neuedit` from there by accident. As with every repository, you trust whoever holds the key.
+New versions come with your usual `sudo apt update` and `sudo apt upgrade`. If you have
+installed a `.deb` before, this updates it.
 
-```bash
-sudo tee /etc/apt/sources.list.d/neuedit.sources << 'END'
-Types: deb
-URIs: https://github.com/Trippy3/neuedit/releases/
-Suites: latest/download/
-Architectures: amd64
-Signed-By: /etc/apt/keyrings/neuedit-archive-keyring.gpg
-END
-
-sudo tee /etc/apt/preferences.d/neuedit << 'END'
-Package: *
-Pin: release o=Neu Edit
-Pin-Priority: -1
-
-Package: neuedit
-Pin: release o=Neu Edit
-Pin-Priority: 500
-END
-```
-
-Then install it. If you have installed a `.deb` before, this updates it.
-
-```bash
-sudo apt update
-sudo apt install neuedit
-```
-
-New versions come with your usual `sudo apt update` and `sudo apt upgrade`. To remove Neu Edit:
+To remove Neu Edit and the repository:
 
 ```bash
 sudo apt remove neuedit
-```
-
-To remove the repository, too:
-
-```bash
-sudo rm /etc/apt/sources.list.d/neuedit.sources \
-  /etc/apt/preferences.d/neuedit \
-  /etc/apt/keyrings/neuedit-archive-keyring.gpg
+sudo rm /etc/apt/sources.list.d/neuedit.list /etc/apt/keyrings/neuedit.gpg
 ```
 
 #### From a file

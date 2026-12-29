@@ -23,7 +23,6 @@ import apt_index  # noqa: E402
 
 LATEST = "/releases/latest/download/"
 GITHUB = "https://github.com/Trippy3/neuedit"
-TOLD_KEY = re.compile(r"= (FINGERPRINT|[0-9A-F]{40}) \]")  # Where the README compares it.
 # Runs in the container. What is newest is what /try/latest says, for the server too.
 STEPS = r"""
 set -u
@@ -33,18 +32,15 @@ has() { dpkg-query -W -f '${Version}' "$1" 2>/dev/null; }
 newest() { echo "$1" > /try/latest; }
 # Fails for a warning, too: apt goes on with the old index then.
 update() { apt-get update -o APT::Update::Error-Mode=any > /tmp/said 2>&1; }
-{ apt-get update && apt-get install -y --no-install-recommends gpg; } > /tmp/said 2>&1 || { cat /tmp/said; exit 1; }
 rm -rf /etc/apt/sources.list /etc/apt/sources.list.d/*
 # The images have neither of the two. The key is the one that the trial has made.
 sudo() { "$@"; }
-wget() { [ "$2" = -O ] && [ "${4##*/}" = neuedit-archive-keyring.gpg ] && cp "/try/$served" "$3"; }
-key_there() { cmp -s /try/one.gpg /etc/apt/keyrings/neuedit-archive-keyring.gpg && echo yes; }
-served=one.gpg; . /try/key > /dev/null; is "the key is added" "$(key_there)" yes
-for served in two.gpg none.gpg; do . /try/key > /dev/null 2>&1; done
-is "another key, or none, does not take its place" "$(key_there)" yes
-. /try/add > /dev/null; is "the repository is added" $? 0
+wget() { [ "$1" = -qO ] && [ "${3##*/}" = neuedit-archive-keyring.gpg ] && cp "/try/$served" "$2"; }
+served=two.gpg; . /try/add > /dev/null
+newest v0.3.0; update; is "with another key, nothing is taken" "$([ $? != 0 ] && echo yes)" yes
+served=one.gpg; . /try/add > /dev/null; is "the repository is added" $? 0
 
-newest v0.3.0; update; is "the index is taken" $? 0
+update; is "the index is taken" $? 0
 is "without a warning" "$(grep -cE '^(W|E|Warning|Error):' /tmp/said)" 0
 [ "$wrong" = 0 ] || cat /tmp/said
 apt-get install -y neuedit > /tmp/said 2>&1; is "it is installed" "$(has neuedit)" 0.3.0-1
@@ -59,12 +55,9 @@ is "for its name" "$(grep -c "changed its 'Origin' value" /tmp/said)" 1
 apt-get install -y sudo-extra > /tmp/said 2>&1; is "and gives nothing else" "$(has sudo-extra)" ""
 newest none; update; is "a version without an index is told" "$([ $? != 0 ] && echo yes)" yes
 is "and what is installed stays" "$(has neuedit)" 0.3.2-1
-newest more; update; is "an index with more in it" $? 0
-apt-get install -y sudo-extra > /tmp/said 2>&1; is "gives nothing but Neu Edit" "$(has sudo-extra)" ""
 newest v0.3.1; update; apt-get upgrade -y > /tmp/said 2>&1; is "an older index takes nothing back" "$(has neuedit)" 0.3.2-1
-apt-get remove -y neuedit > /tmp/said 2>&1
-is "it is removed" "$(has neuedit)" ""
-. /try/drop; is "the repository is removed" "$(find /etc/apt -name '*neuedit*')" ""
+. /try/drop > /tmp/said 2>&1; is "it is removed" "$(has neuedit)" ""
+is "the repository is removed" "$(find /etc/apt -name '*neuedit*')" ""
 exit $wrong
 """
 
@@ -173,9 +166,11 @@ def main(images):
             port = serve(folder, shared)
             (shared / "latest").write_text("v0.3.0\n")
             (shared / "latest").chmod(0o666)
-            for name, what in (("key", "--show-keys"), ("add", "tee /etc/apt"), ("drop", "rm /etc/apt")):
-                commands = commands_of(what).replace(f"{GITHUB}/releases/", f"http://127.0.0.1:{port}/releases/")
-                (shared / name).write_text(TOLD_KEY.sub(f"= {apt_index.fingerprint(folder / 'one.gpg')} ]", commands))
+            for name, what in (("add", "apt install neuedit"), ("drop", "rm /etc/apt")):
+                commands = commands_of(what).replace(f"{GITHUB}/releases ", f"http://127.0.0.1:{port}/releases ")
+                # The trial installs step by step itself; removing must not ask.
+                commands = commands.replace("sudo apt update && sudo apt install neuedit\n", "").replace("apt remove", "apt-get remove -y")
+                (shared / name).write_text(commands)
             for name in ("one.gpg", "two.gpg"):
                 (shared / name).write_bytes((folder / name).read_bytes())
             print(f"== {image}", flush=True)
