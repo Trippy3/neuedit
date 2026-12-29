@@ -5,7 +5,10 @@ use std::borrow::Cow;
 use gpui_kit::{AssetSource, Result, SharedString};
 
 // Only these are embedded, not the whole catalog.
-gpui_kit::assets::icon_assets!(ExtraIcons, [CodeXml, LocateFixed, PanelLeft]);
+gpui_kit::assets::icon_assets!(
+    ExtraIcons,
+    [CodeXml, LocateFixed, Maximize, PanelLeft, ZoomIn, ZoomOut]
+);
 
 /// The logo for a light and a dark background, and the size it is drawn at.
 pub const LOGO_LIGHT: &str = "brand/logo-light.svg";

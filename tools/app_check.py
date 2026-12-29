@@ -22,10 +22,12 @@ import os
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 PATIENCE = 60
@@ -64,6 +66,7 @@ VIEWING = [
     "it says how to go back from the source",
     "it says how to hide the sidebar",
     "dark colors have a check mark",
+    "a picture can be zoomed, and has no source",
     "a file with a source only has nothing to switch to",
     "back at the first tab, it says what that one shows",
     "another window has its own",
@@ -71,6 +74,13 @@ VIEWING = [
     "with a blank window, there is nothing to switch",
     "without a window, only the check mark is left",
     "the windows are listed after all that",
+]
+# The names in the menu for the view, between two lines.
+ZOOMING = ["拡大", "縮小", "実際のサイズ", "ウインドウに合わせる"]
+DRAWINGS = [
+    "an SVG is shown",
+    "what an SVG runs and names does nothing",
+    "its source shows before it is saved, and the file is left alone",
 ]
 QUITTING = [
     "with two windows, cancelling at the last keeps both",
@@ -97,7 +107,7 @@ JAPANESE = [
     "the close button asks about text being composed, and saves it once",
     "saving from the menu keeps text being composed out of an edited file",
 ]
-PLANNED = JAPANESE if "--japanese" in sys.argv else STARTING + REFUSING + MENUS + VIEWING + QUITTING + STAYING
+PLANNED = JAPANESE if "--japanese" in sys.argv else STARTING + REFUSING + MENUS + VIEWING + DRAWINGS + QUITTING + STAYING
 # What macOS answers to a process without the permission: for keys, for looking into another
 # app, and for telling System Events anything.
 REFUSED = ("not allowed assistive access", "(1002)", "(-25211)", "(-1743)")
@@ -121,6 +131,14 @@ def wait_for(condition, seconds: float = 15) -> bool:
             return True
         time.sleep(0.2)
     return bool(condition())
+
+
+def png(width: int, height: int) -> bytes:
+    """A picture in stripes."""
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + (b"\x20\x80\xc0" if y // 40 % 2 else b"\xf0\xc0\x40") * width for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 def footprint(pid: int) -> int:
@@ -318,13 +336,15 @@ class Check:
         """What the menu for the view says, what of it can be used, and whether dark colors
         have a check mark. Read without opening it, so it has to be right at any time."""
         items = 'of menu items of menu 1 of menu bar item "表示" of menu bar 1'
-        names = (self.tell(f"get name {items}") or "").split(", ")[:4]
-        enabled = (self.tell(f"get enabled {items}") or "").split(", ")[:4]
-        dark = (self.tell(f'get value of attribute "AXMenuItemMarkChar" {items}') or "").split(", ")[3:4]
+        # What macOS adds of its own comes after these.
+        names = (self.tell(f"get name {items}") or "").split(", ")[:len(ZOOMING) + 5]
+        enabled = (self.tell(f"get enabled {items}") or "").split(", ")
+        marks = (self.tell(f'get value of attribute "AXMenuItemMarkChar" {items}') or "").split(", ")
+        dark = [mark for name, mark in zip(names, marks) if name == "ダークモード"]
         return names, [name for name, can in zip(names, enabled) if can == "true"], dark == ["✓"]
 
     def shows(self, name: str, mode: str, sidebar: str, dark: bool, can: tuple[str, ...]) -> None:
-        wanted = [mode, sidebar, "missing value", "ダークモード"], list(can), dark
+        wanted = [mode, sidebar, "missing value", *ZOOMING, "missing value", "ダークモード"], list(can), dark
         self.told(name, wait_for(lambda: self.view() == wanted, 5), self.view())
 
     def viewing(self) -> None:
@@ -346,6 +366,14 @@ class Check:
         self.tell('click menu bar item "表示" of menu bar 1')
         self.picture("view-menu")
         self.tell(CANCEL)
+
+        shown = self.folder / "g.png"
+        shown.write_bytes(png(1200, 800))
+        self.open(shown)
+        self.shows("a picture can be zoomed, and has no source", source, hide, True, (hide, *ZOOMING, colors))
+        self.tell('click menu item "拡大" of menu 1 of menu bar item "表示" of menu bar 1')
+        self.picture("zoomed")
+        self.tell('keystroke "w" using command down')
 
         self.open(self.file("f.toml", "a = 1\n"))
         self.shows("a file with a source only has nothing to switch to", source, hide, True, (hide, colors))
@@ -371,6 +399,63 @@ class Check:
         self.comes_forward()
         self.shows("with a blank window, there is nothing to switch", source, show, True, (show, colors))
         self.quit()
+
+    def shows_color(self, wanted: str) -> bool:
+        """Whether the middle of the window is mostly red, green or blue. The display's own
+        colors differ a little from those that were asked for."""
+        place = [self.tell(f"get {what} of window 1") or "" for what in ("position", "size")]
+        shot, plain = self.folder / "middle.png", self.folder / "middle.bmp"
+        if not all(place) or run("screencapture", "-x", "-R", ",".join(place).replace(" ", ""), shot).returncode:
+            return False
+        run("sips", "-s", "format", "bmp", shot, "--out", plain)
+        data = plain.read_bytes()
+        start, (width, height), bits = *struct.unpack_from("<I", data, 10), struct.unpack_from("<ii", data, 18), data[28]
+        line = (width * bits // 8 + 3) // 4 * 4
+        at = start + abs(height) // 2 * line + width // 2 * (bits // 8)
+        found = dict(zip(("blue", "green", "red"), data[at:at + 3]))
+        return all(found[wanted] > found[other] + 60 for other in found if other != wanted)
+
+    def drawings(self) -> None:
+        """SVGs, which WebKit draws: they run and load nothing."""
+        drawn = lambda color, more="": ('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400">'
+                                        f'<rect width="600" height="400" fill="{color}"/>{more}</svg>\n')
+        shows = lambda color: wait_for(lambda: self.shows_color(color))
+        red = self.file("red.svg", drawn("#ff0000"))
+        self.file("red.css", "rect { fill: #ff0000 !important }")
+        self.open(red)
+        self.comes_forward()
+        self.needs_titles()
+        self.told("an SVG is shown", shows("red"))
+
+        turns = "document.querySelector('rect').setAttribute('fill', '#ff0000')"
+        whole = 'width="600" height="400"'
+        tries = "".join((
+            f"<script>{turns}</script>",
+            f'<image href="data:," onerror="{turns}"/>',
+            *(f'<image href="{name}" {whole}/>' for name in ("red.svg", f"file://{red}", "neuedit://localhost/red.svg")),
+            '<style>@import url("red.css");</style>',
+            f'<foreignObject {whole}><iframe xmlns="http://www.w3.org/1999/xhtml" src="red.svg" {whole}/></foreignObject>',
+        ))
+        self.open(self.file("tries.svg", drawn("#00ff00", tries)))
+        green = shows("green")
+        time.sleep(2)
+        self.told("what an SVG runs and names does nothing", green and self.shows_color("green"))
+
+        # The second rule is for no element there is, until its first letter is deleted.
+        text = drawn("none", "<style>rect { fill: #ff0000 }\nx rect { fill: #0000ff }</style>")
+        path = self.file("edited.svg", text)
+        self.open(path)
+        first = shows("red")
+        self.tell('keystroke "e" using command down')
+        time.sleep(1)
+        # To the empty last line, however the first one is wrapped; up to that letter; delete.
+        for key in (*["key code 125"] * 8, "key code 126", "key code 117"):
+            self.tell(key)
+            time.sleep(0.2)
+        self.tell('keystroke "e" using command down')
+        self.told("its source shows before it is saved, and the file is left alone",
+                  first and shows("blue") and path.read_text() == text, first)
+        self.picture("svg")
 
     def quitting(self) -> None:
         """Asked by the Dock, with unsaved edits in two windows."""
@@ -590,13 +675,13 @@ class Check:
     def all(self) -> bool:
         """Try everything. Returns whether nothing went wrong on the way."""
         fine = True
-        groups = (self.starting, self.refusing, self.menus, self.viewing, self.quitting, self.staying)
+        groups = (self.starting, self.refusing, self.menus, self.viewing, self.drawings, self.quitting, self.staying)
         for group in (self.japanese,) if PLANNED is JAPANESE else groups:
             try:
                 group()
             except NotAllowed as error:
                 print(f"      not allowed: {error}", flush=True)
-            except (RuntimeError, OSError, ValueError, IndexError, subprocess.TimeoutExpired) as error:
+            except (RuntimeError, OSError, ValueError, IndexError, struct.error, subprocess.TimeoutExpired) as error:
                 print(f"FAIL  {group.__name__} did not get to its end  ({error!r})", flush=True)
                 fine = False
             self.kill()

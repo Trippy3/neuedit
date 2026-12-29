@@ -5,6 +5,25 @@ use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::document::{Format, LineEnding};
+use crate::picture::{Refusal, Size};
+
+/// What is told of the pictures in a document that are not shown as their files are now.
+/// Each has its file's name, the reason, and whether the picture from before is shown. The
+/// first tells for all: those not shown at all come first.
+pub fn pictures_label(refused: &[(String, &Refusal, bool)]) -> Option<String> {
+    let first = refused.iter().find(|(_, _, stays_old)| !stays_old);
+    let (name, refusal, stays_old) = first.or(refused.first())?;
+    let told = if *stays_old {
+        "変更後の画像を読めないため、前の内容を表示中"
+    } else {
+        refusal.told()
+    };
+    let more = match refused.len() - 1 {
+        0 => String::new(),
+        more => format!("、ほか {more} 件"),
+    };
+    Some(format!("{told}（{name}{more}）"))
+}
 
 /// How much text a document holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +149,34 @@ pub fn format_label(format: Format) -> String {
     format!("{encoding}・{line_breaks}")
 }
 
+/// Pixels across and down, as `1920 × 1080`.
+pub fn size_label(size: Size) -> String {
+    format!("{} × {}", size.width, size.height)
+}
+
+/// How large a picture is shown, against its own size.
+pub fn zoom_label(zoom: f64) -> String {
+    let percent = zoom * 100.0;
+    if percent < 10.0 {
+        format!("{percent:.1}%")
+    } else {
+        format!("{percent:.0}%")
+    }
+}
+
+/// How long a file is.
+pub fn bytes_label(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    let bytes_in = |unit: f64| bytes as f64 / unit;
+    if bytes < 1024 {
+        format!("{bytes} バイト")
+    } else if bytes_in(KB) < 999.5 {
+        format!("{:.0} KB", bytes_in(KB))
+    } else {
+        format!("{:.1} MB", bytes_in(KB * KB))
+    }
+}
+
 /// "12 行、5 列", from a line and column counted from 1.
 pub fn position_label(line: usize, column: usize) -> String {
     format!("{line} 行、{column} 列")
@@ -148,7 +195,27 @@ pub fn path_label(path: &Path, home: Option<&Path>) -> String {
 mod tests {
     use super::*;
     use crate::document::{Format, LineEnding};
+    use crate::picture::Size;
     use std::path::Path;
+
+    #[test]
+    fn pictures_that_are_not_shown_are_told_with_the_reason() {
+        let (large, broken) = (
+            Refusal::TooLarge(String::new()),
+            Refusal::Broken(String::new()),
+        );
+        let old = ("old.png".to_string(), &broken, true);
+        let new = ("a.png".to_string(), &large, false);
+        assert_eq!(pictures_label(&[]), None);
+        assert_eq!(
+            pictures_label(std::slice::from_ref(&old)).unwrap(),
+            "変更後の画像を読めないため、前の内容を表示中（old.png）"
+        );
+        assert_eq!(
+            pictures_label(&[old, new]).unwrap(),
+            "画像が大きすぎます（a.png、ほか 1 件）"
+        );
+    }
 
     #[test]
     fn counts_characters_without_line_breaks_and_lines() {
@@ -306,6 +373,31 @@ mod tests {
     #[test]
     fn the_cursor_reads_as_line_and_column() {
         assert_eq!(position_label(12, 5), "12 行、5 列");
+    }
+
+    #[test]
+    fn a_picture_reads_as_its_size_zoom_and_length() {
+        let size = Size {
+            width: 1920,
+            height: 1080,
+        };
+        assert_eq!(size_label(size), "1920 × 1080");
+        for (zoom, label) in [
+            (1.0, "100%"),
+            (0.625, "62%"),
+            (0.04, "4.0%"),
+            (32.0, "3200%"),
+        ] {
+            assert_eq!(zoom_label(zoom), label);
+        }
+        for (bytes, label) in [
+            (900, "900 バイト"),
+            (850 * 1024, "850 KB"),
+            (1023 * 1024, "1.0 MB"),
+            (1_258_291, "1.2 MB"),
+        ] {
+            assert_eq!(bytes_label(bytes), label);
+        }
     }
 
     #[test]

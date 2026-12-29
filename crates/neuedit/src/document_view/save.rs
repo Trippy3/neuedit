@@ -4,6 +4,7 @@
 use gpui_kit::*;
 use ne_core::disk::{self, Expected, SaveError, Stamp};
 use ne_core::document;
+use ne_core::kind::FileKind;
 
 use super::{DiskStatus, DocumentView, file_name, may_hold};
 use crate::actions::Save;
@@ -14,6 +15,10 @@ impl DocumentView {
         // event: it would stay in the file, with nothing left to save. Elsewhere than on macOS,
         // where the menu saves, the input method has the key.
         if cfg!(target_os = "macos") && self.is_composing(cx) {
+            return;
+        }
+        // There is nothing in a picture to save, not even to make a deleted one again.
+        if self.kind == FileKind::Picture {
             return;
         }
         // An unedited file another program deleted is saved too: that makes it again.
@@ -113,7 +118,10 @@ impl DocumentView {
         let kind = self.kind;
         opened.stamp = disk::save_if(&self.path, &bytes, expected, |file| may_hold(kind, file))?;
         opened.text = text;
-        if let Some(page) = &self.page {
+        if self.kind == FileKind::Svg {
+            let text = opened.text.clone();
+            self.draw_svg_of(&text);
+        } else if let Some(page) = &self.page {
             page.set(bytes);
         }
         self.refresh_counts(cx);

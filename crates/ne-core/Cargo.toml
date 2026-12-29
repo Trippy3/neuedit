@@ -7,6 +7,13 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+# Already built for GPUI, which draws with the same version.
+image = { version = "0.25", default-features = false, features = [
+    "gif",
+    "jpeg",
+    "png",
+    "webp",
+] }
 serde.workspace = true
 toml.workspace = true
 # Already built for GPUI; splits text into what shows as one character.

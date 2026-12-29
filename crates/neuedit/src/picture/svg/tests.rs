@@ -121,7 +121,7 @@ fn a_packed_svg_is_unpacked_only_so_far() {
     let text = svg("<rect width='9' height='9'/>");
     assert_eq!(check(&pack(text.as_bytes())).unwrap().text, text);
     assert!(check(&pack(&pack(text.as_bytes()))).is_err());
-    let bomb = pack(&vec![b' '; MOST_FILE_BYTES as usize + 1]);
+    let bomb = pack(&vec![b' '; MOST_BYTES as usize + 1]);
     assert!(bomb.len() < 1_000_000);
     assert!(check(&bomb).unwrap_err().to_string().contains("too large"));
 }

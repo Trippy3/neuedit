@@ -40,6 +40,14 @@ const RETRY: Duration = Duration::from_secs(1);
 /// Tells a document to check its file.
 pub type Ping = mpsc::UnboundedSender<()>;
 
+/// Waits for a ping. Those that came meanwhile are answered by the same check. `false`:
+/// none will come.
+pub async fn next_ping(pings: &mut mpsc::UnboundedReceiver<()>) -> bool {
+    let came = pings.next().await.is_some();
+    while pings.try_recv().is_ok() {}
+    came
+}
+
 /// One document's watch, to change or end it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WatchId(u64);

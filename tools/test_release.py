@@ -110,7 +110,12 @@ class Notes(unittest.TestCase):
     def test_a_candidate_has_what_is_not_released(self):
         self.assertEqual(release.changes(CHANGELOG, "0.2.0-rc.1"), "- New.")
         self.assertTrue(release.notes(CHANGELOG, "0.2.0-rc.1").startswith("This is a candidate"))
-        self.assertTrue(release.notes(CHANGELOG, "0.1.0").startswith("- First."))
+
+    def test_a_release_folds_its_changes(self):
+        # What people read first is written by hand above them, and says the same in short.
+        folded = "<details>\n<summary>All changes</summary>\n\n- First.\n\n### Fixed\n\n- One.\n\n</details>\n\n## Install"
+        self.assertTrue(release.notes(CHANGELOG, "0.1.0").startswith(folded))
+        self.assertNotIn("<details>", release.notes(CHANGELOG, "0.2.0-rc.1"))
 
     def test_nothing_said_is_refused(self):
         for version in ["0.2.0", "0.0.9"]:

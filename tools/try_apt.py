@@ -3,12 +3,13 @@
 
     python3 -I tools/try_apt.py [IMAGE...]      ubuntu:22.04 and ubuntu:24.04 by default
 
-Packages with nothing in them, a key that is thrown away and a server on this computer alone.
+What the README says to do, with packages that have nothing in them, a key that is thrown away and a server on this computer alone.
 Nothing here is changed or installed. Needs docker, gpg and dpkg-dev.
 """
 
 import http.server
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,24 +19,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apt_index  # noqa: E402
-from test_apt_index import make_deb, make_key  # noqa: E402
 
 LATEST = "/releases/latest/download/"
-# As the README has them, except for the address.
-SOURCE = """Types: deb
-URIs: http://127.0.0.1:{port}/releases/
-Suites: latest/download/
-Architectures: amd64
-Signed-By: /usr/share/keyrings/neuedit-archive-keyring.gpg
-"""
-PINS = """Package: *
-Pin: release o=Neu Edit
-Pin-Priority: -1
-
-Package: neuedit
-Pin: release o=Neu Edit
-Pin-Priority: 500
-"""
+GITHUB = "https://github.com/Trippy3/neuedit"
 # Runs in the container. What is newest is what /try/latest says, for the server too.
 STEPS = r"""
 set -u
@@ -46,9 +32,10 @@ newest() { echo "$1" > /try/latest; }
 # Fails for a warning, too: apt goes on with the old index then.
 update() { apt-get update -o APT::Update::Error-Mode=any > /tmp/said 2>&1; }
 rm -rf /etc/apt/sources.list /etc/apt/sources.list.d/*
-cp /try/neuedit.sources /etc/apt/sources.list.d/
-cp /try/neuedit.pins /etc/apt/preferences.d/neuedit
-cp /try/one.gpg /usr/share/keyrings/neuedit-archive-keyring.gpg
+# The images have neither of the two. The key is the one that the trial has made.
+sudo() { "$@"; }
+wget() { [ "$1" = -O ] && [ "${3##*/}" = neuedit-archive-keyring.gpg ] && cp /try/one.gpg "$2"; }
+. /try/add > /dev/null; is "the repository is added" $? 0
 
 newest v0.3.0; update; is "the index is taken" $? 0
 [ "$wrong" = 0 ] || cat /tmp/said
@@ -65,10 +52,42 @@ newest more; update; is "an index with more in it" $? 0
 apt-get install -y sudo-extra > /tmp/said 2>&1; is "gives nothing but Neu Edit" "$(has sudo-extra)" ""
 newest v0.3.1; update; apt-get upgrade -y > /tmp/said 2>&1; is "an older index takes nothing back" "$(has neuedit)" 0.3.2-1
 apt-get remove -y neuedit > /tmp/said 2>&1
-rm /etc/apt/sources.list.d/neuedit.sources /etc/apt/preferences.d/neuedit /usr/share/keyrings/neuedit-archive-keyring.gpg
 is "it is removed" "$(has neuedit)" ""
+. /try/drop; is "the repository is removed" "$(find /etc/apt -name '*neuedit*')" ""
 exit $wrong
 """
+
+
+def gpg(home, *arguments):
+    return subprocess.run(["gpg", "--homedir", home, "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
+                           *arguments], check=True, capture_output=True).stdout
+
+
+def make_key(home, name):
+    """A new key in `home`; returns a file with its public half."""
+    home.mkdir(mode=0o700, exist_ok=True)
+    gpg(home, "--quick-gen-key", f"{name} <{name}@example.invalid>", "ed25519", "sign", "never")
+    public = home.parent / f"{name}.gpg"
+    public.write_bytes(gpg(home, "--export", f"{name}@example.invalid"))
+    return public
+
+
+def make_deb(folder, version, name="neuedit", architecture="amd64"):
+    """A package with nothing in it, named as package-deb.sh names it."""
+    root = folder / "root"
+    (root / "DEBIAN").mkdir(parents=True, exist_ok=True)
+    (root / "DEBIAN/control").write_text(f"Package: {name}\nVersion: {version}-1\nArchitecture: {architecture}\n"
+                                         "Maintainer: T <t@example.invalid>\nDescription: Trial\n Of nothing.\n")
+    deb = folder / f"neuedit_{version}-1_amd64.deb"
+    subprocess.run(["dpkg-deb", "--root-owner-group", "--build", root, deb], check=True, capture_output=True)
+    return deb
+
+
+def commands_of(what, readme="README.md"):
+    """The one block of commands in the README with `what` in it."""
+    text = Path(__file__).resolve().parent.parent.joinpath(readme).read_text(encoding="utf-8")
+    block, = (one for one in re.findall(r"^```bash\n(.*?)^```$", text, re.MULTILINE | re.DOTALL) if what in one)
+    return block
 
 
 def make_releases(folder):
@@ -141,8 +160,8 @@ def main(images):
             port = serve(folder, shared)
             (shared / "latest").write_text("v0.3.0\n")
             (shared / "latest").chmod(0o666)
-            (shared / "neuedit.sources").write_text(SOURCE.format(port=port))
-            (shared / "neuedit.pins").write_text(PINS)
+            for name, commands in (("add", commands_of("tee /etc/apt")), ("drop", commands_of("rm /etc/apt"))):
+                (shared / name).write_text(commands.replace(f"{GITHUB}/releases/", f"http://127.0.0.1:{port}/releases/"))
             (shared / "one.gpg").write_bytes((folder / "one.gpg").read_bytes())
             print(f"== {image}", flush=True)
             done = subprocess.run(["docker", "run", "--rm", "--network", "host", "--memory", "1g",

@@ -16,8 +16,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSBundle, NSDictionary, NSString};
 
 use crate::actions::{
-    CloseTab, MoveToNewWindow, NextTab, OpenFiles, PreviousTab, Quit, Save, ToggleFolders,
-    ToggleMode, ToggleTheme,
+    CloseTab, MoveToNewWindow, NextTab, OpenFiles, OwnSize, PreviousTab, Quit, Save, ToggleFolders,
+    ToggleMode, ToggleTheme, ZoomIn, ZoomOut, ZoomToFit,
 };
 
 actions!(macos, [About, HideApp, HideOthers, ShowAll, Minimize, Zoom]);
@@ -183,6 +183,11 @@ fn menus(dark: bool) -> Vec<Menu> {
         Menu::new(VIEW).items([
             MenuItem::action(says(Command::Own(Shortcut::ToggleMode)), ToggleMode),
             MenuItem::action(says(Command::Own(Shortcut::ToggleFolders)), ToggleFolders),
+            MenuItem::separator(),
+            MenuItem::action(says(Command::Own(Shortcut::ZoomIn)), ZoomIn),
+            MenuItem::action(says(Command::Own(Shortcut::ZoomOut)), ZoomOut),
+            MenuItem::action(says(Command::Own(Shortcut::OwnSize)), OwnSize),
+            MenuItem::action(says(Command::Own(Shortcut::ZoomToFit)), ZoomToFit),
             MenuItem::separator(),
             MenuItem::action(says(DARK), ToggleTheme).checked(dark),
         ]),

@@ -56,6 +56,11 @@ const VIEW: &[Item] = &[
     own(Shortcut::ToggleMode),
     own(Shortcut::ToggleFolders),
     Item::Line,
+    own(Shortcut::ZoomIn),
+    own(Shortcut::ZoomOut),
+    own(Shortcut::OwnSize),
+    own(Shortcut::ZoomToFit),
+    Item::Line,
     own(Shortcut::ToggleTheme),
 ];
 
@@ -103,6 +108,10 @@ impl Command {
                 Shortcut::ToggleFolders if state.sidebar => "サイドバーを非表示",
                 Shortcut::ToggleFolders => "サイドバーを表示",
                 Shortcut::ToggleTheme => "ダークモード",
+                Shortcut::ZoomIn => "拡大",
+                Shortcut::ZoomOut => "縮小",
+                Shortcut::OwnSize => "実際のサイズ",
+                Shortcut::ZoomToFit => words("ウインドウに合わせる", "ウィンドウに合わせる"),
                 Shortcut::NextTab => "次のタブ",
                 Shortcut::PreviousTab => "前のタブ",
                 Shortcut::MoveToNewWindow => {

@@ -15,6 +15,8 @@ mod pane;
 mod quit;
 mod status;
 
+pub use controls::tip;
+
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -331,6 +333,7 @@ impl Workspace {
                     label,
                     document.shown_path(),
                     document.disk_status(),
+                    document.disk_note(),
                     cx,
                 ))
                 .children(hint.map(|hint| {

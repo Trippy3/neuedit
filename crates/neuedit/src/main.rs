@@ -22,7 +22,9 @@ mod opener;
 mod page_canvas;
 mod page_spot;
 mod picture;
+mod picture_view;
 mod prompt;
+mod svg_page;
 mod syntax_colors;
 mod theme;
 mod timing;
@@ -42,6 +44,7 @@ use ne_core::{cli, config, file_url, instance, told};
 
 fn main() -> ExitCode {
     timing::start();
+    linux::give_back_memory();
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(cli::Command::Open(args)) => args,
         Ok(cli::Command::Help) => {

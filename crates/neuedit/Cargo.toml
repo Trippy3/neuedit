@@ -91,6 +91,7 @@ gpui-fast-linux = { version = "=0.1.24", default-features = false, features = [
     "x11",
 ], optional = true }
 raw-window-handle = { version = "0.6", optional = true }
+libc = "0.2"
 # Same major as wry's own dependency.
 webkit2gtk = "2.0"
 gtk = "0.18"

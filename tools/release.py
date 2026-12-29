@@ -94,16 +94,19 @@ def changes(changelog, version):
 def notes(changelog, version):
     text = changes(changelog, version)
     *others, newest = SYSTEMS
-    candidate = "This is a candidate to try, not the release itself.\n\n" if is_candidate(version) else ""
-    return f"""{candidate}{text}
+    if is_candidate(version):
+        text = f"This is a candidate to try, not the release itself.\n\n{text}"
+    else:  # `introduce` puts a text above that says the main ones already.
+        text = f"<details>\n<summary>All changes</summary>\n\n{text}\n\n</details>"
+    return f"""{text}
 
 ## Install
 
 ### Ubuntu
 
-Tested on Ubuntu 22.04 and 24.04, amd64. Download `{deb_file(version)}` and `SHA256SUMS`.
+Tested on Ubuntu 22.04 and 24.04, amd64. To install it with apt and get updates with those of the system, follow the [README](https://github.com/Trippy3/neuedit/blob/v{version}/README.md#ubuntu).
 
-In their folder, run this. It installs that file, and only if its checksum is right:
+To install the file by itself, download `{deb_file(version)}` and `SHA256SUMS`. In their folder, run this. It installs that file, and only if its checksum is right:
 
 ```bash
 deb={deb_file(version)}
@@ -258,6 +261,8 @@ def introduce(tag, text):
 def fetch_draft(tag, folder):
     """The package in the draft, if it is as SHA256SUMS says and the workflow made it for this tag."""
     version = from_tag(tag)
+    if subprocess.run(["gh", "attestation", "--help"], capture_output=True).returncode:
+        raise SystemExit("this gh cannot verify attestations: RELEASING.md says how to use a newer one")
     subprocess.run(["gh", "release", "download", tag, "--repo", REPOSITORY.removeprefix("repos/"), "--dir", folder,
                     "--pattern", deb_file(version), "--pattern", "SHA256SUMS"], check=True)
     check_package(folder, version)

@@ -5232,6 +5232,7 @@ dependencies = [
 name = "ne-core"
 version = "0.3.2"
 dependencies = [
+ "image",
  "libc",
  "serde",
  "tempfile",
@@ -5254,6 +5255,7 @@ dependencies = [
  "gtk",
  "image",
  "javascriptcore-rs",
+ "libc",
  "merman",
  "ne-core",
  "notify",

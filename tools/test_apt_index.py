@@ -2,7 +2,7 @@
 """Tests of apt_index.py, with keys that are thrown away: python3 -I tools/test_apt_index.py"""
 
 import hashlib
-import subprocess
+import re
 import sys
 import tempfile
 import unittest
@@ -11,33 +11,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apt_index  # noqa: E402
+import try_apt  # noqa: E402
+from try_apt import make_deb, make_key  # noqa: E402
 
 DAY = 1_800_000_000
-
-
-def gpg(home, *arguments):
-    return subprocess.run(["gpg", "--homedir", home, "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
-                           *arguments], check=True, capture_output=True).stdout
-
-
-def make_key(home, name):
-    """A new key in `home`; returns a file with its public half."""
-    home.mkdir(mode=0o700, exist_ok=True)
-    gpg(home, "--quick-gen-key", f"{name} <{name}@example.invalid>", "ed25519", "sign", "never")
-    public = home.parent / f"{name}.gpg"
-    public.write_bytes(gpg(home, "--export", f"{name}@example.invalid"))
-    return public
-
-
-def make_deb(folder, version, name="neuedit", architecture="amd64"):
-    """A package with nothing in it, named as package-deb.sh names it."""
-    root = folder / "root"
-    (root / "DEBIAN").mkdir(parents=True, exist_ok=True)
-    (root / "DEBIAN/control").write_text(f"Package: {name}\nVersion: {version}-1\nArchitecture: {architecture}\n"
-                                         "Maintainer: T <t@example.invalid>\nDescription: Trial\n Of nothing.\n")
-    deb = folder / f"neuedit_{version}-1_amd64.deb"
-    subprocess.run(["dpkg-deb", "--root-owner-group", "--build", root, deb], check=True, capture_output=True)
-    return deb
 
 
 class InFolder(unittest.TestCase):
@@ -112,6 +89,28 @@ class Files(InFolder):
         deb.write_bytes(deb.read_bytes() + b"x")
         with self.assertRaises(SystemExit):
             apt_index.check(self.folder, deb, "0.4.0", key)
+
+
+class Readme(unittest.TestCase):
+    """What users are told, in both languages."""
+
+    def test_the_commands_are_the_same(self):
+        for what in ("tee /etc/apt", "apt install neuedit", "rm /etc/apt"):
+            self.assertEqual(try_apt.commands_of(what), try_apt.commands_of(what, "README.ja.md"))
+
+    def test_what_is_added_is_what_is_removed(self):
+        files = [sorted(set(re.findall(r"/etc/apt/\S+/\S*neuedit\S*", try_apt.commands_of(f"{what} /etc/apt"))))
+                 for what in ("tee", "rm")]
+        # The first is named twice where it is added: `wget -O` and `Signed-By`.
+        self.assertEqual(files[0], files[1])
+        self.assertEqual(len(files[0]), 3)
+
+    @unittest.skipUnless(apt_index.KEY.is_file(), "there is no key yet")
+    def test_the_key_is_the_one_that_is_told(self):
+        shown = apt_index.fingerprint(apt_index.KEY)
+        for readme in ("README.md", "README.ja.md"):
+            text = (apt_index.KEY.parents[2] / readme).read_text(encoding="utf-8")
+            self.assertIn(shown, re.sub(r"(?<=[0-9A-F]) +(?=[0-9A-F]{4})", "", text))
 
 
 if __name__ == "__main__":

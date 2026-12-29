@@ -133,7 +133,8 @@ impl DocumentView {
                 Some(webview) => Leaving::Page(page_spot::spot(webview.read(cx))),
                 None => Leaving::Nothing,
             },
-            (Mode::View, FileKind::Text) => Leaving::Nothing,
+            // The page of an SVG stays as it is, with its place.
+            (Mode::View, FileKind::Svg | FileKind::Picture | FileKind::Text) => Leaving::Nothing,
         }
     }
 
@@ -149,7 +150,7 @@ impl DocumentView {
                     let reloading = stale && !self.html_stale;
                     self.show_in_page(spot, reloading.then_some(loads), generation, cx)
                 }
-                FileKind::Text => {}
+                FileKind::Svg | FileKind::Picture | FileKind::Text => {}
             },
             Leaving::Markdown(spot) => self.show_in_source(spot, generation, window, cx),
             Leaving::Page(asked) => {
