@@ -63,6 +63,10 @@ fn window_title(path: Option<&Path>, dirty: bool, disk: &DiskStatus) -> String {
     format!("{dot}{}{word} — Neu Edit", file_name(path))
 }
 
+/// In a window at most this wide, only the selected tab always has its ×: the names of the
+/// others have that room.
+const TIGHT: Pixels = px(480.);
+
 /// How high the tab bar is with a tab in it.
 const TAB_BAR: Pixels = px(32.);
 
@@ -381,7 +385,7 @@ impl Workspace {
         }
     }
 
-    fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tab_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         // Tabs of files that share a name say which folder each is in.
         let paths: Vec<PathBuf> = self
@@ -390,6 +394,7 @@ impl Workspace {
             .collect();
         let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
         let mut hints = ne_core::tabs::folder_hints(&paths).into_iter();
+        let tight = window.viewport_size().width <= TIGHT;
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
             let id = tab.id();
             let selected = self.tabs.active() == Some(index);
@@ -414,9 +419,22 @@ impl Workspace {
             };
             let dot =
                 document.and_then(|document| tab_dot(document.is_dirty(), document.disk_status()));
-            // The dot's room is kept, or the tabs would shift at the first edit.
-            let dot = div().size(TAB_DOT).children(dot);
-            let end = h_flex().gap_1().items_center().child(dot).child(close);
+            let group = SharedString::from(format!("tab-{index}"));
+            let end = if tight && !selected {
+                h_flex().relative().children(dot).child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .bg(cx.theme().tab_bar)
+                        .invisible()
+                        .group_hover(group.clone(), |style| style.visible())
+                        .child(close),
+                )
+            } else {
+                // The dot's room is kept, or the tabs would shift at the first edit.
+                let dot = div().size(TAB_DOT).children(dot);
+                h_flex().gap_1().items_center().child(dot).child(close)
+            };
             let dragged = DraggedTab::new(id, tab.document().cloned(), label.clone());
             let (start, drop, middle) = (this.clone(), this.clone(), this.clone());
             // The tab's prefix sits outside the tab, so the mark goes with the close button.
@@ -425,6 +443,7 @@ impl Workspace {
                 None => label.clone(),
             };
             Tab::new()
+                .group(group)
                 .aria_label(aria_label)
                 .on_drag(dragged, move |dragged, _, _, cx| {
                     let _ = start.update(cx, |this, _| this.start_tab_drag(dragged));
@@ -544,7 +563,7 @@ impl Render for Workspace {
             .capture_any_mouse_up(cx.listener(|this, _, _, _| this.dragging = None))
             .size_full()
             .bg(cx.theme().background)
-            .child(self.tab_bar(cx))
+            .child(self.tab_bar(window, cx))
             .child(
                 h_flex()
                     .w_full()

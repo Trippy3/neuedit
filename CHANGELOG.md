@@ -9,6 +9,7 @@ that means before 1.0.
 - Add a settings tab, opened with `Ctrl+,` (`⌘,` on macOS) or from the menu. Changes take effect at once in every window and are written to `config.toml`, where comments and the order of the lines are kept. Changes made to the file by hand are followed too
 - Follow the light or dark appearance of the desktop by default. `theme = "system"` is new, and `"light"` and `"dark"` work as before. `Ctrl+Shift+T` now switches the theme only until Neu Edit ends
 - Add `font_size` for the text of Markdown and source, from 12 to 24
+- In a narrow window, show the × of a tab that is not selected only while the pointer is on it, so that more of the names can be read
 
 ## 0.4.0 - 2026-12-29
 
