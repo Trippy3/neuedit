@@ -9,6 +9,7 @@ mod controls;
 mod detach;
 mod folder_pane;
 mod menus;
+mod new_file;
 mod notice;
 mod open;
 mod pane;
@@ -27,14 +28,12 @@ use gpui_kit::*;
 use ne_core::tabs::Tabs;
 
 pub use choose::choose_without_window;
-pub use open::{open_blank, open_paths, open_with_settings};
+pub use open::{is_open, open_blank, open_paths, open_untitled, open_with_settings};
 pub use quit::{Dropped, close_all, confirm_quit};
 
-use crate::actions::{NextTab, OpenSettings, PreviousTab, Save, ToggleMode, ToggleTheme};
+use crate::actions::{NextTab, OpenSettings, PreviousTab, Save, SaveAs, ToggleMode, ToggleTheme};
 use crate::assets::ICON_SETTINGS;
-use crate::document_view::{
-    DiskStatus, DocumentEvent, DocumentView, TAB_DOT, file_name, name_label, tab_dot,
-};
+use crate::document_view::{DiskStatus, DocumentEvent, DocumentView, TAB_DOT, name_label, tab_dot};
 use crate::look::icon;
 use crate::settings;
 use crate::settings_view::SettingsView;
@@ -51,8 +50,8 @@ pub fn init(cx: &mut App) {
 
 /// "• name（外部で変更）— Neu Edit": the dot for unsaved edits, the word for a file
 /// another program changed or deleted.
-fn window_title(path: Option<&Path>, dirty: bool, disk: &DiskStatus) -> String {
-    let Some(path) = path else {
+fn window_title(name: Option<&str>, dirty: bool, disk: &DiskStatus) -> String {
+    let Some(name) = name else {
         return "Neu Edit".into();
     };
     let dot = if dirty { "• " } else { "" };
@@ -60,7 +59,7 @@ fn window_title(path: Option<&Path>, dirty: bool, disk: &DiskStatus) -> String {
         .title_word()
         .map(|word| format!("（{word}）"))
         .unwrap_or_default();
-    format!("{dot}{}{word} — Neu Edit", file_name(path))
+    format!("{dot}{name}{word} — Neu Edit")
 }
 
 /// In a window at most this wide, only the selected tab always has its ×: the names of the
@@ -255,7 +254,8 @@ impl Workspace {
     fn try_again(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let failed = self.tabs.get(index).and_then(|tab| {
             let document = tab.document()?.read(cx);
-            document.failure().map(|_| document.path().to_path_buf())
+            document.failure()?;
+            document.path().map(Path::to_path_buf)
         });
         let Some(path) = failed else {
             return;
@@ -357,7 +357,7 @@ impl Workspace {
             Some(document) => {
                 let document = document.read(cx);
                 window_title(
-                    Some(document.path()),
+                    Some(&document.name()),
                     document.is_dirty(),
                     document.disk_status(),
                 )
@@ -390,7 +390,7 @@ impl Workspace {
         // Tabs of files that share a name say which folder each is in.
         let paths: Vec<PathBuf> = self
             .documents()
-            .map(|document| document.read(cx).path().to_path_buf())
+            .filter_map(|document| Some(document.read(cx).path()?.to_path_buf()))
             .collect();
         let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
         let mut hints = ne_core::tabs::folder_hints(&paths).into_iter();
@@ -399,8 +399,10 @@ impl Workspace {
             let id = tab.id();
             let selected = self.tabs.active() == Some(index);
             let document = tab.document().map(|document| document.read(cx));
-            let label = document.map_or("設定".into(), |document| file_name(document.path()));
-            let hint = document.and_then(|_| hints.next().flatten());
+            let label = document.map_or("設定".into(), DocumentView::name);
+            let hint = document
+                .and_then(DocumentView::path)
+                .and_then(|_| hints.next().flatten());
             let icon_color = if selected {
                 cx.theme().tab_active_foreground
             } else {
@@ -514,6 +516,9 @@ impl Render for Workspace {
             Some(card) if over_page => (Some(card.flex_none().py_2()), None),
             card => (None, card.map(|card| card.absolute().top_3().left_0())),
         };
+        let saves_as = active
+            .as_ref()
+            .is_some_and(|document| document.read(cx).can_save_as());
         let pane = self.pane(window, cx);
         let blank = self.blank.then(|| {
             self.blank_buttons.keyboard.look(window, cx);
@@ -528,6 +533,7 @@ impl Render for Workspace {
             .id("workspace")
             .on_action(cx.listener(Self::choose_files))
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::new_file))
             .when(settings.is_none(), |this| {
                 this.on_action(cx.listener(Self::toggle_folders))
             })
@@ -542,6 +548,11 @@ impl Render for Workspace {
                 this.on_action(cx.listener(|this, action: &Save, window, cx| {
                     this.with_document(cx, |document, cx| document.save(action, window, cx))
                 }))
+                .when(saves_as, |this| {
+                    this.on_action(cx.listener(|this, action: &SaveAs, window, cx| {
+                        this.with_document(cx, |document, cx| document.save_as(action, window, cx))
+                    }))
+                })
                 // Says so if it is the only tab.
                 .on_action(cx.listener(Self::move_to_new_window))
             })

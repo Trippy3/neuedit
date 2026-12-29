@@ -20,7 +20,7 @@ use ne_core::kind::FileKind;
 use ne_core::outside::{self, Checked, Reaction};
 use ne_core::told;
 
-use super::{DocumentEvent, DocumentView, FileName, Opened, may_hold};
+use super::{DocumentEvent, DocumentView, FileName, Opened, Place, may_hold};
 use crate::disk_watch::{self, next_ping};
 use crate::html;
 
@@ -133,10 +133,13 @@ impl DocumentView {
     /// The paths to watch: the one the file was opened by and, if that is a symbolic
     /// link, the file it points to.
     fn watched_paths(&self) -> Vec<PathBuf> {
+        let Some(place) = self.file_place() else {
+            return Vec::new();
+        };
         let FileName {
             identity,
             opened_by,
-        } = &self.place.name;
+        } = &place.name;
         let linked = (identity != opened_by).then(|| identity.clone());
         std::iter::once(opened_by.clone()).chain(linked).collect()
     }
@@ -177,7 +180,7 @@ impl DocumentView {
             dirty: self.dirty,
             generation: self.generation,
         };
-        Some((self.place.path.clone(), asked))
+        Some((self.path()?.to_path_buf(), asked))
     }
 
     /// Apply a check's answer.
@@ -222,10 +225,18 @@ impl DocumentView {
     /// one is yet to be: the document is that file from now on, for finding it open and
     /// for watching. It is checked again, as it may have changed before it was watched.
     pub(super) fn follow_where_it_leads(&mut self, leads: Option<PathBuf>, cx: &mut Context<Self>) {
-        let Some(leads) = leads.filter(|leads| *leads != self.place.file()) else {
+        let (Some(leads), Place::File(place)) = (leads, &mut self.place) else {
             return;
         };
-        self.place.name.identity = leads;
+        if leads == place.name.identity {
+            return;
+        }
+        place.name.identity = leads;
+        self.watch_new_place(cx);
+    }
+
+    /// Watch the file the document has come to be, in place of the former one.
+    pub(super) fn watch_new_place(&mut self, cx: &mut Context<Self>) {
         if let Some(watch) = self.watch {
             disk_watch::rewatch(watch, self.watched_paths(), cx);
         }
@@ -237,7 +248,8 @@ impl DocumentView {
     fn as_page(&self, reaction: Reaction) -> Reaction {
         match reaction {
             Reaction::InSync | Reaction::Reload { .. }
-                if self.page.is_some() && !may_hold(self.kind, self.place.file()) =>
+                if self.page.is_some()
+                    && self.file().is_some_and(|file| !may_hold(self.kind, file)) =>
             {
                 Reaction::Unreadable("HTML として表示できないリンク先です".into())
             }
@@ -258,12 +270,13 @@ impl DocumentView {
             return;
         };
         // The page of an SVG is given nothing but its text, whatever file that is from.
-        if self.kind == FileKind::Html && self.preview_from.as_deref() != Some(self.place.file()) {
-            let file = self.place.file().to_path_buf();
+        let file = self.file().filter(|_| self.kind == FileKind::Html);
+        if let Some(file) = file.filter(|file| self.preview_from.as_deref() != Some(*file)) {
+            let file = file.to_path_buf();
             match html::build(&file, page, cx.theme().mode.is_dark(), window, cx) {
                 Ok(preview) => {
                     self.show_preview(preview, window, cx);
-                    self.preview_from = Some(self.place.file().to_path_buf());
+                    self.preview_from = Some(file);
                     self.html_stale = false;
                     self.refresh_webview(cx);
                     cx.notify();

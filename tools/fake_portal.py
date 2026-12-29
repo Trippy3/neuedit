@@ -3,8 +3,9 @@
     /usr/bin/python3 -I tools/fake_portal.py FOLDER
 
 Runs on the bus of DBUS_SESSION_BUS_ADDRESS. FOLDER/asked gets a line for each dialog
-asked for, with the window it is for. The dialog stays open until FOLDER/answer is there:
-the files chosen, a line each, or empty for "cancelled". `!fail` in FOLDER/mode makes the
+asked for, with the window it is for; for one to save, also the name and the folder offered,
+after tabs. The dialog stays open until FOLDER/answer is there:
+the files chosen, a line each (one, to save), or empty for "cancelled". `!fail` in FOLDER/mode makes the
 next request fail instead.
 
 It also says whether the desktop is dark (org.freedesktop.portal.Settings), if FOLDER/scheme
@@ -19,6 +20,8 @@ FOLDER = Path(sys.argv[1])
 XML = """<node><interface name="org.freedesktop.portal.FileChooser">
 <method name="OpenFile"><arg type="s" direction="in"/><arg type="s" direction="in"/>
 <arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
+<method name="SaveFile"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
 <property name="version" type="u" access="read"/></interface>
 <interface name="org.freedesktop.portal.Settings">
 <method name="Read"><arg type="s" direction="in"/><arg type="s" direction="in"/>
@@ -28,11 +31,13 @@ XML = """<node><interface name="org.freedesktop.portal.FileChooser">
 SCHEME = ("org.freedesktop.appearance", "color-scheme")
 
 
-def asked(connection, sender, _path, _interface, _method, parameters, invocation):
+def asked(connection, sender, _path, _interface, method, parameters, invocation):
     parent, title, options = parameters.unpack()
     mode = FOLDER / "mode"
     with open(FOLDER / "asked", "a") as log:
-        log.write(f"{parent} {title}\n")
+        folder = bytes(options.get("current_folder", b"")).rstrip(b"\0").decode()
+        offered = f"\t{options.get('current_name', '')}\t{folder}" if method == "SaveFile" else ""
+        log.write(f"{parent} {title}{offered}\n")
     if mode.exists():
         mode.unlink()
         invocation.return_dbus_error("org.freedesktop.portal.Error.Failed", "told to fail")

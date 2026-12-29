@@ -201,6 +201,7 @@ fn main() -> ExitCode {
         opener::init(jobs, cx);
         cx.on_action(|_: &actions::Quit, cx| opener::quit(cx));
         cx.on_action(|_: &actions::OpenFiles, cx| workspace::choose_without_window(cx));
+        cx.on_action(|_: &actions::NewFile, cx| opener::new_file(cx));
         cx.on_action(|_: &actions::OpenSettings, cx| opener::open_settings(cx));
         #[cfg(target_os = "macos")]
         macos::init_menus(cx);

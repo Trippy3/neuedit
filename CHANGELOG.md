@@ -6,6 +6,9 @@ that means before 1.0.
 
 ## Unreleased
 
+- Create a file with `Ctrl+N` (`⌘N` on macOS), the menu or the button of an empty window. It is a tab named 「無題」 until it is saved; the name offered then is its first heading. `new_file = "text"` in the settings makes plain text instead of Markdown
+- Save under another name with `Ctrl+Shift+S` (`⇧⌘S`). The new file can be read and written by no more people than the one it was made from, and is not executable. A file open in another tab is not written over
+- Fixed saving files whose names are longer than about 230 bytes
 - Add a settings tab, opened with `Ctrl+,` (`⌘,` on macOS) or from the menu. Changes take effect at once in every window and are written to `config.toml`, where comments and the order of the lines are kept. Changes made to the file by hand are followed too
 - Follow the light or dark appearance of the desktop by default. `theme = "system"` is new, and `"light"` and `"dark"` work as before. `Ctrl+Shift+T` now switches the theme only until Neu Edit ends
 - Add `font_size` for the text of Markdown and source, from 12 to 24

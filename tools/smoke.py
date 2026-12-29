@@ -1197,8 +1197,8 @@ def app_menu(d, work):
     def button(app):
         app.click(app.size()[0] - MENU_BUTTON, 17)
 
-    # Its items: open, save, edit >, view >, tabs >, about, quit.
-    edit, view = ("Down",) * 3, ("Down",) * 4
+    # Its items: new, open, save, save as, edit >, view >, tabs >, settings, about, quit.
+    edit, view = ("Down",) * 5, ("Down",) * 6
     text.write_bytes(b"A=1\n")
     app = App(d, text)
     app.keys("x")
@@ -2031,7 +2031,7 @@ def main():
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
         code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown,
         closing_long_texts, settings_tab, settings_and_documents, changing_settings,
-        following_the_desktop)}
+        following_the_desktop, new_files, closing_new_files, saving_as)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -2766,6 +2766,10 @@ class FileDialog:
         log = self.folder / "asked"
         return len(log.read_text().splitlines()) if log.exists() else 0
 
+    def offered(self):
+        """The name and the folder that the last dialog offered to save with."""
+        return tuple((self.folder / "asked").read_text().splitlines()[-1].split("\t")[1:])
+
     def asked_again(self, before):
         return wait_for(lambda: self.asked() > before, 3.0)
 
@@ -2923,6 +2927,304 @@ def choosing_files(d, work):
         app = blank_window(d, dialog.env)
         app.keys("Control_L", "w")
         results.append(check("Ctrl+W closes a window without a file, and the app ends", app.wait(5) == 0))
+    finally:
+        dialog.stop()
+    return results
+
+
+def write_text(app, text):
+    """Type `text`: small letters, digits, spaces, line ends, and `#` for a heading."""
+    names = {" ": ("space",), "\n": ("Return",), "#": ("Shift_L", "3")}
+    for character in text:
+        app.keys(*names.get(character, (character,)))
+
+
+def save_with(app, dialog, path, *keys):
+    """Press `keys` and choose `path`, or cancel. Returns the name and the folder offered."""
+    before = dialog.asked()
+    app.keys(*(keys or ("Control_L", "s")))
+    offered = dialog.offered() if dialog.asked_again(before) else None
+    dialog.answer(*([path] if path else []))
+    return offered
+
+
+def titled(name):
+    return f"{name} — Neu Edit"
+
+
+def usual_mode():
+    """What a program gives the files it makes."""
+    umask = os.umask(0)
+    os.umask(umask)
+    return 0o666 & ~umask
+
+
+def mode_of(path):
+    return path.stat().st_mode & 0o7777
+
+
+def new_files(d, work):
+    """Documents without a file (Ctrl+N), and saving them."""
+    results = []
+    root = work / "new-files"
+    root.mkdir()
+    note = root / "note.md"
+    note.write_text("# Note\n")
+    dialog = FileDialog(work / "new-dialog")
+    try:
+        app = blank_window(d, dialog.env)
+        app.keys("Control_L", "n")
+        first = wait_for(lambda: app.title_has(titled("無題")))
+        app.keys("Control_L", "n")
+        second = wait_for(lambda: app.title_has(titled("無題 2")))
+        app.keys("Control_L", "w")
+        app.keys("Control_L", "n")
+        results.append(check("Ctrl+N opens untitled tabs in the window without a file; a number is used again",
+                             first and second and app.title_has(titled("無題 2")) and len(window_titles()) == 1, f"{window_titles()}"))
+        app.keys("Control_L", "w")
+        app.keys("Control_L", "w")
+        results.append(check("empty ones close without a question", app.wait(5) == 0))
+        app.stop()
+
+        app = blank_window(d, dialog.env)
+        app.keys("Tab")
+        app.keys("Tab")
+        app.keys("Return")
+        by_button = wait_for(lambda: app.title_has(titled("無題")))
+        write_text(app, "a")
+        results.append(check("the button of the window without a file does the same, and the text has the keyboard",
+                             by_button and wait_for(lambda: app.title_has("• 無題")), f"{window_titles()}"))
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+        app = App(d, note, env=dialog.env)
+        app.keys("Control_L", "n")
+        write_text(app, "# plan b\n")
+        offered = save_with(app, dialog, None)
+        results.append(check("saving asks where: the name is the heading, the folder that of the last file",
+                             offered == ("plan b.md", str(root)), f"{offered}"))
+        results.append(check("cancelled, it stays as it was",
+                             app.title_has("• 無題") and [file.name for file in root.iterdir()] == ["note.md"], f"{window_titles()}"))
+        made = root / "計画 b.md"
+        save_with(app, dialog, made)
+        saved = wait_for(lambda: app.title_has(titled(made.name)))
+        results.append(check("saved, the tab is that file",
+                             saved and made.read_text() == "# plan b\n" and not app.title_has("•"), f"{window_titles()}"))
+        results.append(check("it can be read by those who can read any new file", mode_of(made) == usual_mode(), oct(mode_of(made))))
+        write_text(app, "c")
+        asked = dialog.asked()
+        app.keys("Control_L", "s")
+        time.sleep(0.4)
+        results.append(check("from then on it is saved without asking, where the cursor was",
+                             made.read_text() == "# plan b\nc" and dialog.asked() == asked, repr(made.read_text())))
+        for _ in range(12):
+            app.keys("Control_L", "z")
+        app.keys("Control_L", "s")
+        time.sleep(0.4)
+        results.append(check("undo goes back to before it was a file", made.read_text() == "", repr(made.read_text())))
+        made.write_text("# other\n")
+        time.sleep(1.5)
+        app.keys("Control_L", "End")
+        write_text(app, "d")
+        app.keys("Control_L", "s")
+        time.sleep(0.4)
+        results.append(check("what others write to it is seen", made.read_text() == "# other\nd", repr(made.read_text())))
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+        # A picture beside the file is found once there is a place to look for it.
+        (root / "red.png").write_bytes(png(300, 200, RED))
+        config = work / "new-config" / "neuedit"
+        config.mkdir(parents=True)
+        shown = lambda: any(RED in app.row(y) for y in range(60, 500, 20))
+        app = App(d, note, env=dialog.env)
+        app.keys("Control_L", "n")
+        write_text(app, "# p\n\n")
+        for keys in (("Shift_L", "1"), ("bracketleft",), ("bracketright",), ("Shift_L", "9")):
+            app.keys(*keys)
+        write_text(app, "red")
+        app.keys("period")
+        write_text(app, "png")
+        app.keys("Shift_L", "0")
+        app.keys("Control_L", "e")
+        time.sleep(1.0)
+        before = shown()
+        save_with(app, dialog, root / "p.md")
+        results.append(check("a picture named beside it is shown once it is saved",
+                             not before and wait_for(shown), f"{before} {(root / 'p.md').read_text()!r}"))
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+        (config / "config.toml").write_text('window = "windows"\nnew_file = "text"\n')
+        app = App(d, note, env=dict(dialog.env, XDG_CONFIG_HOME=str(config.parent)))
+        app.keys("Control_L", "n")
+        apart = wait_for(lambda: sorted(window_titles()) == sorted([titled("note.md"), titled("無題")]))
+        other = App.attach(d, app.proc, find_window(titled("無題")))
+        activate(d, other.win)
+        write_text(other, "# a")
+        offered = save_with(other, dialog, None)
+        results.append(check("with a window for each file it opens in one of its own, as text if so set",
+                             apart and offered == ("無題.txt", str(root)), f"{offered} {window_titles()}"))
+        app.stop()
+    finally:
+        dialog.stop()
+    return results
+
+
+def closing_new_files(d, work):
+    """Closing and quitting with untitled documents."""
+    results = []
+    root = work / "closing-new"
+    root.mkdir()
+    note = root / "note.md"
+    note.write_text("# Note\n")
+    dialog = FileDialog(work / "closing-new-dialog")
+
+    def press(app, *keys):
+        """Answer a question. It opens on "save"; Tab goes to "cancel", and then to "do not save"."""
+        time.sleep(0.3)
+        for key in keys:
+            app.keys(key)
+        time.sleep(0.3)
+
+    try:
+        app = App(d, note, env=dialog.env)
+        app.keys("Control_L", "n")
+        write_text(app, "one")
+        app.keys("Control_L", "w")
+        press(app, "Escape")
+        kept = app.title_has("• 無題")
+        app.keys("Control_L", "w")
+        before = dialog.asked()
+        press(app, "Return")
+        asked = dialog.asked_again(before)
+        dialog.answer()
+        results.append(check("closing one asks; cancelling the question or the dialog keeps it",
+                             kept and asked and app.title_has("• 無題"), f"{kept} {asked} {window_titles()}"))
+        app.keys("Control_L", "w")
+        before = dialog.asked()
+        press(app, "Return")
+        dialog.asked_again(before)
+        dialog.answer(root / "one.md")
+        results.append(check("saved in the dialog, it closes",
+                             wait_for(lambda: app.title_has(titled("note.md"))) and (root / "one.md").read_text() == "one", f"{window_titles()}"))
+        app.keys("Control_L", "n")
+        write_text(app, "x")
+        app.keys("Control_L", "w")
+        press(app, "Tab", "Tab", "Return")
+        results.append(check("not to save it closes it too",
+                             wait_for(lambda: app.title_has(titled("note.md"))) and len(list(root.iterdir())) == 2, f"{window_titles()}"))
+
+        app.keys("Control_L", "n")
+        write_text(app, "a")
+        app.keys("Control_L", "n")
+        write_text(app, "b")
+        before = dialog.asked()
+        app.keys("Control_L", "q")
+        press(app, "Return")
+        dialog.asked_again(before)
+        dialog.answer(root / "a.md")
+        again = dialog.asked_again(before + 1)
+        dialog.answer()
+        time.sleep(0.5)
+        results.append(check("cancelling the dialog of the second when quitting keeps the app, and the first is saved",
+                             again and app.wait(1) is None and (root / "a.md").exists() and app.title_has("•"), f"{again} {window_titles()}"))
+        before = dialog.asked()
+        app.keys("Control_L", "q")
+        press(app, "Return")
+        dialog.asked_again(before)
+        dialog.answer(root / "b.md")
+        texts = lambda: sorted(file.read_text() for file in (root / "a.md", root / "b.md") if file.exists())
+        results.append(check("quitting saves the other where it is told, and ends", app.wait(5) == 0 and texts() == ["a", "b"], f"{texts()}"))
+        app.stop()
+    finally:
+        dialog.stop()
+    return results
+
+
+def saving_as(d, work):
+    """Saving a file under another name (Ctrl+Shift+S)."""
+    results = []
+    root = work / "saving-as"
+    (root / "other").mkdir(parents=True)
+    dialog = FileDialog(work / "saving-as-dialog")
+    save_as = ("Control_L", "Shift_L", "s")
+    try:
+        usual = usual_mode()
+        for mode in (0o600, 0o640, 0o644, 0o664, 0o755):
+            source, copy = root / f"from-{mode:o}.txt", root / f"to-{mode:o}.txt"
+            source.write_text("s\n")
+            source.chmod(mode)
+            app = App(d, source, env=dialog.env)
+            write_text(app, "x")
+            offered = save_with(app, dialog, copy, *save_as)
+            saved = wait_for(lambda: app.title_has(titled(copy.name)))
+            wanted = usual & mode & 0o666 | 0o600
+            results.append(check(f"a copy of a file with mode {mode:o} is open to nobody else",
+                                 saved and offered == (source.name, str(root)) and mode_of(copy) == wanted
+                                 and (source.read_text(), copy.read_text(), mode_of(source)) == ("s\n", "xs\n", mode),
+                                 f"{offered} {oct(mode_of(copy)) if copy.exists() else None} {window_titles()}"))
+            app.stop()
+            wait_for(lambda: not window_titles())
+
+        one, two = root / "one.txt", root / "two.txt"
+        one.write_text("1\n")
+        two.write_text("2\n")
+        app = App(d, two, one, title=titled(one.name), env=dialog.env)
+        write_text(app, "x")
+        save_with(app, dialog, two, *save_as)
+        app.keys("Return")
+        time.sleep(0.4)
+        results.append(check("a file open in another tab is not written over",
+                             two.read_text() == "2\n" and app.title_has("• one.txt"), f"{window_titles()}"))
+        app.keys("Control_L", "Shift_L", "n")
+        apart = wait_for(lambda: len(window_titles()) == 2)
+        app = App.attach(d, app.proc, find_window("• " + titled("one.txt")) or app.win)
+        activate(d, app.win)
+        save_with(app, dialog, two, *save_as)
+        app.keys("Return")
+        time.sleep(0.4)
+        results.append(check("nor one open in another window",
+                             apart and two.read_text() == "2\n" and app.title_has("• one.txt"), f"{window_titles()}"))
+        save_with(app, dialog, one, *save_as)
+        results.append(check("its own file is simply saved",
+                             one.read_text() == "x1\n" and wait_for(lambda: app.title_has(titled("one.txt"))), f"{window_titles()}"))
+        there = root / "there.txt"
+        there.write_text("old\n")
+        there.chmod(0o600)
+        save_with(app, dialog, there, *save_as)
+        results.append(check("a file the dialog agreed to replace is, and its mode stays",
+                             wait_for(lambda: app.title_has(titled("there.txt"))) and there.read_text() == "x1\n"
+                             and mode_of(there) == 0o600, f"{window_titles()} {oct(mode_of(there))}"))
+        save_with(app, dialog, root / "no-such-folder" / "a.txt", *save_as)
+        app.keys("Return")
+        time.sleep(0.4)
+        results.append(check("where it cannot be saved it stays the file it was", app.title_has(titled("there.txt")), f"{window_titles()}"))
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+        page = root / "page.txt"
+        page.write_text(COLOR_PAGE)
+        app = App(d, page, env=dialog.env)
+        save_with(app, dialog, root / "other" / "page.html", *save_as)
+        app.keys("Control_L", "e")
+        rendered = wait_for(lambda: app.pixel(550, 500) == RED)
+        app.click(550, 500)
+        save_with(app, dialog, root / "other" / "again.txt", *save_as)
+        plain = wait_for(lambda: app.title_has(titled("again.txt"))) and wait_for(lambda: app.pixel(550, 500) != RED)
+        results.append(check("text saved as HTML can be shown as a page, and saved as text is text again",
+                             rendered and plain and (root / "other" / "again.txt").read_text() == COLOR_PAGE, f"{rendered} {plain} {window_titles()}"))
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+        shot = root / "shot.png"
+        shot.write_bytes(png(30, 20, RED))
+        app = App(d, shot, env=dialog.env)
+        before = dialog.asked()
+        app.keys(*save_as)
+        time.sleep(0.5)
+        results.append(check("a picture is not offered to be saved", dialog.asked() == before))
+        app.stop()
     finally:
         dialog.stop()
     return results

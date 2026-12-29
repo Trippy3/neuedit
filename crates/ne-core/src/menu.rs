@@ -75,8 +75,10 @@ const TABS: &[Item] = &[
 /// The menu of the window, where the desktop has no menu bar for apps. What closes everything
 /// is at the end, apart from what closes a tab.
 pub const WINDOW: &[Item] = &[
+    own(Shortcut::NewFile),
     own(Shortcut::OpenFiles),
     own(Shortcut::Save),
+    own(Shortcut::SaveAs),
     Item::Line,
     Item::Menu("編集", EDIT),
     Item::Menu("表示", VIEW),
@@ -103,8 +105,10 @@ impl Command {
             Command::Find => "検索…",
             Command::Own(shortcut) => match shortcut {
                 Shortcut::Settings => "設定…",
+                Shortcut::NewFile => "新規ファイル",
                 Shortcut::OpenFiles => "開く…",
                 Shortcut::Save => "保存",
+                Shortcut::SaveAs => words("別名で保存…", "名前を付けて保存…"),
                 Shortcut::ToggleMode if state.source => words("閲覧に戻る", "プレビューを表示"),
                 Shortcut::ToggleMode => "ソースを表示",
                 Shortcut::ToggleFolders if state.sidebar => "サイドバーを非表示",

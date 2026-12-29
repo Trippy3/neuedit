@@ -1,6 +1,6 @@
 //! Closing tabs and the window, one close at a time.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -254,10 +254,18 @@ impl Workspace {
     ) -> Task<bool> {
         let paths: Vec<PathBuf> = dirty
             .iter()
-            .map(|document| document.read(cx).path().to_path_buf())
+            .map(|document| {
+                let document = document.read(cx);
+                let untitled = || PathBuf::from(document.name());
+                document.path().map_or_else(untitled, Path::to_path_buf)
+            })
             .collect();
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let message = format!("次の {} ファイルに加えた変更を保存しますか？", dirty.len());
+        let untitled = dirty
+            .iter()
+            .any(|document| document.read(cx).path().is_none());
+        let changes = if untitled { "" } else { "に加えた変更" };
+        let message = format!("次の {} ファイル{changes}を保存しますか？", dirty.len());
         let detail = format!(
             "{}\n\n{LOST_UNLESS_SAVED}",
             ne_core::unsaved::file_list(&paths, home.as_deref())

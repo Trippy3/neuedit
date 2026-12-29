@@ -35,6 +35,8 @@ pub const LARGE_PIXELS: u64 = 4_000_000;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Picture {
     File(Arc<Path>),
+    /// Named in a document that has no folder.
+    WithoutFolder(Arc<str>),
     Drawing(Drawing),
 }
 
@@ -42,6 +44,7 @@ impl fmt::Display for Picture {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::File(path) => path.display().fmt(f),
+            Self::WithoutFolder(name) => name.fmt(f),
             Self::Drawing(_) => f.write_str("a drawing"),
         }
     }
@@ -158,6 +161,13 @@ async fn load(picture: &Picture, seen: Option<FileMark>, renderer: SvgRenderer) 
             };
             Found { file, read }
         }
+        Picture::WithoutFolder(_) => Found {
+            file: None,
+            read: Some(Read {
+                mark: None,
+                picture: Err(Refusal::NoFolder),
+            }),
+        },
         Picture::Drawing(drawing) => {
             let _turn = turn().await;
             let drawn = guarded(|| draw(drawing.svg.as_bytes(), &renderer));

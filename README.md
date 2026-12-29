@@ -193,10 +193,12 @@ On macOS, use `⌘` in place of `Ctrl`, except for `Ctrl+Tab`.
 
 | Key | Action |
 |---|---|
+| `Ctrl+N` | New file |
 | `Ctrl+O` | Choose files to open |
 | `Ctrl+B` | Show or hide the sidebar, with the files of the folder |
 | `Ctrl+E` | Switch between the rendered view and the source |
-| `Ctrl+S` | Save |
+| `Ctrl+S` | Save; a new file asks where |
+| `Ctrl+Shift+S` | Save under another name |
 | `Ctrl+W` | Close the tab |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (also `Ctrl+PageDown`, `Ctrl+PageUp`) |
 | `Ctrl+Shift+N` | Move the tab to a window of its own (or drag it out) |
@@ -219,6 +221,7 @@ edited by hand too; comments stay:
 theme = "dark"       # "system" (default: as the desktop is), "light" or "dark"
 font_size = 18       # of Markdown and source, 12 to 24 (default: 16)
 window = "windows"   # "tabs" (default) or "windows": one window per file
+new_file = "text"    # what Ctrl+N makes: "markdown" (default) or "text"
 ```
 
 ### Pictures

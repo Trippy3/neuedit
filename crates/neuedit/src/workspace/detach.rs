@@ -174,7 +174,7 @@ impl Workspace {
         let title = {
             let document = document.read(cx);
             window_title(
-                Some(document.path()),
+                Some(&document.name()),
                 document.is_dirty(),
                 document.disk_status(),
             )

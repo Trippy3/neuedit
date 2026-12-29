@@ -10,7 +10,7 @@ use ne_core::told;
 
 use super::{Workspace, window_title};
 use crate::actions::OpenSettings;
-use crate::document_view::{DiskStatus, FileName};
+use crate::document_view::{DiskStatus, FileName, file_name};
 use crate::{front, input_order, timing};
 
 const WINDOW_SIZE: Size<Pixels> = size(px(1100.), px(820.));
@@ -102,7 +102,7 @@ fn failures(named: &[FileName], cx: &mut App) -> Vec<String> {
         };
         if let Some(error) = document.failure() {
             // The error may have a name in it too: that of the file a link leads to.
-            let path = document.path().display();
+            let path = document.path().unwrap_or(&name.opened_by).display();
             let line = told::line(&format!("開けませんでした：{path}（{error}）"));
             if !said.contains(&line) {
                 said.push(line);
@@ -222,6 +222,18 @@ pub async fn open_blank(cx: &mut AsyncApp) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Open a window with an untitled document, to be saved in `folder`.
+pub fn open_untitled(
+    folder: Option<PathBuf>,
+    cx: &mut App,
+) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Workspace>)>> {
+    let bounds = Bounds::centered(None, WINDOW_SIZE, cx);
+    let title = window_title(None, false, &DiskStatus::InSync);
+    open_window_with(bounds, title, cx, move |workspace, window, cx| {
+        workspace.add_untitled(folder, window, cx);
+    })
+}
+
 /// Open the settings in a window without a file.
 pub async fn open_with_settings(cx: &mut AsyncApp) -> anyhow::Result<()> {
     open_blank(cx).await?;
@@ -266,11 +278,13 @@ async fn next_frames(handles: HashSet<AnyWindowHandle>, cx: &mut AsyncApp) {
     futures::future::select(futures::future::join_all(frames), Box::pin(limit)).await;
 }
 
-/// Whether the file `name` is open in a live window that is not closing.
-fn is_open(name: &FileName, cx: &mut App) -> bool {
+/// Whether the file `name` is open in a live window that is not closing. Also right when
+/// asked from within a window, which cannot be updated again then.
+pub fn is_open(name: &FileName, cx: &mut App) -> bool {
+    let live = cx.windows();
     tabs_named(name, cx)
         .into_iter()
-        .any(|(handle, _, _)| handle.update(cx, |_, _, _| ()).is_ok())
+        .any(|(handle, _, _)| live.contains(&handle))
 }
 
 /// The tabs that show the file `name`, in windows that are not closing, best first: the
@@ -351,7 +365,7 @@ fn open_window(
 ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Workspace>)>> {
     let bounds = Bounds::centered(None, WINDOW_SIZE, cx);
     let title = window_title(
-        paths.first().map(PathBuf::as_path),
+        paths.first().map(|path| file_name(path)).as_deref(),
         false,
         &DiskStatus::InSync,
     );

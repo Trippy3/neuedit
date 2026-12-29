@@ -15,6 +15,8 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
+use crate::access::{self, Access};
+
 /// Larger files open read-only after the user confirms.
 pub const LARGE_FILE_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -273,7 +275,7 @@ impl From<io::Error> for SaveError {
 /// which another program's write could be lost down to the check and the rename.
 /// It cannot be closed: AI agents and other editors take no locks.
 pub fn save(path: &Path, bytes: &[u8], expected: Expected) -> Result<Stamp, SaveError> {
-    save_with_hook(path, bytes, expected, |_| true, || {})
+    save_with_hook(path, bytes, expected, Access::OwnerOnly, |_| true, || {})
 }
 
 /// [`save`], if `may_replace` accepts the file `path` leads to. The file it is asked
@@ -285,14 +287,27 @@ pub fn save_if(
     expected: Expected,
     may_replace: impl FnOnce(&Path) -> bool,
 ) -> Result<Stamp, SaveError> {
-    save_with_hook(path, bytes, expected, may_replace, || {})
+    save_with_hook(path, bytes, expected, Access::OwnerOnly, may_replace, || {})
 }
 
-/// [`save_if`], running `before_check` between writing and checking (for tests).
+/// [`save_if`] under a name the document did not have. If that makes a file, `access` tells
+/// who may read it.
+pub fn save_new(
+    path: &Path,
+    bytes: &[u8],
+    expected: Expected,
+    access: Access,
+    may_replace: impl FnOnce(&Path) -> bool,
+) -> Result<Stamp, SaveError> {
+    save_with_hook(path, bytes, expected, access, may_replace, || {})
+}
+
+/// [`save_new`], running `before_check` between writing and checking (for tests).
 fn save_with_hook(
     path: &Path,
     bytes: &[u8],
     expected: Expected,
+    access: Access,
     may_replace: impl FnOnce(&Path) -> bool,
     before_check: impl FnOnce(),
 ) -> Result<Stamp, SaveError> {
@@ -305,8 +320,9 @@ fn save_with_hook(
     // The new contents stay private until the check passes; only then do they take the
     // permissions of the file they replace, as it is now.
     let replaced = check(&target, expected).and_then(|()| {
-        if let Ok(metadata) = fs::metadata(&target) {
-            fs::set_permissions(&temporary, metadata.permissions())?;
+        match fs::metadata(&target) {
+            Ok(metadata) => fs::set_permissions(&temporary, metadata.permissions())?,
+            Err(_) => access::give(&temporary, &temporary.with_extension("new"), access)?,
         }
         fs::rename(&temporary, &target).map_err(SaveError::from)
     });
@@ -374,14 +390,10 @@ fn create_temporary(target: &Path) -> io::Result<(fs::File, PathBuf)> {
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let name = target
-        .file_name()
-        .ok_or_else(|| io::Error::other("no file name"))?;
     for attempt in 0..100u32 {
-        let mut temporary_name = std::ffi::OsString::from(".");
-        temporary_name.push(name);
-        temporary_name.push(format!(".neuedit-{}-{attempt}.tmp", std::process::id()));
-        let temporary = folder.join(temporary_name);
+        // Without the target's name, which may be as long as a name can be.
+        let name = format!(".neuedit-{}-{attempt}.tmp", std::process::id());
+        let temporary = folder.join(name);
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -542,6 +554,7 @@ mod tests {
             &path,
             b"A=2\n",
             Expected::Unchanged(loaded.stamp),
+            Access::OwnerOnly,
             |_| true,
             || {
                 fs::write(&path, "AGENT=1\n").unwrap();
@@ -567,6 +580,15 @@ mod tests {
         let path = dir.path().join("a.txt");
         save(&path, b"x", Expected::Missing).unwrap();
         assert_eq!(names_in(dir.path()), vec!["a.txt"]);
+    }
+
+    #[test]
+    fn a_name_as_long_as_can_be_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("あ".repeat(85)); // 255 bytes
+        save(&path, b"x", Expected::Missing).unwrap();
+        save(&path, b"y", Expected::Unchanged(Stamp::of(b"x"))).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"y");
     }
 
     #[cfg(unix)]
@@ -644,6 +666,7 @@ mod tests {
             &path,
             b"SECRET=2\n",
             Expected::Unchanged(loaded.stamp),
+            Access::OwnerOnly,
             |_| true,
             || {
                 for entry in fs::read_dir(dir.path()).unwrap() {

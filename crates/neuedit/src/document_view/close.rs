@@ -5,7 +5,7 @@ use gpui_kit::*;
 
 use ne_core::disk::{Expected, SaveError, Stamp};
 
-use super::{DocumentView, file_name, save};
+use super::{DocumentEvent, DocumentView, save};
 
 /// What not saving costs, said under the question.
 pub const LOST_UNLESS_SAVED: &str = "保存しないと、変更は失われます。";
@@ -24,13 +24,13 @@ impl DocumentView {
             return decision;
         }
         // Asked as the tab closes, so the answers need not say "close" (VS Code, macOS).
-        let message = format!(
-            "{} に加えた変更を保存しますか？",
-            file_name(&self.place.path)
-        );
+        let message = match self.path() {
+            Some(_) => format!("{} に加えた変更を保存しますか？", self.name()),
+            None => format!("{} を保存しますか？", self.name()),
+        };
         // An unselected tab's file is not on screen: the path tells which file it is
         // (another tab may have the same name).
-        let detail = if self.active {
+        let detail = if self.active || self.path().is_none() {
             LOST_UNLESS_SAVED.to_string()
         } else {
             format!("{}\n\n{LOST_UNLESS_SAVED}", self.shown_path())
@@ -75,6 +75,15 @@ impl DocumentView {
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<bool> {
         let (decided, decision) = oneshot::channel();
+        if self.path().is_none() {
+            cx.emit(DocumentEvent::Show);
+            let saved = self.save_elsewhere(window, cx);
+            cx.spawn(async move |_, _| {
+                let _ = decided.send(saved.await);
+            })
+            .detach();
+            return decision;
+        }
         // Asked only about unsaved edits: with nothing to save them against, they stay.
         let Some(expected) = self.expected_on_disk() else {
             self.report_over_tab("保存できないので、閉じませんでした。", window, cx);
@@ -111,7 +120,7 @@ impl DocumentView {
     ) {
         let message = format!(
             "ほかのプログラムが {} を変更しました。上書きしますか？",
-            file_name(&self.place.path)
+            self.name()
         );
         let detail = format!(
             "{}\n\n上書きすると、ほかのプログラムの変更は失われます。編集を破棄すると、このタブで加えた編集は失われます。",

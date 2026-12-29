@@ -198,10 +198,12 @@ macOS では `Ctrl` の代わりに `⌘` を使います。`Ctrl+Tab` は macOS
 
 | キー | 動作 |
 |---|---|
+| `Ctrl+N` | 新規ファイルを作る |
 | `Ctrl+O` | ファイルを選んで開く |
 | `Ctrl+B` | サイドバーを表示する、隠す（文書と同じフォルダーのファイル） |
 | `Ctrl+E` | 閲覧とソースを切り替える |
-| `Ctrl+S` | 保存する |
+| `Ctrl+S` | 保存する（新規ファイルでは保存先を選ぶ） |
+| `Ctrl+Shift+S` | 名前を付けて保存する |
 | `Ctrl+W` | タブを閉じる |
 | `Ctrl+Tab`、`Ctrl+Shift+Tab` | 次のタブ、前のタブ（`Ctrl+PageDown`、`Ctrl+PageUp` でも可） |
 | `Ctrl+Shift+N` | タブを新しいウィンドウに移す（ドラッグでも可） |
@@ -220,6 +222,7 @@ macOS では、最後のウィンドウを閉じてもアプリは終わりま�
 theme = "dark"       # "system"（既定、OS の設定に合わせる）、"light"、"dark"
 font_size = 18       # Markdown とソースの文字サイズ。12 から 24（既定は 16）
 window = "windows"   # "tabs"（既定）か "windows"（1 ファイル 1 ウィンドウ）
+new_file = "text"    # Ctrl+N で作る形式。"markdown"（既定）か "text"
 ```
 
 ## できないこと

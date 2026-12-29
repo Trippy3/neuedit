@@ -17,6 +17,10 @@ impl DocumentView {
         if cfg!(target_os = "macos") && self.is_composing(cx) {
             return;
         }
+        if self.path().is_none() {
+            self.save_elsewhere(window, cx).detach();
+            return;
+        }
         // There is nothing in a picture to save, not even to make a deleted one again.
         if self.kind == FileKind::Picture {
             return;
@@ -38,7 +42,12 @@ impl DocumentView {
             .map(|opened| Expected::Unchanged(opened.stamp))
     }
 
-    fn save_expecting(&mut self, expected: Expected, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_expecting(
+        &mut self,
+        expected: Expected,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.write(expected, window, cx) {
             Ok(()) => {}
             Err(SaveError::Changed { now }) => self.confirm_overwrite(now, window, cx),
@@ -54,7 +63,7 @@ impl DocumentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = file_name(&self.place.path);
+        let name = self.name();
         // Overwriting loses the other program's changes and discarding loses the user's:
         // no `Ok` button, so the prompt opens on cancel and Enter alone loses nothing.
         let path = self.shown_path();
@@ -110,15 +119,14 @@ impl DocumentView {
     ) -> Result<(), SaveError> {
         let not_open = || SaveError::Io(std::io::Error::other("ファイルを開けていません"));
         let text = self.current_text(cx).ok_or_else(not_open)?;
+        let path = self.path().ok_or_else(not_open)?.to_path_buf();
         let Ok(opened) = &mut self.opened else {
             return Err(not_open());
         };
         let bytes = document::encode(&text, opened.format);
         // Asked about the file the save writes, wherever the link leads by now.
         let kind = self.kind;
-        opened.stamp = disk::save_if(&self.place.path, &bytes, expected, |file| {
-            may_hold(kind, file)
-        })?;
+        opened.stamp = disk::save_if(&path, &bytes, expected, |file| may_hold(kind, file))?;
         opened.text = text;
         if self.kind == FileKind::Svg {
             let text = opened.text.clone();

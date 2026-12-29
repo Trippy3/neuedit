@@ -66,15 +66,18 @@ impl SyntaxColors {
         !self.shown
     }
 
+    /// Show the text without colors.
+    pub fn clear(editor: &mut EditorState, cx: &mut Context<EditorState>) {
+        editor.set_highlighter(Language::Plain, cx);
+        // The grammar found them, and nothing would keep them up to date.
+        editor.apply_highlighter_fold_candidates(Vec::new(), cx);
+    }
+
     fn apply(self, editor: &mut EditorState, cx: &mut Context<EditorState>) {
         let Self { syntax, shown } = self;
         match language(syntax) {
             Some(language) if shown => editor.set_highlighter(language, cx),
-            Some(_) => {
-                editor.set_highlighter(Language::Plain, cx);
-                // The grammar found them, and nothing would keep them up to date.
-                editor.apply_highlighter_fold_candidates(Vec::new(), cx);
-            }
+            Some(_) => Self::clear(editor, cx),
             None => editor.set_highlighter_factory(
                 Rc::new(move |_| {
                     let highlighter = PartsHighlighter::new(syntax);

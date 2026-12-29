@@ -38,6 +38,8 @@ pub enum Job {
     },
     /// The settings, asked for while there may be no window.
     Settings,
+    /// A new file, asked for while there may be no window.
+    NewFile,
     WindowClosed,
     /// The user wants to quit.
     Quit,
@@ -88,6 +90,13 @@ pub fn open_window(cx: &App) {
 pub fn open_settings(cx: &App) {
     if cx.windows().is_empty() {
         let _ = cx.global::<Jobs>().0.unbounded_send(Job::Settings);
+    }
+}
+
+/// Open a new file in a window of its own, if there is none to have it, as `open_settings` does.
+pub fn new_file(cx: &App) {
+    if cx.windows().is_empty() {
+        let _ = cx.global::<Jobs>().0.unbounded_send(Job::NewFile);
     }
 }
 
@@ -168,6 +177,12 @@ pub fn run(mut jobs: UnboundedReceiver<Job>, stays: bool, stopper: Option<Stoppe
                 Job::Settings => {
                     if let Err(error) = workspace::open_with_settings(cx).await {
                         eprintln!("cannot open a window for the settings: {error:#}");
+                    }
+                }
+                Job::NewFile => {
+                    let opening = cx.update(|cx| workspace::open_untitled(None, cx));
+                    if let Err(error) = opening.await {
+                        eprintln!("cannot open a window for a new file: {error:#}");
                     }
                 }
                 Job::WindowClosed => {}

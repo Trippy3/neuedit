@@ -73,6 +73,10 @@ SAME = {
     # The settings are shown and closed: the word stays, and typing goes on in the document.
     "settings": one("Tab @end Control_L+comma ~.6 Control_L+w ~.6 x Return", W + "ABCDEｘ"),
     "settingstype": one("Tab @end Control_L+comma ~.6 d Return Control_L+w ~.6 x Return", W + "ABCDEｘ"),
+    # The same with an untitled document, which is empty, or gets a word that is dropped.
+    "newfile": one("Tab @end Control_L+n ~.6 Control_L+w ~.6 x Return", W + "ABCDEｘ"),
+    "newfiletype": one("Tab @end Control_L+n ~.6 d Return Control_L+w ~.6 Tab Tab Return ~.6 x Return",
+                       W + "ABCDEｘ"),
 }
 
 # F10 is the input method's while it composes (Mozc makes half-width letters), and opens the

@@ -36,10 +36,14 @@ pub struct StatusLine {
 }
 
 impl DocumentView {
-    /// The file's whole path as the user is shown it (the home folder as `~`).
+    /// The file's whole path as the user is shown it (the home folder as `~`), or that there
+    /// is none.
     pub fn shown_path(&self) -> String {
+        let Some(place) = self.file_place() else {
+            return "まだ保存していません".into();
+        };
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        status::path_label(&self.place.name.opened_by, home.as_deref())
+        status::path_label(&place.name.opened_by, home.as_deref())
     }
 
     pub fn status_line(&self, cx: &App) -> StatusLine {

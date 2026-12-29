@@ -175,9 +175,10 @@ impl DocumentView {
     }
 
     /// Whether the document may move into another window now: not while text is being
-    /// composed, which belongs to this window's input method.
+    /// composed, which belongs to this window's input method, or while this view waits to be
+    /// told where to save.
     pub fn can_move(&self, cx: &App) -> bool {
-        !self.is_composing(cx)
+        !self.is_composing(cx) && !self.choosing_place
     }
 
     /// The document's state, to move it into another window; `None` when it may not move
@@ -270,7 +271,9 @@ impl DocumentView {
             this.show_picture(pictured, window, cx);
         } else if this.opened.is_ok() {
             this.refresh_counts(cx);
-            this.follow_disk(window, cx);
+            if this.path().is_some() {
+                this.follow_disk(window, cx);
+            }
         }
         // Plain text is always in the editor (`FileKind::initial_mode`).
         if this.mode == Mode::Source && this.editor.is_some() {

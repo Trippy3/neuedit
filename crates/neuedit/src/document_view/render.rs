@@ -33,12 +33,7 @@ impl DocumentView {
                 let (Some(state), Some(shelf)) = (&self.text_view, &self.shelf) else {
                     return div().into_any_element();
                 };
-                let base = self
-                    .place
-                    .path
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_default();
+                let base = self.path().and_then(Path::parent).map(Path::to_path_buf);
                 // The view scrolls across the whole width, so its scrollbar sits at the
                 // window's edge; side padding keeps the text in a readable column.
                 let pictures = shelf.clone();
@@ -47,7 +42,7 @@ impl DocumentView {
                     .plugin(MermaidPlugin(shelf.clone()))
                     .plugin(shelf.read(cx).texts())
                     .code_block_actions(|block, _, cx| code_actions::code_actions(block, cx))
-                    .image_source(move |uri| resolve_image(&pictures, &base, uri))
+                    .image_source(move |uri| resolve_image(&pictures, base.as_deref(), uri))
                     .on_link_click(|url, _, _, cx| cx.open_url(url))
                     .selectable(true)
                     .scrollable(true)
@@ -141,13 +136,19 @@ pub fn name_label(
 }
 
 /// Images resolve against the document's folder. A remote or data URL is left to GPUI, which
-/// has no way to load it here: such a picture is not shown.
-fn resolve_image(shelf: &Entity<Shelf>, base: &Path, uri: &SharedUri) -> ImageSource {
+/// has no way to load it here: such a picture is not shown. Without a folder (`base`), as in
+/// an untitled document, there is no telling which file a name is for.
+fn resolve_image(shelf: &Entity<Shelf>, base: Option<&Path>, uri: &SharedUri) -> ImageSource {
     let text = uri.as_ref();
     if text.contains("://") || text.starts_with("data:") {
         return ImageSource::Resource(Resource::Uri(uri.clone()));
     }
-    shelf::file(shelf, base.join(text), SharedString::from(text))
+    let name = SharedString::from(text);
+    match base {
+        Some(base) => shelf::file(shelf, base.join(text), name),
+        None if Path::new(text).is_absolute() => shelf::file(shelf, text.into(), name),
+        None => shelf::without_folder(shelf, name),
+    }
 }
 
 impl Focusable for DocumentView {

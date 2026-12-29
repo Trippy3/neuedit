@@ -91,7 +91,7 @@ impl Workspace {
         let shown = self.folders_shown();
         let path = self
             .active_document()
-            .map(|document| document.read(cx).path().to_path_buf());
+            .and_then(|document| Some(document.read(cx).path()?.to_path_buf()));
         folders.update(cx, |folders, cx| {
             folders.set_current(path.as_deref(), cx);
             if folders.is_shown() != shown {
@@ -111,7 +111,7 @@ impl Workspace {
             PaneEvent::Open(path) => {
                 // Selecting it would do nothing if it is selected.
                 let is_selected = (self.active_document())
-                    .is_some_and(|document| document.read(cx).path() == path);
+                    .is_some_and(|document| document.read(cx).path() == Some(path));
                 if is_selected {
                     self.focus_shown(window, cx);
                 } else if self.accepts_files() {

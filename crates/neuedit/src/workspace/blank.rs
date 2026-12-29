@@ -5,7 +5,7 @@ use gpui_kit::*;
 use ne_core::shortcut::{self, Shortcut};
 
 use super::Workspace;
-use crate::actions::OpenFiles;
+use crate::actions::{NewFile, OpenFiles};
 use crate::assets::{ICON_FOLDER, ICON_NEW_FILE, LOGO_DARK, LOGO_LIGHT, LOGO_SIZE};
 use crate::look::{KeyboardPlace, Look, icon};
 
@@ -86,19 +86,18 @@ impl Workspace {
         .hover(|style| style.bg(look.primary_hover))
         .on_click(cx.listener(|this, _, window, cx| this.choose_files(&OpenFiles, window, cx)))
         .children(look.ring(open_handle, keyboard, RADIUS, px(0.), window));
-        // TODO: comes with new files, and so does its key. Not to be released before that.
-        let keys = if mac { "⌘N" } else { "Ctrl+N" };
         let new = button(
             "blank-new",
             ICON_NEW_FILE,
             "新規ファイル",
-            Some(keys.into()),
+            shortcut::label(Shortcut::NewFile, mac),
             look.text,
         )
         .track_focus(new_handle)
         .border_1()
         .border_color(look.line)
         .hover(|style| style.bg(look.panel))
+        .on_click(cx.listener(|this, _, window, cx| this.new_file(&NewFile, window, cx)))
         .children(look.ring(new_handle, keyboard, RADIUS, px(1.), window));
         // A little above the middle, where it looks to be in it.
         let above_middle = window.viewport_size().height * 0.05;

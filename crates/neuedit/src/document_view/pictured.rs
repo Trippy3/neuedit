@@ -1,7 +1,7 @@
 //! A document that is a picture: it has no text, no source and nothing to save. Its file is
 //! followed on disk like any other, but read as a picture, and only while it is looked at.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::*;
 use ne_core::disk::Stamp;
@@ -82,7 +82,7 @@ impl DocumentView {
 
     fn ask_for_picture(&self, cx: &App) -> Option<Ask> {
         let pictured = self.pictured.as_ref()?;
-        let path = self.place.path.clone();
+        let path = self.path()?.to_path_buf();
         if !self.active {
             return Some(Ask::OnlyWhetherItIsThere(path));
         }
@@ -98,6 +98,7 @@ impl DocumentView {
             return;
         };
         self.follow_where_it_leads(file, cx);
+        let file = self.file().map(Path::to_path_buf).unwrap_or_default();
         let Some(pictured) = &mut self.pictured else {
             return;
         };
@@ -123,7 +124,7 @@ impl DocumentView {
             Found::New(stamp, read) => {
                 pictured.seen = stamp;
                 if let Err(refusal) = &read {
-                    let path = self.place.file().display();
+                    let path = file.display();
                     let error = told::line(&format!("picture not shown: {path}: {refusal}"));
                     eprintln!("{error}");
                 }
