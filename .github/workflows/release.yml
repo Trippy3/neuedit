@@ -235,24 +235,35 @@ jobs:
         with:
           name: dmg
           path: dmg
-      - name: Look at it as someone who installs from it
+      # Nothing below touches another file than this one.
+      - name: This is the file that was made
+        id: verified
+        working-directory: dmg
         env:
           SUMS: ${{ needs.dmg.outputs.sums }}
         run: |
-          (cd dmg && echo "$SUMS  SHA256SUMS" | shasum -a 256 --check - && shasum -a 256 --check --strict SHA256SUMS)
-          tools/try-dmg.sh dmg/*.dmg "$RUNNER_TEMP/pictures"
-      # What people do with it, on the same Mac. Each is told apart from the others.
+          echo "$SUMS  SHA256SUMS" | shasum -a 256 --check -
+          shasum -a 256 --check --strict SHA256SUMS
+      - name: Look at it as someone who installs from it
+        run: tools/try-dmg.sh dmg/*.dmg "$RUNNER_TEMP/pictures"
+      # What people do with it, on the same Mac, also if something was wrong with how it looks.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ !cancelled() && needs.check.outputs.older_image == 'true' }}
+        id: older
+        if: ${{ !cancelled() && steps.verified.outcome == 'success' && needs.check.outputs.older_image == 'true' }}
         with:
           name: older-image
           path: older-image
       - name: Put it in Applications, in place of the version before
         id: installed
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.verified.outcome == 'success' && steps.older.outcome != 'failure' }}
+        env:
+          OLDER: ${{ needs.check.outputs.older_image }}
         run: |
-          older=(older-image/*.dmg)
-          [ -e "${older[0]}" ] || older=()
+          older=()
+          if [ "$OLDER" = true ]; then
+              older=(older-image/*.dmg)
+              [ -f "${older[0]}" ] || { echo "::error::the version before is not here"; exit 1; }
+          fi
           tools/try-dmg-update.sh dmg/*.dmg ${older[@]+"${older[@]}"}
       - name: Offered by Finder, the default for nothing
         if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
