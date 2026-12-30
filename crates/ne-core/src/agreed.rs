@@ -23,15 +23,27 @@ const MOST_LINKS: usize = 40;
 /// The times of a folder do not tell whether it was moved, as every file made in it changes them
 /// too. But if nothing came to or left the folder it is in, it has not come to its name since.
 pub fn is_what_was_asked_about(path: &Path, asked: SystemTime) -> bool {
+    has_been_there_since(path, asked, keeps_time)
+}
+
+/// Whether the times of what is at a path count (`keeps_time`).
+type KeepsTime = fn(&Path) -> io::Result<bool>;
+
+fn has_been_there_since(path: &Path, asked: SystemTime, keeps_time: KeepsTime) -> bool {
     let led = std::path::absolute(path).and_then(|path| {
         let is_link = fs::symlink_metadata(&path)?.is_symlink();
-        Ok(!is_link && has_led_since(&path, asked, MOST_LINKS)?)
+        Ok(!is_link && has_led_since(&path, asked, keeps_time, MOST_LINKS)?)
     });
     led.unwrap_or(false)
 }
 
 /// Whether nothing on the way to `path` came or was led elsewhere since `asked`.
-fn has_led_since(path: &Path, asked: SystemTime, links: usize) -> io::Result<bool> {
+fn has_led_since(
+    path: &Path,
+    asked: SystemTime,
+    keeps_time: KeepsTime,
+    links: usize,
+) -> io::Result<bool> {
     for part in path.ancestors() {
         let own = fs::symlink_metadata(part)?;
         let same = !changed_since(&own, asked) || own.is_dir() && was_not_moved(part, asked)?;
@@ -40,7 +52,7 @@ fn has_led_since(path: &Path, asked: SystemTime, links: usize) -> io::Result<boo
         }
         if own.is_symlink() {
             let target = part.with_file_name(fs::read_link(part)?);
-            if links == 0 || !has_led_since(&target, asked, links - 1)? {
+            if links == 0 || !has_led_since(&target, asked, keeps_time, links - 1)? {
                 return Ok(false);
             }
         }
@@ -66,7 +78,8 @@ fn changed_since(own: &Metadata, asked: SystemTime) -> bool {
 }
 
 /// Whether `path` is on a disk that marks every change, and by the clock of this computer: a
-/// server has its own, and FAT does not tell of a move.
+/// server has its own, and FAT does not tell of a move. A guide to when asking again can be left
+/// out, not a proof.
 #[cfg(target_os = "linux")]
 fn keeps_time(path: &Path) -> io::Result<bool> {
     const EXT4: u32 = 0xEF53;
@@ -74,7 +87,6 @@ fn keeps_time(path: &Path) -> io::Result<bool> {
     const XFS: u32 = 0x5846_5342;
     const F2FS: u32 = 0xF2F5_2010;
     const TMPFS: u32 = 0x0102_1994;
-    const OVERLAY: u32 = 0x794C_7630;
     // Opened as itself, were it a link, and without reading it.
     let itself = fs::OpenOptions::new()
         .read(true)
@@ -87,7 +99,7 @@ fn keeps_time(path: &Path) -> io::Result<bool> {
     }
     // SAFETY: filled in, as the call succeeded. The kinds have 32 bits.
     let kind = unsafe { disk.assume_init() }.f_type as u32;
-    Ok([EXT4, BTRFS, XFS, F2FS, TMPFS, OVERLAY].contains(&kind))
+    Ok([EXT4, BTRFS, XFS, F2FS, TMPFS].contains(&kind))
 }
 
 /// Not looked at where the dialog's question is never relied on.
@@ -108,6 +120,11 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    /// On a disk whose times count, whatever the tests run on.
+    fn was_there(path: &Path, asked: SystemTime) -> bool {
+        has_been_there_since(path, asked, |_| Ok(true))
+    }
 
     struct Made(tempfile::TempDir);
 
@@ -145,12 +162,12 @@ mod tests {
         // Others may make files beside it, or further up.
         fs::write(dir.path().join("folder").join("b"), "x").unwrap();
         for path in [&file, &through] {
-            assert!(is_what_was_asked_about(path, asked), "{path:?}");
+            assert!(was_there(path, asked), "{path:?}");
         }
         let asked = later();
         fs::write(dir.path().join("b"), "x").unwrap();
         for path in [&file, &through] {
-            assert!(is_what_was_asked_about(path, asked), "{path:?}");
+            assert!(was_there(path, asked), "{path:?}");
         }
     }
 
@@ -161,7 +178,7 @@ mod tests {
         fs::write(dir.path().join("folder").join("b"), "x").unwrap();
         fs::write(dir.path().join("b"), "x").unwrap();
         for path in [&file, &through] {
-            assert!(!is_what_was_asked_about(path, asked), "{path:?}");
+            assert!(!was_there(path, asked), "{path:?}");
         }
         // It holds what the path names before it goes back up.
         let inner = dir.path().join("folder").join("inner");
@@ -171,8 +188,21 @@ mod tests {
         fs::rename(dir.path().join("folder"), &moved).unwrap();
         fs::write(moved.join("c"), "x").unwrap();
         let around = moved.join("inner").join("..").join("a");
-        assert!(!is_what_was_asked_about(&around, asked));
-        // Not a disk whose times count.
+        assert!(!was_there(&around, asked));
+    }
+
+    #[test]
+    fn nor_was_one_where_times_do_not_count() {
+        let (_dir, file, through, asked) = made();
+        for path in [&file, &through] {
+            assert!(!has_been_there_since(path, asked, |_| Ok(false)));
+            let unknown = |_: &Path| Err(io::Error::other("unknown"));
+            assert!(!has_been_there_since(path, asked, unknown));
+            if cfg!(not(target_os = "linux")) {
+                assert!(!is_what_was_asked_about(path, asked));
+            }
+        }
+        // There only on Linux, and never on a disk.
         assert!(!is_what_was_asked_about(
             Path::new("/proc/version"),
             later()
@@ -182,10 +212,10 @@ mod tests {
     #[test]
     fn a_file_that_came_or_changed_was_not() {
         let (dir, file, through, asked) = made();
-        assert!(!is_what_was_asked_about(&dir.path().join("none"), asked));
+        assert!(!was_there(&dir.path().join("none"), asked));
         fs::write(&file, "y").unwrap();
         for path in [&file, &through] {
-            assert!(!is_what_was_asked_about(path, asked), "{path:?}");
+            assert!(!was_there(path, asked), "{path:?}");
         }
     }
 
@@ -194,8 +224,8 @@ mod tests {
         let (dir, file, _, asked) = made();
         let link = dir.path().join("new");
         symlink(&file, &link).unwrap();
-        assert!(!is_what_was_asked_about(&link, asked));
-        assert!(!is_what_was_asked_about(&link, later()));
+        assert!(!was_there(&link, asked));
+        assert!(!was_there(&link, later()));
     }
 
     #[test]
@@ -203,18 +233,18 @@ mod tests {
         let (dir, file, through, asked) = made();
         let moved = dir.path().join("moved");
         fs::rename(dir.path().join("folder"), &moved).unwrap();
-        assert!(!is_what_was_asked_about(&moved.join("a"), asked));
+        assert!(!was_there(&moved.join("a"), asked));
         // Whatever was made in it since.
         fs::write(moved.join("b"), "x").unwrap();
-        assert!(!is_what_was_asked_about(&moved.join("a"), asked));
+        assert!(!was_there(&moved.join("a"), asked));
         fs::rename(&moved, dir.path().join("folder")).unwrap();
         let asked = later();
-        assert!(is_what_was_asked_about(&file, asked));
+        assert!(was_there(&file, asked));
         // The link to the folder is another one.
         let link = dir.path().join("link");
         fs::remove_file(&link).unwrap();
         symlink(dir.path().join("folder"), &link).unwrap();
-        assert!(!is_what_was_asked_about(&through, asked));
-        assert!(is_what_was_asked_about(&file, asked));
+        assert!(!was_there(&through, asked));
+        assert!(was_there(&file, asked));
     }
 }
