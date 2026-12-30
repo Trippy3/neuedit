@@ -5,11 +5,14 @@
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Shortcut {
+    Settings,
+    NewFile,
     OpenFiles,
     /// Show or hide the folder pane.
     ToggleFolders,
     ToggleMode,
     Save,
+    SaveAs,
     ToggleTheme,
     /// The four for a picture.
     ZoomIn,
@@ -66,10 +69,20 @@ const fn bind(shortcut: Shortcut, key: Key, shift: bool) -> Binding {
 }
 
 pub const BINDINGS: &[Binding] = &[
+    Binding {
+        held: Held::CmdOnMac,
+        ..bind(Shortcut::Settings, Key::Char(','), false)
+    },
+    // On macOS, Ctrl+N goes to the next line of a text.
+    Binding {
+        held: Held::CmdOnMac,
+        ..bind(Shortcut::NewFile, Key::Char('n'), false)
+    },
     bind(Shortcut::OpenFiles, Key::Char('o'), false),
     bind(Shortcut::ToggleFolders, Key::Char('b'), false),
     bind(Shortcut::ToggleMode, Key::Char('e'), false),
     bind(Shortcut::Save, Key::Char('s'), false),
+    bind(Shortcut::SaveAs, Key::Char('s'), true),
     bind(Shortcut::ToggleTheme, Key::Char('t'), true),
     bind(Shortcut::ZoomIn, Key::Char('+'), false),
     // The same key without Shift, where `+` needs it.
@@ -127,6 +140,7 @@ impl Key {
             "Page_Up" => Some(Key::PageUp),
             "Page_Down" => Some(Key::PageDown),
             "F10" => Some(Key::F10),
+            "comma" => Some(Key::Char(',')),
             _ => {
                 let mut chars = name.chars();
                 match (chars.next(), chars.next()) {
@@ -238,7 +252,23 @@ mod tests {
         assert_eq!(lookup(Key::Char('e'), true, true, false), None);
         assert_eq!(lookup(Key::Char('e'), true, false, true), None);
         assert_eq!(lookup(Key::Tab, false, false, false), None);
-        assert_eq!(lookup(Key::Char('n'), true, false, false), None);
+        assert_eq!(lookup(Key::Char('n'), true, false, true), None);
+    }
+
+    #[test]
+    fn a_new_file_is_for_cmd_alone_on_macos() {
+        let new = Some(Shortcut::NewFile);
+        assert_eq!(lookup(Key::Char('n'), true, false, false), new);
+        let binding = BINDINGS
+            .iter()
+            .find(|binding| Some(binding.shortcut) == new);
+        assert_eq!(binding.unwrap().keystrokes(true), ["cmd-n"]);
+        assert_eq!(label(Shortcut::NewFile, true).as_deref(), Some("⌘N"));
+        assert_eq!(label(Shortcut::SaveAs, true).as_deref(), Some("⇧⌘S"));
+        assert_eq!(
+            label(Shortcut::SaveAs, false).as_deref(),
+            Some("Ctrl+Shift+S")
+        );
     }
 
     /// On macOS, Ctrl+Q is not the key for it.

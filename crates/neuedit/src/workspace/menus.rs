@@ -7,6 +7,7 @@ use ne_core::kind::Mode;
 use ne_core::menu::State;
 
 use super::Workspace;
+use crate::update;
 
 /// Keep the menu bar right: when something changes in the window in use, and when another one
 /// becomes that. Without any window, `macos::init_menus` does it.
@@ -32,18 +33,17 @@ impl Workspace {
         State {
             source: self.switches_mode(cx)
                 && self
-                    .tabs
-                    .active_item()
-                    .is_some_and(|tab| tab.document.read(cx).mode() == Mode::Source),
+                    .active_document()
+                    .is_some_and(|document| document.read(cx).mode() == Mode::Source),
             sidebar: self.folders_shown(),
             dark: cx.theme().mode.is_dark(),
+            newer: update::newer(cx),
         }
     }
 
     /// Whether the selected file can be shown rendered and as its source.
     pub(super) fn switches_mode(&self, cx: &App) -> bool {
-        self.tabs
-            .active_item()
-            .is_some_and(|tab| tab.document.read(cx).switches_mode())
+        self.active_document()
+            .is_some_and(|document| document.read(cx).switches_mode())
     }
 }

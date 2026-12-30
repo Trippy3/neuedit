@@ -10,6 +10,7 @@ use gpui_webview::WebView;
 use ne_core::disk::{self, OpenSize, Stamp};
 use ne_core::document::{self, Format};
 use ne_core::kind::{FileKind, Mode};
+use ne_core::rights::Rights;
 use ne_core::serve;
 use ne_core::shortcut::Shortcut;
 use ne_core::syntax::Syntax;
@@ -23,23 +24,28 @@ mod code_actions;
 mod outside;
 mod page_window;
 mod pictured;
+mod place;
 mod render;
 mod save;
+mod save_as;
 mod scroll;
 mod spot;
 mod status;
 mod svg;
+mod target;
 mod typography;
 
 pub use carry::{Carried, NewPage};
-pub use close::LOST_UNLESS_SAVED;
+pub use close::{Closing, LOST_UNLESS_SAVED};
 pub use outside::DiskStatus;
+pub use place::{FileName, Untitled, file_name};
+use place::{FilePlace, Place};
 pub use render::{TAB_DOT, name_label, tab_dot};
 
 use crate::actions::{ToggleMode, ToggleTheme, action_for};
 use crate::picture::shelf::Shelf;
 use crate::syntax_colors::SyntaxColors;
-use crate::{html, linux, theme, timing};
+use crate::{html, linux, timing};
 
 /// Emitted when the tab's label or the window title may need to change.
 pub enum DocumentEvent {
@@ -52,36 +58,19 @@ pub enum DocumentEvent {
     Show,
 }
 
-/// How a path names a file, to find the file's document if it is open.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FileName {
-    /// The file it leads to (`disk::identity`).
-    pub identity: PathBuf,
-    /// The path itself, made absolute.
-    pub opened_by: PathBuf,
-}
-
-impl FileName {
-    pub fn of(path: &Path) -> Self {
-        Self {
-            identity: disk::identity(path),
-            opened_by: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
-        }
-    }
-}
-
-pub fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// The file as last read from or written to disk.
 #[derive(Clone)]
 struct Opened {
     text: String,
     format: Format,
     stamp: Stamp,
+    /// Who could read the file then, for a copy of it. `None`: not known.
+    rights: Option<Rights>,
+    /// The file it was read from or last saved to (`target`). `None`: it is not of a file.
+    file: Option<PathBuf>,
+    /// It was read from there as the path had come to lead there, and nobody has looked yet
+    /// whether that file is open in another tab.
+    may_be_beside: bool,
 }
 
 /// Whether a document of `kind` may hold the file `file` (where its path leads): read
@@ -92,6 +81,7 @@ pub(super) fn may_hold(kind: FileKind, file: &Path) -> bool {
     kind != FileKind::Html || serve::may_be_page(file)
 }
 
+/// Read the file `path`, which is no link (`disk::identity`).
 fn open(path: &Path) -> Result<Opened, String> {
     let len = std::fs::metadata(path)
         .map_err(|error| disk::why(&error))?
@@ -109,6 +99,9 @@ fn open(path: &Path) -> Result<Opened, String> {
         text: decoded.text,
         format: decoded.format,
         stamp: loaded.stamp,
+        rights: loaded.rights,
+        file: Some(path.to_path_buf()),
+        may_be_beside: false,
     })
 }
 
@@ -119,26 +112,26 @@ impl Opened {
             text: String::new(),
             format: Format::default(),
             stamp: Stamp::of(&[]),
+            rights: None,
+            file: None,
+            may_be_beside: false,
         }
     }
 }
 
-/// What the file `identity`, opened as `path`, is. One that cannot be read is what its name
-/// says: opening it tells why.
-fn kind_of(path: &Path, identity: &Path) -> FileKind {
-    match disk::read_head(identity) {
-        Ok(head) => FileKind::of(path, &head.bytes, head.whole()),
-        Err(_) => FileKind::from_path(path),
+/// What the file at `place` is. One that cannot be read is what its name says: opening it
+/// tells why.
+fn kind_of(place: &FilePlace) -> FileKind {
+    match disk::read_head(place.file()) {
+        Ok(head) => FileKind::of(&place.path, &head.bytes, head.whole()),
+        Err(_) => FileKind::from_path(&place.path),
     }
 }
 
 pub struct DocumentView {
-    path: PathBuf,
-    /// `path` made absolute: the path the file was named by.
-    opened_by: PathBuf,
-    /// The file's identity (`disk::identity`), to find a file that is already open.
-    /// Follows a symbolic link that comes to lead elsewhere.
-    identity: PathBuf,
+    place: Place,
+    /// The dialog that asks where to save is open.
+    choosing_place: bool,
     kind: FileKind,
     mode: Mode,
     opened: Result<Opened, String>,
@@ -207,77 +200,99 @@ impl DocumentView {
     pub fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Read by the file's own path, so what is read is the file it is known as. A link
         // that moves meanwhile is followed on the check that comes with watching.
-        let identity = disk::identity(&path);
-        let kind = kind_of(&path, &identity);
+        let place = FilePlace::of(path);
+        let kind = kind_of(&place);
         let opened = match kind {
             FileKind::Picture => Ok(Opened::nothing()),
-            _ => open(&identity),
+            _ => open(place.file()),
         };
         timing::mark("file_read");
-        let mut this = Self::empty(path, identity, kind, opened, cx);
+        let mut this = Self::empty(Place::File(place), kind, opened, cx);
         this.watch_keys(window, cx);
-        if let Ok(opened) = &this.opened {
-            match kind {
-                FileKind::Markdown => {
-                    let text = opened.text.clone();
-                    let text_view =
-                        cx.new(|cx| TextViewState::markdown(text.as_str(), cx).hit_testable(true));
-                    this.set_text_view(Some(text_view), cx);
-                    this.show_pictures_of(cx.new(Shelf::new), cx);
-                }
-                FileKind::Html if !may_hold(kind, &this.identity) => {
-                    let name = this
-                        .identity
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy();
-                    this.opened = Err(format!("リンク先の {name} は HTML として表示できません。"));
-                }
-                FileKind::Html => {
-                    let page = html::PageBytes::new(document::encode(&opened.text, opened.format));
-                    let dark = cx.theme().mode.is_dark();
-                    // Made from the file read, not by following the link again.
-                    let file = this.identity.clone();
-                    match html::build(&file, page.clone(), dark, window, cx) {
-                        Ok(preview) => {
-                            this.show_preview(preview, window, cx);
-                            this.preview_from = Some(this.identity.clone());
-                            this.page = Some(page);
-                        }
-                        Err(error) => this.opened = Err(format!("WebView を作れません: {error:#}")),
-                    }
-                }
-                FileKind::Svg => this.open_svg(window, cx),
-                FileKind::Picture => this.show_picture(None, window, cx),
-                FileKind::Text => {
-                    this.ensure_editor(window, cx);
-                    this.focus_editor(window, cx);
-                }
-            }
-        }
+        this.show_as_kind(window, cx);
         if this.opened.is_ok() && this.pictured.is_none() {
             this.refresh_counts(cx);
             this.follow_disk(window, cx);
         }
         // Shortcuts need a focused element; the view starts with nothing focused.
-        if this.editor.is_none() {
-            this.focus_handle.focus(window, cx);
+        match this.editor {
+            Some(_) => this.focus_editor(window, cx),
+            None => this.focus_handle.focus(window, cx),
         }
         this
     }
 
+    /// A document that has no file until it is saved, open for writing.
+    pub fn untitled(
+        untitled: Untitled,
+        kind: FileKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let opened = Ok(Opened::nothing());
+        let mut this = Self::empty(Place::Untitled(untitled), kind, opened, cx);
+        this.watch_keys(window, cx);
+        this.show_as_kind(window, cx);
+        this.mode = Mode::Source;
+        this.ensure_editor(window, cx);
+        this.refresh_counts(cx);
+        this.focus_editor(window, cx);
+        this
+    }
+
+    /// Make what shows a document of its kind.
+    fn show_as_kind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(opened) = &self.opened else {
+            return;
+        };
+        match self.kind {
+            FileKind::Markdown => {
+                let text = opened.text.clone();
+                let text_view =
+                    cx.new(|cx| TextViewState::markdown(text.as_str(), cx).hit_testable(true));
+                self.set_text_view(Some(text_view), cx);
+                self.show_pictures_of(cx.new(Shelf::new), cx);
+            }
+            FileKind::Html => self.open_page(window, cx),
+            FileKind::Svg => self.open_svg(window, cx),
+            FileKind::Picture => self.show_picture(None, window, cx),
+            FileKind::Text => self.ensure_editor(window, cx),
+        }
+    }
+
+    fn open_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Ok(opened), Some(file)) = (&self.opened, self.file()) else {
+            return;
+        };
+        if !may_hold(self.kind, file) {
+            let name = file_name(file);
+            self.opened = Err(format!("リンク先の {name} は HTML として表示できません。"));
+            return;
+        }
+        let page = html::PageBytes::new(document::encode(&opened.text, opened.format));
+        let dark = cx.theme().mode.is_dark();
+        // Made from the file read, not by following the link again.
+        let file = file.to_path_buf();
+        match html::build(&file, page.clone(), dark, window, cx) {
+            Ok(preview) => {
+                self.show_preview(preview, window, cx);
+                self.preview_from = Some(file);
+                self.page = Some(page);
+            }
+            Err(error) => self.opened = Err(format!("WebView を作れません: {error:#}")),
+        }
+    }
+
     /// A document of `opened`, showing nothing yet and not following the disk.
     fn empty(
-        path: PathBuf,
-        identity: PathBuf,
+        place: Place,
         kind: FileKind,
         opened: Result<Opened, String>,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
-            identity,
-            opened_by: std::path::absolute(&path).unwrap_or_else(|_| path.clone()),
-            path,
+            place,
+            choosing_place: false,
             kind,
             mode: kind.initial_mode(),
             opened,
@@ -318,27 +333,9 @@ impl DocumentView {
         }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     /// Why the file could not be opened, if it could not. Such a tab does not follow the file.
     pub fn failure(&self) -> Option<&str> {
         self.opened.as_ref().err().map(String::as_str)
-    }
-
-    /// Whether this document was opened by the path `name` was given as. This counts on
-    /// its own for a link that moved on before the watch told this document.
-    pub fn opened_as(&self, name: &FileName) -> bool {
-        self.opened_by == name.opened_by
-    }
-
-    /// Whether this document is the file `name` leads to, and can show it. Two documents
-    /// can be: a link may come to lead to a file open in another tab. An HTML document
-    /// whose link leads to a file it may not show (`serve::may_be_page`) only follows
-    /// that file, waiting for the link to come back; named, the file opens on its own.
-    pub fn is_file(&self, name: &FileName) -> bool {
-        self.identity == name.identity && may_hold(self.kind, &self.identity)
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -465,12 +462,12 @@ impl DocumentView {
     /// Make the source editor, holding `text`.
     fn make_editor(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let mut colors = None;
+        let syntax = self.syntax();
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .line_number(true)
                 .searchable(true);
-            colors = Syntax::from_path(&self.path)
-                .map(|syntax| SyntaxColors::new(syntax, text.len(), &mut state, cx));
+            colors = syntax.map(|syntax| SyntaxColors::new(syntax, text.len(), &mut state, cx));
             state.default_value(text)
         });
         let subscription = cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
@@ -497,6 +494,29 @@ impl DocumentView {
         }
         self.editor = Some(editor);
         self.colors = colors;
+    }
+
+    fn syntax(&self) -> Option<Syntax> {
+        match self.path() {
+            Some(path) => Syntax::from_path(path),
+            None => (self.kind == FileKind::Markdown).then_some(Syntax::Markdown),
+        }
+    }
+
+    /// Color the editor's text as its name, which is new, tells.
+    fn recolor(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let syntax = self.syntax();
+        self.colors = editor.update(cx, |editor, cx| {
+            let bytes = editor.text().len();
+            let colors = syntax.map(|syntax| SyntaxColors::new(syntax, bytes, editor, cx));
+            if colors.is_none_or(SyntaxColors::left_out) {
+                SyntaxColors::clear(editor, cx);
+            }
+            colors
+        });
     }
 
     /// Color the editor's text, or stop to, if it has come to another size.
@@ -688,8 +708,8 @@ impl DocumentView {
         cx.spawn(async move |_, _| receiver.await.ok().flatten())
     }
 
-    fn toggle_theme(&mut self, _: &ToggleTheme, window: &mut Window, cx: &mut Context<Self>) {
-        theme::toggle(window, cx);
+    fn toggle_theme(&mut self, _: &ToggleTheme, _: &mut Window, cx: &mut Context<Self>) {
+        crate::settings::toggle_theme(cx);
     }
 }
 

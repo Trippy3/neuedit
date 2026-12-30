@@ -210,6 +210,10 @@ impl Shelf {
         let Some(kept) = self.pictures.get_mut(picture) else {
             return;
         };
+        if matches!(picture, Picture::WithoutFolder(_)) {
+            kept.refusal = Some(Refusal::NoFolder);
+            return;
+        }
         let known = kept.is_held() || kept.refusal.is_some();
         let mark = kept.mark.filter(|_| known);
         let renderer = cx.svg_renderer();
@@ -347,8 +351,16 @@ pub fn source(shelf: &Entity<Shelf>, picture: Picture) -> ImageSource {
 /// The picture in the file `path`, which the text calls `name`. Why it is not shown stands
 /// in its place.
 pub fn file(shelf: &Entity<Shelf>, path: PathBuf, name: SharedString) -> ImageSource {
+    or_notice(shelf, Picture::File(path.into()), name)
+}
+
+/// What stands in the place of a picture whose document has no folder to find it from.
+pub fn without_folder(shelf: &Entity<Shelf>, name: SharedString) -> ImageSource {
+    or_notice(shelf, Picture::WithoutFolder(name.as_ref().into()), name)
+}
+
+fn or_notice(shelf: &Entity<Shelf>, picture: Picture, name: SharedString) -> ImageSource {
     let shelf = shelf.clone();
-    let picture = Picture::File(path.into());
     ImageSource::Custom(Arc::new(move |window, cx| {
         let view = window.current_view();
         let answer = shelf.update(cx, |shelf, cx| shelf.image(&picture, view, cx));
@@ -390,7 +402,7 @@ impl Picture {
     fn path(&self) -> Option<&Path> {
         match self {
             Self::File(path) => Some(path),
-            Self::Drawing(_) => None,
+            Self::WithoutFolder(_) | Self::Drawing(_) => None,
         }
     }
 }

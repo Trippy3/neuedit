@@ -8,6 +8,7 @@ use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::*;
 use ne_core::menu::{Command, State};
 use ne_core::shortcut::Shortcut;
+use ne_core::update::Version;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{
@@ -16,9 +17,11 @@ use objc2_app_kit::{
 use objc2_foundation::{NSBundle, NSDictionary, NSString};
 
 use crate::actions::{
-    CloseTab, MoveToNewWindow, NextTab, OpenFiles, OwnSize, PreviousTab, Quit, Save, ToggleFolders,
-    ToggleMode, ToggleTheme, ZoomIn, ZoomOut, ZoomToFit,
+    CloseTab, MoveToNewWindow, NewFile, NextTab, OpenFiles, OpenSettings, OwnSize, PreviousTab,
+    Quit, Save, SaveAs, ShowUpdate, ToggleFolders, ToggleMode, ToggleTheme, ZoomIn, ZoomOut,
+    ZoomToFit,
 };
+use crate::update;
 
 actions!(macos, [About, HideApp, HideOthers, ShowAll, Minimize, Zoom]);
 
@@ -38,12 +41,15 @@ fn says(command: Command) -> &'static str {
 }
 
 thread_local! {
+    /// The version that the item for an update names.
+    static NEWER: Cell<Option<Version>> = const { Cell::new(None) };
     /// What the menu says now: this is asked at every change in a window.
     static TOLD: Cell<State> = const {
         Cell::new(State {
             source: false,
             sidebar: false,
             dark: false,
+            newer: None,
         })
     };
 }
@@ -60,6 +66,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.set_menus(menus(cx.theme().mode.is_dark()));
     name_windows_menu();
+    tell_newer(update::newer(cx));
     cx.observe_global::<Theme>(|cx| tell_dark(cx.theme().mode.is_dark()))
         .detach();
     cx.on_window_closed(|cx, _| {
@@ -103,6 +110,27 @@ pub fn tell(shown: State) {
         if let Some(item) = item {
             item.setTitle(&title(shown.source, shown.sidebar));
         }
+    }
+}
+
+/// Offer the update to `newer`, right below what tells about Neu Edit. Without one, the item is
+/// there and hidden.
+pub fn tell_newer(newer: Option<Version>) {
+    let title = |newer| {
+        let state = State {
+            newer,
+            ..State::default()
+        };
+        NSString::from_str(&Command::Update.says(state, true))
+    };
+    let app = MainThreadMarker::new().map(NSApplication::sharedApplication);
+    let item = app
+        .and_then(|app| app.mainMenu()?.itemAtIndex(0)?.submenu())
+        .and_then(|menu| menu.itemWithTitle(&title(NEWER.get())));
+    if let Some(item) = item {
+        item.setTitle(&title(newer));
+        item.setHidden(newer.is_none());
+        NEWER.set(newer);
     }
 }
 
@@ -155,6 +183,9 @@ fn menus(dark: bool) -> Vec<Menu> {
     vec![
         Menu::new("Neu Edit").items([
             MenuItem::action(says(Command::About), About),
+            MenuItem::action(says(Command::Update), ShowUpdate),
+            MenuItem::separator(),
+            MenuItem::action(says(Command::Own(Shortcut::Settings)), OpenSettings),
             MenuItem::separator(),
             MenuItem::action("Neu Editを非表示", HideApp),
             MenuItem::action("ほかを非表示", HideOthers),
@@ -163,10 +194,12 @@ fn menus(dark: bool) -> Vec<Menu> {
             MenuItem::action(says(Command::Own(Shortcut::Quit)), Quit),
         ]),
         Menu::new("ファイル").items([
+            MenuItem::action(says(Command::Own(Shortcut::NewFile)), NewFile),
             MenuItem::action(says(Command::Own(Shortcut::OpenFiles)), OpenFiles),
             MenuItem::separator(),
             MenuItem::action(says(Command::Own(Shortcut::CloseTab)), CloseTab),
             MenuItem::action(says(Command::Own(Shortcut::Save)), Save),
+            MenuItem::action(says(Command::Own(Shortcut::SaveAs)), SaveAs),
         ]),
         Menu::new("編集").items([
             MenuItem::os_action(says(Command::Undo), Undo, OsAction::Undo),

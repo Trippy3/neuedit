@@ -9,7 +9,8 @@ use ne_core::config::WindowMode;
 use ne_core::told;
 
 use super::{Workspace, window_title};
-use crate::document_view::{DiskStatus, FileName};
+use crate::actions::OpenSettings;
+use crate::document_view::{DiskStatus, FileName, file_name};
 use crate::{front, input_order, timing};
 
 const WINDOW_SIZE: Size<Pixels> = size(px(1100.), px(820.));
@@ -92,12 +93,16 @@ fn failures(named: &[FileName], cx: &mut App) -> Vec<String> {
             continue;
         };
         let workspace = workspace.read(cx);
-        let Some(document) = workspace.tabs.get(index).map(|tab| tab.document.read(cx)) else {
+        let Some(document) = workspace
+            .tabs
+            .get(index)
+            .and_then(|tab| Some(tab.document()?.read(cx)))
+        else {
             continue;
         };
         if let Some(error) = document.failure() {
             // The error may have a name in it too: that of the file a link leads to.
-            let path = document.path().display();
+            let path = document.path().unwrap_or(&name.opened_by).display();
             let line = told::line(&format!("開けませんでした：{path}（{error}）"));
             if !said.contains(&line) {
                 said.push(line);
@@ -145,7 +150,7 @@ fn place(
     }
     for (handle, workspace) in cx.update(|cx| takers(into, cx)) {
         let (accepts, blank) = workspace.read_with(cx, |workspace, _| {
-            (workspace.accepts_files(), workspace.blank)
+            (workspace.accepts_files(), workspace.without_file())
         });
         if !accepts || (mode == WindowMode::Windows && !blank) {
             continue;
@@ -187,7 +192,9 @@ fn takers(
 ) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
     let mut windows = workspaces(cx);
     windows.reverse();
-    windows.sort_by_key(|(handle, workspace)| (Some(*handle) != into, !workspace.read(cx).blank));
+    windows.sort_by_key(|(handle, workspace)| {
+        (Some(*handle) != into, !workspace.read(cx).without_file())
+    });
     windows
 }
 
@@ -212,6 +219,37 @@ pub async fn open_blank(cx: &mut AsyncApp) -> anyhow::Result<()> {
         })
     });
     opening.await?;
+    Ok(())
+}
+
+/// Open a window with an untitled document, to be saved in `folder`.
+pub fn open_untitled(
+    folder: Option<PathBuf>,
+    cx: &mut App,
+) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Workspace>)>> {
+    let bounds = Bounds::centered(None, WINDOW_SIZE, cx);
+    let title = window_title(None, false, &DiskStatus::InSync);
+    open_window_with(bounds, title, cx, move |workspace, window, cx| {
+        workspace.add_untitled(folder, window, cx);
+    })
+}
+
+/// Open the settings in a window without a file.
+pub async fn open_with_settings(cx: &mut AsyncApp) -> anyhow::Result<()> {
+    open_blank(cx).await?;
+    let blank = cx.update(|cx| {
+        let windows = takers(None, cx).into_iter();
+        windows
+            .filter(|(_, workspace)| workspace.read(cx).blank)
+            .collect::<Vec<_>>()
+    });
+    if let Some((handle, workspace)) = blank.into_iter().next() {
+        handle.update(cx, |_, window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_settings(&OpenSettings, window, cx);
+            });
+        })?;
+    }
     Ok(())
 }
 
@@ -240,11 +278,31 @@ async fn next_frames(handles: HashSet<AnyWindowHandle>, cx: &mut AsyncApp) {
     futures::future::select(futures::future::join_all(frames), Box::pin(limit)).await;
 }
 
-/// Whether the file `name` is open in a live window that is not closing.
+/// Whether the file `name` is open in a live window that is not closing. Also right when
+/// asked from within a window, which cannot be updated again then.
 fn is_open(name: &FileName, cx: &mut App) -> bool {
+    let live = cx.windows();
     tabs_named(name, cx)
         .into_iter()
-        .any(|(handle, _, _)| handle.update(cx, |_, _, _| ()).is_ok())
+        .any(|(handle, _, _)| live.contains(&handle))
+}
+
+/// Whether another document than `own` is the file `name`, or leads to it by now, in a live
+/// window that is not closing. Not to be asked from within a workspace, or another document.
+pub fn is_open_beside(own: EntityId, name: &FileName, cx: &mut App) -> bool {
+    let live = cx.windows();
+    workspaces(cx)
+        .into_iter()
+        .filter(|(handle, workspace)| live.contains(handle) && workspace.read(cx).keeps_files())
+        .any(|(_, workspace)| {
+            workspace.read(cx).documents().any(|document| {
+                if document.entity_id() == own {
+                    return false;
+                }
+                let document = document.read(cx);
+                document.opened_as(name) || document.is_file(name) || document.leads_to(name)
+            })
+        })
 }
 
 /// The tabs that show the file `name`, in windows that are not closing, best first: the
@@ -260,7 +318,10 @@ fn tabs_named(name: &FileName, cx: &mut App) -> Vec<(AnyWindowHandle, Entity<Wor
     for same_path in [true, false] {
         for (handle, workspace) in &workspaces {
             let index = workspace.read(cx).tabs.position(|tab| {
-                let document = tab.document.read(cx);
+                let Some(document) = tab.document() else {
+                    return false;
+                };
+                let document = document.read(cx);
                 if same_path {
                     document.opened_as(name)
                 } else {
@@ -322,7 +383,7 @@ fn open_window(
 ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Workspace>)>> {
     let bounds = Bounds::centered(None, WINDOW_SIZE, cx);
     let title = window_title(
-        paths.first().map(PathBuf::as_path),
+        paths.first().map(|path| file_name(path)).as_deref(),
         false,
         &DiskStatus::InSync,
     );

@@ -3,6 +3,7 @@
 //! added in one place. How a menu looks and what can be used in it is the app's.
 
 use crate::shortcut::Shortcut;
+use crate::update::Version;
 
 /// What an item does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -10,6 +11,8 @@ pub enum Command {
     /// One of Neu Edit's own, which has a shortcut.
     Own(Shortcut),
     About,
+    /// How to get the newer version. Only there while one is known.
+    Update,
     Undo,
     Redo,
     Cut,
@@ -34,6 +37,8 @@ pub struct State {
     pub source: bool,
     pub sidebar: bool,
     pub dark: bool,
+    /// The version that Neu Edit can be updated to.
+    pub newer: Option<Version>,
 }
 
 const fn own(shortcut: Shortcut) -> Item {
@@ -75,14 +80,18 @@ const TABS: &[Item] = &[
 /// The menu of the window, where the desktop has no menu bar for apps. What closes everything
 /// is at the end, apart from what closes a tab.
 pub const WINDOW: &[Item] = &[
+    own(Shortcut::NewFile),
     own(Shortcut::OpenFiles),
     own(Shortcut::Save),
+    own(Shortcut::SaveAs),
     Item::Line,
     Item::Menu("編集", EDIT),
     Item::Menu("表示", VIEW),
     Item::Menu("タブ", TABS),
     Item::Line,
+    own(Shortcut::Settings),
     Item::Do(Command::About),
+    Item::Do(Command::Update),
     Item::Line,
     own(Shortcut::Quit),
 ];
@@ -93,6 +102,7 @@ impl Command {
         let words = |on_mac, elsewhere| if mac { on_mac } else { elsewhere };
         match self {
             Command::About => words("Neu Editについて", "Neu Edit について"),
+            Command::Update => "更新があります",
             Command::Undo => "取り消す",
             Command::Redo => "やり直す",
             Command::Cut => words("カット", "切り取り"),
@@ -101,8 +111,11 @@ impl Command {
             Command::SelectAll => words("すべてを選択", "すべて選択"),
             Command::Find => "検索…",
             Command::Own(shortcut) => match shortcut {
+                Shortcut::Settings => "設定…",
+                Shortcut::NewFile => "新規ファイル",
                 Shortcut::OpenFiles => "開く…",
                 Shortcut::Save => "保存",
+                Shortcut::SaveAs => words("別名で保存…", "名前を付けて保存…"),
                 Shortcut::ToggleMode if state.source => words("閲覧に戻る", "プレビューを表示"),
                 Shortcut::ToggleMode => "ソースを表示",
                 Shortcut::ToggleFolders if state.sidebar => "サイドバーを非表示",
@@ -122,6 +135,20 @@ impl Command {
                 Shortcut::Menu => "メニュー",
             },
         }
+    }
+
+    /// The label, with what else the item tells.
+    pub fn says(self, state: State, mac: bool) -> String {
+        let label = self.label(state, mac);
+        match (self, state.newer) {
+            (Command::Update, Some(newer)) => format!("{label}　{newer}"),
+            _ => label.into(),
+        }
+    }
+
+    /// Whether the item is in the menu at all.
+    pub fn is_there(self, state: State) -> bool {
+        self != Command::Update || state.newer.is_some()
     }
 
     /// Whether the item has a check mark. `None`: it never has one.
@@ -156,6 +183,7 @@ mod tests {
             source: bits & 1 != 0,
             sidebar: bits & 2 != 0,
             dark: bits & 4 != 0,
+            newer: None,
         })
     }
 
@@ -170,6 +198,20 @@ mod tests {
         }
         let all: HashSet<_> = found.iter().map(|(_, command)| command).collect();
         assert_eq!(all.len(), found.len());
+    }
+
+    #[test]
+    fn an_update_is_offered_once_there_is_one() {
+        let without = State::default();
+        let with = State {
+            newer: Version::parse("0.5.1"),
+            ..without
+        };
+        assert!(!Command::Update.is_there(without));
+        assert!(Command::Update.is_there(with));
+        assert_eq!(Command::Update.says(with, false), "更新があります　0.5.1");
+        assert!(Command::About.is_there(without));
+        assert_eq!(Command::About.says(with, true), "Neu Editについて");
     }
 
     #[test]
@@ -222,6 +264,7 @@ mod tests {
             source: true,
             sidebar: true,
             dark: true,
+            newer: None,
         };
         assert_eq!(mode.label(plain, false), "ソースを表示");
         assert_ne!(mode.label(other, false), mode.label(plain, false));

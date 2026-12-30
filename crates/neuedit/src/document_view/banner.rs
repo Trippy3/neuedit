@@ -9,7 +9,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::*;
 
-use super::{DiskStatus, DocumentView, file_name};
+use super::{DiskStatus, DocumentView};
 use crate::theme;
 
 impl DocumentView {
@@ -18,7 +18,7 @@ impl DocumentView {
     fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let message = format!(
             "このタブで加えた編集を破棄して、{} を読み直しますか？",
-            file_name(&self.path)
+            self.name()
         );
         let answers = [
             PromptButton::new("編集を破棄"),

@@ -101,6 +101,10 @@ impl FolderPane {
         }
     }
 
+    pub(super) fn is_shown(&self) -> bool {
+        self.shown
+    }
+
     pub(super) fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
         if shown {

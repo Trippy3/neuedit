@@ -2,7 +2,6 @@
 
 use gpui_kit::App;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
-use ne_core::config::ThemeChoice;
 
 const SOLARIZED: &str = include_str!("../assets/solarized.json");
 
@@ -45,7 +44,8 @@ fn ui_font() -> &'static str {
     }
 }
 
-pub fn init(choice: ThemeChoice, cx: &mut App) {
+/// Load the themes. Which one is shown is for `settings`.
+pub fn init(cx: &mut App) {
     if let Err(error) = ThemeRegistry::global_mut(cx).load_themes_from_str(SOLARIZED) {
         eprintln!("failed to load Solarized themes: {error:#}");
         return;
@@ -62,7 +62,7 @@ pub fn init(choice: ThemeChoice, cx: &mut App) {
         }
         theme.font_family = ui_font().into();
     });
-    Theme::change(mode(choice == ThemeChoice::Dark), None, cx);
+    Theme::change(ThemeMode::Light, None, cx);
 }
 
 pub fn mode(dark: bool) -> ThemeMode {
@@ -71,21 +71,4 @@ pub fn mode(dark: bool) -> ThemeMode {
     } else {
         ThemeMode::Light
     }
-}
-
-/// Switch between Light and Dark everywhere: GPUI and every HTML preview. The theme is
-/// the app's, not a document's, so this is the only place that changes it.
-pub fn toggle(window: &mut gpui_kit::Window, cx: &mut App) {
-    use gpui_kit::component::ActiveTheme as _;
-    let dark = !cx.theme().mode.is_dark();
-    Theme::change(mode(dark), Some(window), cx);
-    crate::html::set_color_scheme(dark);
-}
-
-/// Apply a theme given on the command line of a later `neuedit`, to every window.
-pub fn set(choice: ThemeChoice, cx: &mut App) {
-    let dark = choice == ThemeChoice::Dark;
-    Theme::change(mode(dark), None, cx);
-    crate::html::set_color_scheme(dark);
-    cx.refresh_windows();
 }

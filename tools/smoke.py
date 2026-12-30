@@ -11,7 +11,7 @@ with XTest only while Neu Edit's window is the active one, so a focus mix-up sto
 the run instead of typing into another application. The app runs without an input
 method (XMODIFIERS=@im=none) so keys arrive as typed.
 """
-import ctypes, fcntl, json, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time, zlib
+import ctypes, fcntl, http.server, json, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time, zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -133,7 +133,9 @@ def active_window():
 RUNNING = []
 # A private instance folder, so `neuedit` never hands files to the user's Neu Edit.
 INSTANCE_DIR = tempfile.mkdtemp(prefix="ne-smoke-")
-NE_ENV = dict(os.environ, XMODIFIERS="@im=none", NE_INSTANCE_DIR=INSTANCE_DIR)
+# Nothing listens there: GitHub is never asked for a new version from here.
+NOBODY = "http://127.0.0.1:9/"
+NE_ENV = dict(os.environ, XMODIFIERS="@im=none", NE_INSTANCE_DIR=INSTANCE_DIR, NE_UPDATE_URL=NOBODY)
 DARK = lambda color: color is not None and sum((color >> shift) & 0xFF for shift in (16, 8, 0)) < 3 * 0x60
 LIGHT = lambda color: color is not None and not DARK(color)
 # Not for a pixel that could not be read, which is no other color.
@@ -898,7 +900,9 @@ def quitting(d, work):
         app = App(d, a, b, title=title_b)
         app.keys("Control_L", "Shift_L", "n")
         second = new_window(d, app, title_b)
-        first = App.attach(d, app.proc, find_window(title_a))
+        first = App.attach(d, app.proc, app.win)
+        if not second or windows_titled(title_a) != [first.win]:
+            raise SystemExit(f"the tab did not move into a window of its own: {window_titles()}")
         if edit_a:
             activate(d, first.win)
             first.keys("x")
@@ -1197,8 +1201,8 @@ def app_menu(d, work):
     def button(app):
         app.click(app.size()[0] - MENU_BUTTON, 17)
 
-    # Its items: open, save, edit >, view >, tabs >, about, quit.
-    edit, view = ("Down",) * 3, ("Down",) * 4
+    # Its items: new, open, save, save as, edit >, view >, tabs >, settings, about, quit.
+    edit, view = ("Down",) * 5, ("Down",) * 6
     text.write_bytes(b"A=1\n")
     app = App(d, text)
     app.keys("x")
@@ -1744,13 +1748,296 @@ def many_pictures_in_markdown(d, work):
     return results
 
 
+def settings_tab(d, work):
+    """The tab with the settings (Ctrl+,) among those with documents."""
+    results = []
+    settings, title = "設定 — Neu Edit", lambda name: f"{name} — Neu Edit"
+    a, page = work / "s.env", work / "s.html"
+    a.write_bytes(b"A=1\n")
+    page.write_text(COLOR_PAGE)
+    comma = lambda app: app.keys("Control_L", "comma")
+
+    app = App(d, a)
+    comma(app)
+    shown = wait_for(lambda: app.title_has(settings))
+    app.keys("Control_L", "Tab")
+    back = wait_for(lambda: app.title_has(title("s.env")))
+    comma(app)
+    again = wait_for(lambda: app.title_has(settings))
+    app.keys("Control_L", "w")
+    results.append(check("Ctrl+, opens one tab, Ctrl+Tab goes to and fro, Ctrl+W closes it",
+                         shown and back and again and wait_for(lambda: app.title_has(title("s.env"))), f"{window_titles()}"))
+    app.keys("Control_L", "w")
+    results.append(check("there was only one", app.wait(5) == 0))
+    app.stop()
+
+    app = App(d, a)
+    comma(app)
+    app.keys("z")
+    app.keys("Control_L", "e")
+    app.keys("Control_L", "s")
+    app.keys("Control_L", "b")
+    app.keys("Control_L", "Shift_L", "n")
+    app.keys("Control_L", "Tab")
+    results.append(check("typing, Ctrl+E, S, B and Shift+N do nothing there",
+                         a.read_bytes() == b"A=1\n" and wait_for(lambda: app.title_has(title("s.env")))
+                         and not app.title_has("•") and len(window_titles()) == len(set(window_titles())), f"{window_titles()}"))
+    plain = app.pixel(200, 600)
+    app.keys("Control_L", "b")
+    beside = wait_for(lambda: app.pixel(200, 600) != plain)
+    comma(app)
+    gone = wait_for(lambda: app.pixel(200, 600) == plain)
+    app.keys("Control_L", "Tab")
+    results.append(check("the folder pane is hidden there and back afterwards",
+                         beside and gone and wait_for(lambda: app.pixel(200, 600) != plain)))
+    app.keys("x")
+    comma(app)
+    app.request_close()
+    results.append(check("closing the window asks about the document behind it",
+                         app.wait(1.5) is None and app.title_has("• s.env")))
+    app.stop()
+
+    app = App(d, page)
+    red = wait_for(lambda: app.pixel(550, 500) == 0xff0000)
+    app.click(550, 500)
+    comma(app)
+    hidden = wait_for(lambda: app.title_has(settings)) and wait_for(lambda: app.pixel(550, 500) not in (None, 0xff0000))
+    app.keys("Control_L", "Tab")
+    results.append(check("from an HTML page with the keyboard, which is hidden and comes back",
+                         red and hidden and wait_for(lambda: app.pixel(550, 500) == 0xff0000), f"{red} {hidden}"))
+    comma(app)
+    app.request_close()
+    code = app.wait(5)
+    err = app.stop()
+    results.append(check("a window with a page and the settings closes cleanly", code == 0, f"{code}: {err[-300:]}"))
+
+    config_home = work / "windows-config"
+    (config_home / "neuedit").mkdir(parents=True)
+    (config_home / "neuedit" / "config.toml").write_text('window = "windows"\n')
+    app = blank_window(d, {"XDG_CONFIG_HOME": str(config_home)})
+    comma(app)
+    opened = wait_for(lambda: find_window(settings) is not None)
+    app.keys("Control_L", "w")
+    results.append(check("closed again, a window without a file is one again",
+                         opened and wait_for(lambda: find_window(BLANK) is not None) and app.wait(0.5) is None))
+    comma(app)
+    run_ne(a)
+    results.append(check("a file comes into a window with nothing but settings",
+                         wait_for(lambda: find_window(title("s.env")) == app.win), f"{window_titles()}"))
+    app.stop()
+    return results
+
+
+def settings_and_documents(d, work):
+    """Which document is shown when the settings are closed, and what waited meanwhile."""
+    results = []
+    settings, title = "設定 — Neu Edit", lambda name: f"{name} — Neu Edit"
+    root = work / "between"
+    root.mkdir()
+    files = [root / name for name in ("a.env", "b.env", "c.env")]
+    for file in files:
+        file.write_bytes(b"A=1\n")
+
+    def to_front(app):
+        """The last tab, which is that of the settings."""
+        (x, y), (close, _) = app.origin(), app.last_tab_close_button()
+        app.drag(close - 40, 17, x + FIRST_TAB - 20, y + 17)
+
+    app = App(d, *files, title=title("c.env"))
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "Tab")
+    second = wait_for(lambda: app.title_has(title("b.env")))
+    app.keys("Control_L", "comma")
+    to_front(app)
+    shown = wait_for(lambda: app.title_has(settings))
+    app.keys("Control_L", "Tab")
+    moved = wait_for(lambda: app.title_has(title("a.env")))
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "comma")
+    app.keys("Control_L", "w")
+    results.append(check("closed, the settings leave the document seen before, also after they were moved",
+                         second and shown and moved and wait_for(lambda: app.title_has(title("b.env"))),
+                         f"{second} {shown} {moved} {window_titles()}"))
+
+    app.keys("Control_L", "Tab")
+    last = wait_for(lambda: app.title_has(title("c.env")))
+    app.keys("Control_L", "comma")
+    to_front(app)
+    app.click(*app.last_tab_close_button())
+    still = app.title_has(settings)
+    app.keys("Control_L", "w")
+    results.append(check("…and one beside them if that is gone", last and still
+                         and wait_for(lambda: app.title_has(title("a.env"))), f"{last} {still} {window_titles()}"))
+
+    # The rows: a.env, b.env, c.env
+    app.keys("Control_L", "b")
+    app.keys("Control_L", "comma")
+    (root / "0.txt").write_text("0\n")
+    time.sleep(1.0)
+    app.keys("Control_L", "w")
+    time.sleep(1.0)
+    app.click(120, 78)
+    results.append(check("a file made while the settings are shown is in the folder pane afterwards",
+                         wait_for(lambda: app.title_has(title("0.txt"))), f"{window_titles()}"))
+    app.keys("Control_L", "b")
+    app.keys("Control_L", "comma")
+    app.click(*FOLDERS_BUTTON)
+    app.keys("Control_L", "w")
+    time.sleep(0.5)
+    plain = app.pixel(200, 600)
+    app.click(*FOLDERS_BUTTON)
+    results.append(check("the button of the folder pane does nothing in the settings",
+                         wait_for(lambda: OTHER(app.pixel(200, 600), plain))))
+    app.stop()
+    return results
+
+
+# Where the settings are in a window of 1100 x 820.
+THEMES = {"system": (318, 199), "light": (550, 199), "dark": (782, 199)}
+SMALLER, LARGER = (793, 308), (872, 308)
+IN_TABS, IN_WINDOWS = (729, 461), (834, 461)
+AS_MARKDOWN, AS_TEXT = (729, 514), (834, 514)
+CHECK_FOR_UPDATES = (871, 601)
+
+
+def changing_settings(d, work):
+    """What is picked in the settings counts at once, in every window, and is kept in the file."""
+    results = []
+    settings, title = "設定 — Neu Edit", lambda name: f"{name} — Neu Edit"
+    note, other = work / "set.md", work / "set-other.env"
+    note.write_text("# " + "HHHH " * 4 + "\n\ntext\n")
+    other.write_bytes(b"A=1\n")
+    config = work / "set-config" / "neuedit" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("# mine\ntheme = \"light\"  # by day\n")
+    env = {"XDG_CONFIG_HOME": str(config.parent.parent)}
+    has = lambda text: wait_for(lambda: text in config.read_text())
+    ground = lambda app: app.pixel(1000, 400)
+
+    app = App(d, note, env=env)
+    app.keys("Control_L", "comma")
+    wait_for(lambda: app.title_has(settings))
+    # Beside the name under the first picture. The pointer stays where it is: moving it would
+    # have the window drawn again, and hide that a frame was missing.
+    framed = lambda: any(OTHER(color, ground(app)) for color in app.row(255, 200, 16))
+    before = framed()
+    app.keys("Tab")
+    results.append(check("the first Tab key shows where the keyboard is", not before and wait_for(framed), f"{before}"))
+    app.click(*THEMES["dark"])
+    dark = wait_for(lambda: DARK(ground(app)))
+    results.append(check("a theme that is picked counts at once and is kept, with the comments",
+                         dark and has("# mine\ntheme = \"dark\"  # by day\n"), f"{dark} {config.read_text()!r}"))
+    app.click(*LARGER)
+    app.click(*LARGER)
+    app.click(*SMALLER)
+    larger = has("font_size = 17")
+    app.click(*IN_WINDOWS)
+    app.click(*AS_TEXT)
+    app.click(*CHECK_FOR_UPDATES)
+    results.append(check("so do the others", larger and has('window = "windows"') and has('new_file = "text"')
+                         and has("check = true"), repr(config.read_text())))
+    before = config.read_text()
+    app.keys("Control_L", "Shift_L", "t")
+    light = wait_for(lambda: LIGHT(ground(app)))
+    app.keys("Control_L", "Shift_L", "t")
+    results.append(check("Ctrl+Shift+T is not kept",
+                         light and wait_for(lambda: DARK(ground(app))) and config.read_text() == before))
+    config.write_text(before.replace('"dark"', '"light"'))
+    results.append(check("a change by hand is followed", wait_for(lambda: LIGHT(ground(app)))))
+    app.click(*IN_TABS)
+    has('window = "tabs"')
+
+    app.keys("Control_L", "w")
+    wait_for(lambda: app.title_has(title("set.md")))
+    # The heading: that of a larger text covers more.
+    marks = lambda: (lambda paper: sum(OTHER(color, paper) for y in range(40, 110) for color in app.row(y, 0, 1000)))(ground(app))
+    small = marks()
+    app.keys("Control_L", "comma")
+    for _ in range(5):
+        app.click(*LARGER)
+    app.keys("Control_L", "w")
+    results.append(check("the text of a document is larger", has("font_size = 22") and wait_for(lambda: marks() > small * 1.3),
+                         f"{small} -> {marks()}"))
+
+    run_ne(other)
+    wait_for(lambda: app.title_has(title("set-other.env")))
+    app.keys("Control_L", "Shift_L", "n")
+    second = new_window(d, app, title("set-other.env"))
+    activate(d, app.win)
+    app.keys("Control_L", "comma")
+    app.click(*THEMES["dark"])
+    results.append(check("every window follows", second is not None and wait_for(lambda: DARK(ground(second)))
+                         and wait_for(lambda: DARK(ground(app)))))
+
+    config.chmod(0o444)
+    app.click(*THEMES["light"])
+    refused = wait_for(lambda: DARK(ground(app))) and has('theme = "dark"')
+    config.chmod(0o644)
+    app.keys("Control_L", "Tab")
+    app.keys("Control_L", "comma")
+    time.sleep(0.5)
+    app.click(*THEMES["light"])
+    results.append(check("what cannot be written is not in use; once it can be, it is",
+                         refused and has('theme = "light"') and wait_for(lambda: LIGHT(ground(app))),
+                         f"{refused} {config.read_text()!r}"))
+    app.click(*SMALLER)
+    app.keys("Control_L", "q")
+    ended = app.wait(5)
+    results.append(check("a change right before the end is kept", ended == 0 and has("font_size = 21"),
+                         f"{ended} {config.read_text()!r}"))
+    app.stop()
+    return results
+
+
+def following_the_desktop(d, work):
+    """Light or dark as the desktop is, unless a theme is set."""
+    results = []
+    note = work / "as-desktop.md"
+    note.write_text("# HELLO\n")
+    desktop = work / "desktop"
+    dialog = FileDialog(desktop)
+    try:
+        (desktop / "scheme").write_text("1")
+        begun = time.monotonic()
+        proc = subprocess.Popen([BINARY, "--foreground", str(note)], env=dict(NE_ENV, **dialog.env),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        app = App.attach(d, proc, None)
+        seen = []
+        while time.monotonic() - begun < 3:
+            app.win = app.win or find_window("as-desktop.md — Neu Edit")
+            color = app.pixel(900, 500) if app.win else None
+            if color is not None and color not in seen:
+                seen.append(color)
+            time.sleep(0.002)
+        results.append(check("on a dark desktop, no light window shows first",
+                             bool(seen) and all(map(DARK, seen)), f"{[hex(color) for color in seen]}"))
+        activate(d, app.win)
+        (desktop / "scheme").write_text("2")
+        light = wait_for(lambda: LIGHT(app.pixel(900, 500)))
+        (desktop / "scheme").write_text("1")
+        results.append(check("it goes from dark to light and back with the desktop",
+                             light and wait_for(lambda: DARK(app.pixel(900, 500)))))
+        app.keys("Control_L", "Shift_L", "t")
+        other = wait_for(lambda: LIGHT(app.pixel(900, 500)))
+        app.keys("Control_L", "Shift_L", "t")
+        results.append(check("Ctrl+Shift+T shows the other theme for now",
+                             other and wait_for(lambda: DARK(app.pixel(900, 500)))))
+        app.stop()
+    finally:
+        dialog.stop()
+    return results
+
+
 def main():
     groups = {group.__name__: group for group in (
         editing, tabs, handing_over, pipes, outside_changes, outside_changes_more,
         links_led_elsewhere, saving_through_moved_links, detaching_tabs, ui_review, choosing_files,
         copying_code, copying_for_others, folder_pane, giving_the_terminal_back, syntax_colors,
         code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown,
-        closing_long_texts)}
+        closing_long_texts, settings_tab, settings_and_documents, changing_settings,
+        following_the_desktop, new_files, closing_new_files, saving_as, nothing_is_lost,
+        saving_where_a_link_led, saving_where_a_link_led_twice, saving_into_a_folder_that_moved, typing_while_closing, updates, updates_by_themselves,
+        updates_not_there, updates_asked_again)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -2456,11 +2743,16 @@ def screen_size():
 
 
 def new_window(d, app, title):
-    """The window titled `title` that `app`'s process opened, driven as an App."""
-    if not wait_for(lambda: find_window(title) is not None, 5.0):
+    """The window titled `title` that a tab of `app` moves into, driven as an App.
+
+    Until the tab has moved, the window it is in has the same title: that one does not count, and
+    is waited for to have another."""
+    others = lambda: [win for win in windows_titled(title) if win != app.win]
+    if not wait_for(others, 5.0):
         return None
-    win = find_window(title)
+    win = others()[0]
     wait_for(lambda: active_window() == win, 2.0)
+    wait_for(lambda: app.win not in windows_titled(title), 2.0)
     return App.attach(d, app.proc, win)
 
 
@@ -2484,6 +2776,10 @@ class FileDialog:
     def asked(self):
         log = self.folder / "asked"
         return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def offered(self):
+        """The name and the folder that the last dialog offered to save with."""
+        return tuple((self.folder / "asked").read_text().splitlines()[-1].split("\t")[1:])
 
     def asked_again(self, before):
         return wait_for(lambda: self.asked() > before, 3.0)
@@ -2642,6 +2938,948 @@ def choosing_files(d, work):
         app = blank_window(d, dialog.env)
         app.keys("Control_L", "w")
         results.append(check("Ctrl+W closes a window without a file, and the app ends", app.wait(5) == 0))
+    finally:
+        dialog.stop()
+    return results
+
+
+def write_text(app, text):
+    """Type `text`: small letters, digits, spaces, line ends, and `#` for a heading."""
+    names = {" ": ("space",), "\n": ("Return",), "#": ("Shift_L", "3")}
+    for character in text:
+        app.keys(*names.get(character, (character,)))
+
+
+def save_with(app, dialog, path, *keys):
+    """Press `keys` and choose `path`, or cancel. Returns the name and the folder offered."""
+    before = dialog.asked()
+    app.keys(*(keys or ("Control_L", "s")))
+    offered = dialog.offered() if dialog.asked_again(before) else None
+    dialog.answer(*([path] if path else []))
+    return offered
+
+
+def titled(name):
+    return f"{name} — Neu Edit"
+
+
+def usual_mode():
+    """What a program gives the files it makes."""
+    umask = os.umask(0)
+    os.umask(umask)
+    return 0o666 & ~umask
+
+
+def mode_of(path):
+    return path.stat().st_mode & 0o7777
+
+
+def new_files(d, work):
+    """Documents without a file (Ctrl+N), and saving them."""
+    results = []
+    root = work / "new-files"
+    root.mkdir()
+    note = root / "note.md"
+    note.write_text("# Note\n")
+    dialog = FileDialog(work / "new-dialog")
+    try:
+        app = blank_window(d, dialog.env)
+        app.keys("Control_L", "n")
+        first = wait_for(lambda: app.title_has(titled("無題")))
+        app.keys("Control_L", "n")
+        second = wait_for(lambda: app.title_has(titled("無題 2")))
+        app.keys("Control_L", "w")
+        app.keys("Control_L", "n")
+        results.append(check("Ctrl+N opens untitled tabs in the window without a file; a number is used again",
+                             first and second and app.title_has(titled("無題 2")) and len(window_titles()) == 1, f"{window_titles()}"))
+        app.keys("Control_L", "w")
+        app.keys("Control_L", "w")
+        results.append(check("empty ones close without a question", app.wait(5) == 0))
+        app.stop()
+
+        app = blank_window(d, dialog.env)
+        app.keys("Tab")
+        app.keys("Tab")
+        app.keys("Return")
+        by_button = wait_for(lambda: app.title_has(titled("無題")))
+        write_text(app, "a")
+        results.append(check("the button of the window without a file does the same, and the text has the keyboard",
+                             by_button and wait_for(lambda: app.title_has("• 無題")), f"{window_titles()}"))
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+        app = App(d, note, env=dialog.env)
+        app.keys("Control_L", "n")
+        write_text(app, "# plan b\n")
+        offered = save_with(app, dialog, None)
+        results.append(check("saving asks where: the name is the heading, the folder that of the last file",
+                             offered == ("plan b.md", str(root)), f"{offered}"))
+        results.append(check("cancelled, it stays as it was",
+                             app.title_has("• 無題") and [file.name for file in root.iterdir()] == ["note.md"], f"{window_titles()}"))
+        made = root / "計画 b.md"
+        save_with(app, dialog, made)
+        saved = wait_for(lambda: app.title_has(titled(made.name)))
+        results.append(check("saved, the tab is that file",
+                             saved and made.read_text() == "# plan b\n" and not app.title_has("•"), f"{window_titles()}"))
+        results.append(check("it can be read by those who can read any new file", mode_of(made) == usual_mode(), oct(mode_of(made))))
+        write_text(app, "c")
+        asked = dialog.asked()
+        app.keys("Control_L", "s")
+        time.sleep(0.4)
+        results.append(check("from then on it is saved without asking, where the cursor was",
+                             made.read_text() == "# plan b\nc" and dialog.asked() == asked, repr(made.read_text())))
+        for _ in range(12):
+            app.keys("Control_L", "z")
+        app.keys("Control_L", "s")
+        time.sleep(0.4)
+        results.append(check("undo goes back to before it was a file", made.read_text() == "", repr(made.read_text())))
+        made.write_text("# other\n")
+        time.sleep(1.5)
+        app.keys("Control_L", "End")
+        write_text(app, "d")
+        app.keys("Control_L", "s")
+        time.sleep(0.4)
+        results.append(check("what others write to it is seen", made.read_text() == "# other\nd", repr(made.read_text())))
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+        # A picture beside the file is found once there is a place to look for it.
+        (root / "red.png").write_bytes(png(300, 200, RED))
+        config = work / "new-config" / "neuedit"
+        config.mkdir(parents=True)
+        shown = lambda: any(RED in app.row(y) for y in range(60, 500, 20))
+        app = App(d, note, env=dialog.env)
+        app.keys("Control_L", "n")
+        write_text(app, "# p\n\n")
+        for keys in (("Shift_L", "1"), ("bracketleft",), ("bracketright",), ("Shift_L", "9")):
+            app.keys(*keys)
+        write_text(app, "red")
+        app.keys("period")
+        write_text(app, "png")
+        app.keys("Shift_L", "0")
+        app.keys("Control_L", "e")
+        time.sleep(1.0)
+        before = shown()
+        save_with(app, dialog, root / "p.md")
+        results.append(check("a picture named beside it is shown once it is saved",
+                             not before and wait_for(shown), f"{before} {(root / 'p.md').read_text()!r}"))
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+        (config / "config.toml").write_text('window = "windows"\nnew_file = "text"\n')
+        app = App(d, note, env=dict(dialog.env, XDG_CONFIG_HOME=str(config.parent)))
+        app.keys("Control_L", "n")
+        apart = wait_for(lambda: sorted(window_titles()) == sorted([titled("note.md"), titled("無題")]))
+        other = App.attach(d, app.proc, find_window(titled("無題")))
+        activate(d, other.win)
+        write_text(other, "# a")
+        offered = save_with(other, dialog, None)
+        results.append(check("with a window for each file it opens in one of its own, as text if so set",
+                             apart and offered == ("無題.txt", str(root)), f"{offered} {window_titles()}"))
+        app.stop()
+    finally:
+        dialog.stop()
+    return results
+
+
+def closing_new_files(d, work):
+    """Closing and quitting with untitled documents."""
+    results = []
+    root = work / "closing-new"
+    root.mkdir()
+    note = root / "note.md"
+    note.write_text("# Note\n")
+    dialog = FileDialog(work / "closing-new-dialog")
+
+    def press(app, *keys):
+        """Answer a question. It opens on "save"; Tab goes to "cancel", and then to "do not save"."""
+        time.sleep(0.3)
+        for key in keys:
+            app.keys(key)
+        time.sleep(0.3)
+
+    try:
+        app = App(d, note, env=dialog.env)
+        app.keys("Control_L", "n")
+        write_text(app, "one")
+        app.keys("Control_L", "w")
+        press(app, "Escape")
+        kept = app.title_has("• 無題")
+        app.keys("Control_L", "w")
+        before = dialog.asked()
+        press(app, "Return")
+        asked = dialog.asked_again(before)
+        dialog.answer()
+        results.append(check("closing one asks; cancelling the question or the dialog keeps it",
+                             kept and asked and app.title_has("• 無題"), f"{kept} {asked} {window_titles()}"))
+        app.keys("Control_L", "w")
+        before = dialog.asked()
+        press(app, "Return")
+        dialog.asked_again(before)
+        dialog.answer(root / "one.md")
+        results.append(check("saved in the dialog, it closes",
+                             wait_for(lambda: app.title_has(titled("note.md"))) and (root / "one.md").read_text() == "one", f"{window_titles()}"))
+        app.keys("Control_L", "n")
+        write_text(app, "x")
+        app.keys("Control_L", "w")
+        press(app, "Tab", "Tab", "Return")
+        results.append(check("not to save it closes it too",
+                             wait_for(lambda: app.title_has(titled("note.md"))) and len(list(root.iterdir())) == 2, f"{window_titles()}"))
+
+        app.keys("Control_L", "n")
+        write_text(app, "a")
+        app.keys("Control_L", "n")
+        write_text(app, "b")
+        before = dialog.asked()
+        app.keys("Control_L", "q")
+        press(app, "Return")
+        dialog.asked_again(before)
+        dialog.answer(root / "a.md")
+        again = dialog.asked_again(before + 1)
+        dialog.answer()
+        time.sleep(0.5)
+        results.append(check("cancelling the dialog of the second when quitting keeps the app, and the first is saved",
+                             again and app.wait(1) is None and (root / "a.md").exists() and app.title_has("•"), f"{again} {window_titles()}"))
+        before = dialog.asked()
+        app.keys("Control_L", "q")
+        press(app, "Return")
+        dialog.asked_again(before)
+        dialog.answer(root / "b.md")
+        texts = lambda: sorted(file.read_text() for file in (root / "a.md", root / "b.md") if file.exists())
+        results.append(check("quitting saves the other where it is told, and ends", app.wait(5) == 0 and texts() == ["a", "b"], f"{texts()}"))
+        app.stop()
+    finally:
+        dialog.stop()
+    return results
+
+
+def saving_as(d, work):
+    """Saving a file under another name (Ctrl+Shift+S)."""
+    results = []
+    root = work / "saving-as"
+    (root / "other").mkdir(parents=True)
+    dialog = FileDialog(work / "saving-as-dialog")
+    save_as = ("Control_L", "Shift_L", "s")
+    try:
+        usual = usual_mode()
+        for mode in (0o600, 0o640, 0o644, 0o664, 0o755):
+            source, copy = root / f"from-{mode:o}.txt", root / f"to-{mode:o}.txt"
+            source.write_text("s\n")
+            source.chmod(mode)
+            app = App(d, source, env=dialog.env)
+            write_text(app, "x")
+            offered = save_with(app, dialog, copy, *save_as)
+            saved = wait_for(lambda: app.title_has(titled(copy.name)))
+            wanted = usual & mode & 0o666 | 0o600
+            results.append(check(f"a copy of a file with mode {mode:o} is open to nobody else",
+                                 saved and offered == (source.name, str(root)) and mode_of(copy) == wanted
+                                 and (source.read_text(), copy.read_text(), mode_of(source)) == ("s\n", "xs\n", mode),
+                                 f"{offered} {oct(mode_of(copy)) if copy.exists() else None} {window_titles()}"))
+            app.stop()
+            wait_for(lambda: not window_titles())
+
+        one, two = root / "one.txt", root / "two.txt"
+        one.write_text("1\n")
+        two.write_text("2\n")
+        app = App(d, two, one, title=titled(one.name), env=dialog.env)
+        write_text(app, "x")
+        save_with(app, dialog, two, *save_as)
+        app.keys("Return")
+        time.sleep(0.4)
+        results.append(check("a file open in another tab is not written over",
+                             two.read_text() == "2\n" and app.title_has("• one.txt"), f"{window_titles()}"))
+        app.keys("Control_L", "Shift_L", "n")
+        apart = wait_for(lambda: len(window_titles()) == 2)
+        app = App.attach(d, app.proc, find_window("• " + titled("one.txt")) or app.win)
+        activate(d, app.win)
+        save_with(app, dialog, two, *save_as)
+        app.keys("Return")
+        time.sleep(0.4)
+        results.append(check("nor one open in another window",
+                             apart and two.read_text() == "2\n" and app.title_has("• one.txt"), f"{window_titles()}"))
+        save_with(app, dialog, one, *save_as)
+        results.append(check("its own file is simply saved",
+                             one.read_text() == "x1\n" and wait_for(lambda: app.title_has(titled("one.txt"))), f"{window_titles()}"))
+        there = root / "there.txt"
+        there.write_text("old\n")
+        there.chmod(0o600)
+        save_with(app, dialog, there, *save_as)
+        results.append(check("a file the dialog agreed to replace is, and its mode stays",
+                             wait_for(lambda: app.title_has(titled("there.txt"))) and there.read_text() == "x1\n"
+                             and mode_of(there) == 0o600, f"{window_titles()} {oct(mode_of(there))}"))
+        save_with(app, dialog, root / "no-such-folder" / "a.txt", *save_as)
+        app.keys("Return")
+        time.sleep(0.4)
+        results.append(check("where it cannot be saved it stays the file it was", app.title_has(titled("there.txt")), f"{window_titles()}"))
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+        page = root / "page.txt"
+        page.write_text(COLOR_PAGE)
+        app = App(d, page, env=dialog.env)
+        save_with(app, dialog, root / "other" / "page.html", *save_as)
+        app.keys("Control_L", "e")
+        rendered = wait_for(lambda: app.pixel(550, 500) == RED)
+        app.click(550, 500)
+        save_with(app, dialog, root / "other" / "again.txt", *save_as)
+        plain = wait_for(lambda: app.title_has(titled("again.txt"))) and wait_for(lambda: app.pixel(550, 500) != RED)
+        results.append(check("text saved as HTML can be shown as a page, and saved as text is text again",
+                             rendered and plain and (root / "other" / "again.txt").read_text() == COLOR_PAGE, f"{rendered} {plain} {window_titles()}"))
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+        shot = root / "shot.png"
+        shot.write_bytes(png(30, 20, RED))
+        app = App(d, shot, env=dialog.env)
+        before = dialog.asked()
+        app.keys(*save_as)
+        time.sleep(0.5)
+        results.append(check("a picture is not offered to be saved", dialog.asked() == before))
+        app.stop()
+    finally:
+        dialog.stop()
+    return results
+
+
+def nothing_is_lost(d, work):
+    """Saving while files, links and permissions change, and text is typed, behind the dialog."""
+    results = []
+    root = work / "nothing-is-lost"
+    root.mkdir()
+    dialog = FileDialog(work / "nothing-is-lost-dialog")
+    save_as = ("Control_L", "Shift_L", "s")
+
+    def stop(app):
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+    def ask(app, *keys):
+        before = dialog.asked()
+        app.keys(*keys)
+        return dialog.asked_again(before)
+
+    try:
+        link, first, second = root / "link.txt", root / "first.txt", root / "second.txt"
+        first.write_text("same\n")
+        second.write_text("same\n")
+        link.symlink_to(first)
+        app = App(d, second, link, title=titled(link.name), env=dialog.env)
+        write_text(app, "x")
+        asked = ask(app, *save_as)
+        link.unlink()
+        link.symlink_to(second)
+        dialog.answer(first)
+        saved = wait_for(lambda: first.read_text() == "xsame\n")
+        results.append(check("the file chosen is written, though the document's link has moved to another tab's",
+                             asked and saved and second.read_text() == "same\n", f"{first.read_text()!r} {second.read_text()!r}"))
+        stop(app)
+
+        link.unlink()
+        link.symlink_to(first)
+        first.write_text("same\n")
+        app = App(d, second, link, title=titled(link.name), env=dialog.env)
+        write_text(app, "x")
+        ask(app, *save_as)
+        link.unlink()
+        link.symlink_to(second)
+        dialog.answer(link)
+        time.sleep(0.5)
+        results.append(check("its own name is not written to when that is another tab's file by now",
+                             (first.read_text(), second.read_text()) == ("same\n", "same\n") and app.title_has("• link.txt"),
+                             f"{second.read_text()!r} {window_titles()}"))
+        stop(app)
+
+        private, copy = root / "private.txt", root / "copy.txt"
+        private.write_text("private\n")
+        private.chmod(0o600)
+        app = App(d, private, env=dialog.env)
+        write_text(app, "x")
+        public = root / "public"
+        public.write_text("public\n")
+        public.chmod(0o644)
+        public.replace(private)
+        save_with(app, dialog, copy, *save_as)
+        saved = wait_for(lambda: app.title_has(titled(copy.name)))
+        results.append(check("a private file is not copied for all to read, though its path is a public one by now",
+                             saved and mode_of(copy) == 0o600, f"{oct(mode_of(copy)) if copy.exists() else None}"))
+
+        late = root / "late.txt"
+        asked = ask(app, *save_as)
+        late.write_text("theirs\n")
+        dialog.answer(late)
+        time.sleep(0.5)
+        kept = late.read_text() == "theirs\n"
+        app.keys("Return")  # The question opens on "cancel".
+        time.sleep(0.3)
+        kept = kept and late.read_text() == "theirs\n" and app.title_has(titled(copy.name))
+        save_with(app, dialog, late, *save_as)
+        results.append(check("a file that came while the dialog was open is asked about",
+                             asked and kept and wait_for(lambda: late.read_text() == "xprivate\n"), f"{late.read_text()!r} {window_titles()}"))
+        stop(app)
+
+        drawing, narrow = root / "wide.svg", root / "narrow.svg"
+        drawing.write_text(svg('<rect width="600" height="400" fill="#ff0000"/>').replace('width="600', 'width="\n600', 1))
+        app = App(d, drawing, env=dialog.env)
+        wide = wait_for(lambda: app.pixel(250, 420) == RED)
+        app.keys("Control_L", "e")
+        time.sleep(0.5)
+        for key in ("Down", "Home", "Delete", "2"):
+            app.keys(key)
+        save_with(app, dialog, narrow, *save_as)
+        saved = wait_for(lambda: app.title_has(titled(narrow.name)))
+        app.keys("Control_L", "e")
+        results.append(check("an SVG saved under another name is shown in its new size",
+                             wide and saved and wait_for(lambda: app.pixel(450, 420) == RED) and app.pixel(250, 420) != RED,
+                             f"{wide} {saved} {[hex(app.pixel(x, 420)) for x in (250, 450)]}"))
+        stop(app)
+    finally:
+        dialog.stop()
+    return results
+
+
+def saving_where_a_link_led(d, work):
+    """A document's link comes to lead to another file that holds the same: that is not written unasked."""
+    results = []
+    root = work / "saving-where-a-link-led"
+    root.mkdir()
+    dialog = FileDialog(work / "saving-where-a-link-led-dialog")
+    link, first, second = root / "link.txt", root / "first.txt", root / "second.txt"
+    texts = lambda: (first.read_text(), second.read_text())
+    same = ("same\n", "same\n")
+
+    def edited(*others):
+        """The link is open and edited, and leads to the second file since."""
+        first.write_text("same\n")
+        second.write_text("same\n")
+        replace_link(link, first)
+        app = App(d, *others, link, title=titled(link.name), env=dialog.env)
+        write_text(app, "x")
+        replace_link(link, second)
+        time.sleep(0.7)
+        return app
+
+    def stop(app):
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+    def answer(app, *keys):
+        time.sleep(0.5)
+        if app.proc.poll() is None:
+            for key in keys:
+                app.keys(key)
+            time.sleep(0.4)
+
+    try:
+        app = edited(second)
+        app.keys("Control_L", "s")
+        answer(app, "Return")
+        results.append(check("Ctrl+S does not write another tab's file that the link has come to lead to",
+                             texts() == same and app.title_has("• link.txt"), f"{texts()} {window_titles()}"))
+        app.keys("Control_L", "w")
+        answer(app, "Return")  # save and close
+        answer(app, "Return")  # the report
+        results.append(check("…nor does saving it to close, which keeps the tab",
+                             texts() == same and app.title_has("• link.txt"), f"{texts()} {window_titles()}"))
+        stop(app)
+
+        app = edited()
+        app.keys("Control_L", "s")
+        answer(app, "Return")  # The question opens on "cancel".
+        kept = texts() == same and app.title_has("• link.txt")
+        app.keys("Control_L", "s")
+        answer(app, "Tab", "Tab", "Return")
+        results.append(check("one that is not open is asked about, and written if agreed to",
+                             kept and texts() == ("same\n", "xsame\n") and app.title_has(titled(link.name)),
+                             f"{kept} {texts()} {window_titles()}"))
+        stop(app)
+
+        app = edited()
+        app.keys("Control_L", "q")
+        answer(app, "Return")  # save
+        asked = app.proc.poll() is None and texts() == same
+        answer(app, "Tab", "Tab", "Return")
+        results.append(check("quitting asks about it too, and ends once it is saved",
+                             asked and app.wait(5) == 0 and texts() == ("same\n", "xsame\n"), f"{asked} {texts()}"))
+        stop(app)
+
+        first.write_text("same\n")
+        second.write_text("same\n")
+        replace_link(link, first)
+        app = App(d, link, env=dialog.env)
+        write_text(app, "x")
+        save_with(app, dialog, first, "Control_L", "Shift_L", "s")
+        named = wait_for(lambda: app.title_has(titled(first.name)))
+        replace_link(link, second)
+        write_text(app, "y")
+        app.keys("Control_L", "s")
+        time.sleep(0.5)
+        results.append(check("saved as the file its link led to, it is that file and no longer the link",
+                             named and texts() == ("xysame\n", "same\n"), f"{named} {texts()} {window_titles()}"))
+
+        late = root / "late.txt"
+        before = dialog.asked()
+        app.keys("Control_L", "Shift_L", "s")
+        dialog.asked_again(before)
+        late.symlink_to(second)
+        dialog.answer(late)
+        answer(app, "Return")
+        results.append(check("a link that came while the dialog was open is asked about, though its file is old",
+                             texts() == ("xysame\n", "same\n") and app.title_has(first.name), f"{texts()} {window_titles()}"))
+        stop(app)
+    finally:
+        dialog.stop()
+    return results
+
+
+def saving_where_a_link_led_twice(d, work):
+    """A link leads to a file that the document takes, and then to one more that holds the same."""
+    results = []
+    root = work / "saving-where-a-link-led-twice"
+    folder = root / "folder"
+    folder.mkdir(parents=True)
+    link, first, second, third = root / "link.txt", root / "first.txt", root / "second.txt", folder / "third.txt"
+    texts = lambda: (first.read_text(), second.read_text(), third.read_text())
+    same = ("first\n", "same\n", "same\n")
+
+    def taken(*others):
+        """The document has taken the second file and is edited since."""
+        for file, text in zip((first, second, third), same):
+            file.write_text(text)
+        replace_link(link, first)
+        app = App(d, *others, link, title=titled(link.name))
+        replace_link(link, second)
+        time.sleep(1.4)
+        write_text(app, "x")
+        return app
+
+    def stop(app):
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+    def keys(app, *pressed):
+        for key in pressed:
+            if app.proc.poll() is None:
+                app.keys(*key.split("+"))
+                time.sleep(0.5)
+
+    app = taken()
+    keys(app, "Control_L+s")
+    results.append(check("what a document has taken from where its link leads is saved there unasked",
+                         texts() == ("first\n", "xsame\n", "same\n") and app.title_has(titled(link.name)),
+                         f"{texts()} {window_titles()}"))
+    stop(app)
+
+    app = taken(second)
+    keys(app, "Control_L+s", "Return")
+    results.append(check("…unless that is open in another tab",
+                         texts() == same and app.title_has("• link.txt"), f"{texts()} {window_titles()}"))
+    stop(app)
+
+    app = taken()
+    replace_link(link, third)
+    time.sleep(1)
+    keys(app, "Control_L+s")
+    unasked = texts()
+    keys(app, "Return")  # The question opens on "cancel".
+    results.append(check("a third file is asked about, though it holds the same",
+                         unasked == texts() == same and app.title_has("• link.txt"), f"{unasked} {texts()} {window_titles()}"))
+    keys(app, "Control_L+w", "Return")  # save and close
+    unasked = texts()
+    keys(app, "Return")
+    results.append(check("…also when it is saved to close it, and the tab stays if that is cancelled",
+                         unasked == texts() == same and app.proc.poll() is None and app.title_has("• link.txt"),
+                         f"{unasked} {texts()} {window_titles()}"))
+    folder.chmod(0o500)
+    keys(app, "Control_L+s", "Tab", "Tab", "Return", "Return")  # overwrite; the report
+    folder.chmod(0o700)
+    failed = texts() == same
+    keys(app, "Control_L+s")
+    unasked = texts()
+    keys(app, "Tab", "Tab", "Return")
+    results.append(check("a save that failed is asked about again",
+                         failed and unasked == same and texts() == ("first\n", "same\n", "xsame\n"),
+                         f"{failed} {unasked} {texts()} {window_titles()}"))
+    stop(app)
+
+    app = taken(third)
+    replace_link(link, third)
+    time.sleep(1)
+    keys(app, "Control_L+s", "Return")
+    results.append(check("a third file that is open in another tab is not written",
+                         texts() == same and app.title_has("• link.txt"), f"{texts()} {window_titles()}"))
+    stop(app)
+    return results
+
+
+def saving_into_a_folder_that_moved(d, work):
+    """The folder of the file chosen came to its name while the dialog was open, and was changed too."""
+    root = work / "saving-into-a-folder-that-moved"
+    before, after = root / "before", root / "after"
+    before.mkdir(parents=True)
+    note, (old, new) = root / "note.txt", (folder / "dest.txt" for folder in (before, after))
+    note.write_text("original\n")
+    old.write_text("unrelated\n")
+    dialog = FileDialog(work / "saving-into-a-folder-that-moved-dialog")
+    try:
+        app = App(d, note, title=titled(note.name), env=dialog.env)
+        write_text(app, "x")
+        asked = dialog.asked()
+        app.keys("Control_L", "Shift_L", "s")
+        dialog.asked_again(asked)
+        before.rename(after)
+        (after / "another.txt").write_text("")
+        dialog.answer(new)
+        time.sleep(0.7)
+        unasked = new.read_text()
+        app.keys("Return")  # The question opens on "cancel".
+        time.sleep(0.5)
+        results = [check("a file that came with its folder is asked about, though the folder was changed too",
+                         unasked == new.read_text() == "unrelated\n" and app.title_has("• note.txt"),
+                         f"{unasked!r} {new.read_text()!r} {window_titles()}")]
+        app.stop()
+        wait_for(lambda: not window_titles())
+    finally:
+        dialog.stop()
+    return results
+
+
+class Releases:
+    """What GitHub answers about the latest release, and what it was asked."""
+    PAGE = "https://github.com/Trippy3/neuedit/releases/tag/v"
+
+    def __init__(self, leads_to, after=0.0):
+        self.leads_to, self.after, self.asked, self.status = leads_to, after, [], 302
+        releases = self
+
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                releases.asked.append((self.command, self.path, dict(self.headers)))
+                time.sleep(releases.after)
+                self.send_response(releases.status)
+                self.send_header("Location", releases.leads_to)
+                self.end_headers()
+
+            do_GET = do_POST = do_HEAD
+
+            def log_message(self, *_):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}/latest"
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Updates:
+    """Neu Edit with settings and a record of its own, and what is seen of a new version."""
+
+    def __init__(self, d, root, releases):
+        self.d, self.root, self.releases = d, root, releases
+        root.mkdir()
+        self.note = root / "note.md"
+        self.note.write_text("text\n")
+        # In place of the browser: what it is to open is written down.
+        self.opened = root / "opened"
+        browser = root / "bin" / "xdg-open"
+        browser.parent.mkdir()
+        browser.write_text(f"#!/bin/sh\necho \"$1\" >> '{self.opened}'\n")
+        browser.chmod(0o700)
+        self.path = f"{browser.parent}:{os.environ['PATH']}"
+
+    def start(self, name, check=False, url=None, record=None):
+        """Its settings and its record are in folders called `name`: the same name, the same ones."""
+        config, state = self.root / name / "config", self.root / name / "state"
+        for folder in (config / "neuedit", state / "neuedit"):
+            folder.mkdir(parents=True, exist_ok=True)
+        (config / "neuedit" / "config.toml").write_text(f'theme = "light"\n[update]\ncheck = {str(check).lower()}\n')
+        if record is not None:
+            (state / "neuedit" / "update.toml").write_text(record)
+        app = App(self.d, self.note, env={"XDG_CONFIG_HOME": str(config), "XDG_STATE_HOME": str(state), "NE_UPDATE_URL": url or self.releases.url, "PATH": self.path})
+        app.record = state / "neuedit" / "update.toml"
+        return app
+
+    @staticmethod
+    def stop(app):
+        error = app.stop()
+        wait_for(lambda: not window_titles())
+        return error
+
+    @staticmethod
+    def dot(app):
+        """The mark at the corner of the menu's button."""
+        x = app.size()[0] - MENU_BUTTON
+        return any(color == 0x268bd2 for y in range(2, 14) for color in app.row(y, x, MENU_BUTTON))
+
+    @staticmethod
+    def told(app):
+        """How much is written under the version. Each answer is told in other words."""
+        return sum(1 for y in range(664, 686, 2) for color in app.row(y, 210, 420) if OTHER(color, 0xfdf6e3))
+
+    @staticmethod
+    def told_below(app):
+        """How much is written under that: a failure, if a newer version is known."""
+        return sum(1 for y in range(692, 710, 2) for color in app.row(y, 210, 420) if OTHER(color, 0xfdf6e3))
+
+    @staticmethod
+    def settings(app):
+        app.keys("Control_L", "comma")
+        wait_for(lambda: app.title_has("設定 — Neu Edit"))
+
+    def look(self, app):
+        """Go to the button that asks, without pressing it."""
+        self.settings(app)
+        app.click(*AS_TEXT)
+        app.keys("Tab")
+        app.keys("Tab")
+
+
+def updates(d, work):
+    """Asking for a new version by hand, and how it is told."""
+    results = []
+    releases = Releases(Releases.PAGE + "99.0.0", after=1.0)
+    updates = Updates(d, work / "updates", releases)
+    start, stop, dot, told, look = updates.start, updates.stop, updates.dot, updates.told, updates.look
+    kept = lambda app, text: wait_for(lambda: app.record.exists() and text in app.record.read_text())
+    shaded = lambda app: wait_for(lambda: OTHER(app.pixel(60, 500), 0xfdf6e3))
+    clear = lambda app: wait_for(lambda: app.pixel(60, 500) == 0xfdf6e3)
+
+    app = start("by-hand")
+    time.sleep(6)
+    results.append(check("nobody is asked as long as that is not switched on", not releases.asked and not app.record.exists(), releases.asked))
+    look(app)
+    before, marked = told(app), dot(app)
+    app.keys("Return")
+    app.keys("Return")  # While it is asked, that does nothing.
+    results.append(check("asked by hand, a newer version is told there and marked on the menu",
+                         before == 0 and not marked and wait_for(lambda: told(app) > 0) and wait_for(lambda: dot(app)), f"{before} {marked} {told(app)}"))
+    asked = releases.asked[:]
+    names = {name.lower(): value for name, value in asked[0][2].items()} if asked else {}
+    results.append(check("it was asked once, for the head alone, and told no more than who asks",
+                         len(asked) == 1 and asked[0][0] == "HEAD" and names.pop("user-agent", None) == "neuedit"
+                         and names.keys() <= {"host", "connection", "accept-encoding"}, f"{asked}"))
+    app.keys("Return")
+    guide = shaded(app)
+    app.keys("Return")
+    page = wait_for(lambda: updates.opened.exists() and updates.opened.read_text() == Releases.PAGE + "99.0.0\n")
+    app.keys("Escape")
+    results.append(check("the same button then tells how to get it, with a link to the release, and Escape closes that",
+                         guide and page and clear(app), f"{guide} {page}"))
+    app.keys("Return")
+    shaded(app)
+    app.keys("Tab")
+    app.keys("Return")
+    results.append(check("so does its button, by keys alone", clear(app)))
+    app.keys("F10")
+    unmarked = wait_for(lambda: not dot(app))
+    app.keys("Up")
+    app.keys("Up")  # Above "quit".
+    app.keys("Return")
+    results.append(check("the menu has it too, and once that was opened the mark is gone",
+                         unmarked and shaded(app) and kept(app, 'seen = "99.0.0"'), f"{unmarked} {app.record.read_text()!r}"))
+    app.keys("Escape")
+    error = stop(app)
+    app = start("by-hand")
+    look(app)
+    results.append(check("both are remembered, and nobody is asked again",
+                         wait_for(lambda: told(app) > 0) and not dot(app) and len(releases.asked) == 1 and not error, f"{len(releases.asked)} {error}"))
+    stop(app)
+
+    releases.stop()
+    return results
+
+
+def updates_by_themselves(d, work):
+    """Asking once a day, if that is switched on."""
+    results = []
+    releases = Releases(Releases.PAGE + "99.0.0")
+    updates = Updates(d, work / "updates-by-themselves", releases)
+    start, stop, dot, told, look = updates.start, updates.stop, updates.dot, updates.told, updates.look
+    app = start("daily", check=True)
+    marked = wait_for(lambda: dot(app), 10)
+    stop(app)
+    app = start("daily", check=True)
+    time.sleep(6)
+    results.append(check("switched on, it is asked soon after the start, and once a day only",
+                         marked and dot(app) and len(releases.asked) == 1, f"{marked} {len(releases.asked)}"))
+    stop(app)
+    app = start("daily", check=True, record=f"asked = {int(time.time()) - 24 * 60 * 60 - 5}\n")
+    results.append(check("a day later it is asked again", wait_for(lambda: len(releases.asked) == 2, 10)))
+    stop(app)
+    app = start("switched-on")
+    updates.settings(app)
+    app.click(*CHECK_FOR_UPDATES)
+    results.append(check("switching it on asks at once", wait_for(lambda: len(releases.asked) == 3)))
+    stop(app)
+
+    app = start("silent", check=True, url=NOBODY)
+    tried = wait_for(lambda: app.record.exists(), 10)
+    time.sleep(1)
+    look(app)
+    results.append(check("asked without being told to, a failure is not told", tried and told(app) == 0 and not dot(app), f"{tried} {told(app)}"))
+    stop(app)
+    releases.stop()
+    return results
+
+
+def updates_not_there(d, work):
+    """Asked by hand, and there is none or no answer."""
+    results = []
+    releases = Releases("")
+    updates = Updates(d, work / "updates-not-there", releases)
+    start, stop, dot, told, look = updates.start, updates.stop, updates.dot, updates.told, updates.look
+    # Each is told in words of its own, which differ in length.
+    lengths = {}
+    for name, leads_to, url in (("latest", Releases.PAGE + "0.0.1", None), ("unclear", "https://example.com/v99.0.0", None),
+                                ("unreachable", "", NOBODY)):
+        releases.leads_to = leads_to
+        app = start(name, url=url)
+        look(app)
+        app.keys("Return")
+        wait_for(lambda: told(app) > 0)
+        lengths[name] = told(app)
+        marked = dot(app)
+        results.append(check(f"{name}: told when asked by hand, and nothing is marked", lengths[name] > 0 and not marked, f"{lengths} {marked}"))
+        stop(app)
+    results.append(check("…each in words of its own", len(set(lengths.values())) == 3, f"{lengths}"))
+
+    # Only an answer that leads on tells a version, whatever else it names.
+    releases.leads_to = Releases.PAGE + "99.0.0"
+    wrong = []
+    for status in (200, 404, 503):
+        releases.status = status
+        app = start(f"status-{status}")
+        look(app)
+        app.keys("Return")
+        wait_for(lambda: told(app) > 0)
+        record = app.record.read_text()
+        if told(app) != lengths["unclear"] or dot(app) or "latest" in record or "asked" not in record:
+            wrong.append(f"{status}: {told(app)} {dot(app)} {record!r}")
+        stop(app)
+    results.append(check("an error that names a release is a failure, and only the time is kept", not wrong, wrong))
+
+    releases.status = 302
+    elsewhere = Releases(Releases.PAGE + "99.0.0")
+    releases.leads_to = elsewhere.url
+    app = start("elsewhere")
+    look(app)
+    app.keys("Return")
+    failed = wait_for(lambda: told(app) == lengths["unclear"])
+    results.append(check("led to somewhere else, it does not go there", failed and not elsewhere.asked and not dot(app), f"{failed} {elsewhere.asked}"))
+    stop(app)
+    app = start("not-this-computer", url=elsewhere.url.replace("127.0.0.1", "localhost"))
+    look(app)
+    app.keys("Return")
+    failed = wait_for(lambda: told(app) == lengths["unreachable"])
+    results.append(check("the address for tests is one of this computer, or nobody is asked", failed and not elsewhere.asked, f"{failed} {elsewhere.asked}"))
+    stop(app)
+    elsewhere.stop()
+    releases.stop()
+    return results
+
+
+def updates_asked_again(d, work):
+    """A newer version is known but not installed, and then there is another."""
+    results = []
+    releases = Releases(Releases.PAGE + "99.0.1", after=0.5)
+    updates = Updates(d, work / "updates-asked-again", releases)
+    start, stop, dot, told, look = updates.start, updates.stop, updates.dot, updates.told, updates.look
+    has = lambda app, *texts: wait_for(lambda: app.record.exists() and all(text in app.record.read_text() for text in texts))
+    shaded = lambda app: wait_for(lambda: OTHER(app.pixel(60, 500), 0xfdf6e3))
+    opened = lambda version: wait_for(lambda: updates.opened.exists() and updates.opened.read_text().split()[-1:] == [Releases.PAGE + version])
+
+    app = start("again")
+    look(app)
+    app.keys("Return")
+    has(app, 'latest = "99.0.1"')
+    app.keys("F10")
+    first = has(app, 'latest = "99.0.1"', 'seen = "99.0.1"')
+    stop(app)
+
+    releases.leads_to = Releases.PAGE + "99.0.2"
+    app = start("again")
+    look(app)  # "Ask again" comes before "how to get it".
+    time.sleep(1)
+    quiet = len(releases.asked) == 1 and told(app) > 0 and not dot(app)
+    results.append(check("a version found before is told, without asking again", first and quiet, f"{first} {len(releases.asked)} {told(app)}"))
+    app.keys("Return")
+    app.keys("Return")  # While it is asked, that does nothing.
+    found = has(app, 'latest = "99.0.2"')
+    results.append(check("asked again, the next one is found and marked anew, with one question",
+                         found and wait_for(lambda: dot(app)) and len(releases.asked) == 2, f"{app.record.read_text()!r} {len(releases.asked)}"))
+    app.keys("Tab")
+    app.keys("Return")
+    guide = shaded(app)
+    app.keys("Return")
+    results.append(check("…and it is the one shown how to get", guide and opened("99.0.2"), f"{guide}"))
+    app.keys("Escape")
+    wait_for(lambda: app.pixel(60, 500) == 0xfdf6e3)
+
+    releases.status, releases.leads_to = 503, Releases.PAGE + "99.0.3"
+    before = updates.told_below(app)
+    app.keys("Shift_L", "Tab")
+    app.keys("Return")
+    failed = wait_for(lambda: len(releases.asked) == 3) and wait_for(lambda: updates.told_below(app) > 0) and before == 0
+    record = app.record.read_text()
+    results.append(check("a failure is told beside the version known, which stays", failed and 'latest = "99.0.2"' in record, f"{before} {updates.told_below(app)} {record!r}"))
+    updates.opened.unlink(missing_ok=True)
+    app.keys("Tab")
+    app.keys("Return")
+    guide = shaded(app)
+    app.keys("Return")
+    results.append(check("…and can still be got", guide and opened("99.0.2"), f"{guide}"))
+    error = stop(app)
+    results.append(check("nothing went wrong meanwhile", not error, error))
+    releases.stop()
+    return results
+
+
+def typing_while_closing(d, work):
+    """Typing into a document that was saved to close it, while the next one's dialog is open."""
+    results = []
+    root = work / "typing-while-closing"
+    root.mkdir()
+    note = root / "note.txt"
+    note.write_text("note\n")
+    dialog = FileDialog(work / "typing-while-closing-dialog")
+    try:
+        for close in ("quitting", "closing the window"):
+            folder = root / close.split()[0]
+            folder.mkdir()
+            one, two = folder / "one.txt", folder / "two.txt"
+            app = App(d, note, env=dialog.env)
+            for text in "ab":
+                app.keys("Control_L", "n")
+                write_text(app, text)
+            before = dialog.asked()
+            if close == "quitting":
+                app.keys("Control_L", "q")
+            else:
+                app.request_close()
+            time.sleep(0.5)
+            app.keys("Return")
+            dialog.asked_again(before)
+            dialog.answer(one)
+            again = dialog.asked_again(before + 1)
+            app.keys("Control_L", "Shift_L", "Tab")
+            wait_for(lambda: app.title_has(titled(one.name)))
+            write_text(app, "z")
+            typed = wait_for(lambda: app.title_has("• one.txt"))
+            dialog.answer(two)
+            wait_for(two.exists)
+            time.sleep(0.5)
+            open_still = app.proc.poll() is None
+            if open_still:
+                app.keys("Return")  # Asked again, which opens on "save".
+            ended = app.wait(5) == 0
+            results.append(check(f"what is typed into a saved file while {close} asks about the next is asked about",
+                                 again and typed and open_still and ended and sorted(one.read_text()) == ["a", "z"] and two.read_text() == "b",
+                                 f"{again} {typed} {open_still} {ended} {one.read_text() if one.exists() else None}"))
+            app.stop()
+            wait_for(lambda: not window_titles())
     finally:
         dialog.stop()
     return results
@@ -2919,14 +4157,18 @@ def folder_pane(d, work):
     # The rows: .git, docs, .env, a.bin, b.txt, page.html
     app = App(d, root / "b.txt")
     beside = lambda: app.pixel(200, 600)
+    started = time.monotonic()
+    drawn = wait_for(lambda: LIGHT(beside()))
     document = beside()
+    results.append(check("the window is drawn before anything is pressed", drawn,
+                         f"{document} after {time.monotonic() - started:.1f} s"))
     app.keys("Control_L", "b")
-    shown = wait_for(lambda: beside() != document)
+    shown = wait_for(lambda: OTHER(beside(), document))
     app.click(*FOLDERS_BUTTON)
     hidden = wait_for(lambda: beside() == document)
     app.keys("Control_L", "b")
     results.append(check("Ctrl+B and the button show and hide the pane", shown and hidden
-                         and wait_for(lambda: beside() != document)))
+                         and wait_for(lambda: OTHER(beside(), document)), f"{shown} {hidden} {document} {beside()}"))
 
     app.keys("End")
     app.keys("x")
@@ -3015,7 +4257,7 @@ def folder_pane(d, work):
     try:
         app = blank_window(d, dialog.env)
         app.keys("Control_L", "b")
-        app.click(125, 400)
+        app.click(125, 413)  # the button in the middle of the pane
         asked = dialog.asked_again(0)
         dialog.answer(root)
         app.click(*row(4))
@@ -3124,6 +4366,19 @@ def detaching_tabs(d, work):
     results.append(check("a tab dragged out of the window opens in a new window",
                          moved is not None and app.title_has("b.env — Neu Edit"),
                          f"dropped at {(to_x, to_y)}, window at {placed}, from {(x, y)} {(width, height)}"))
+    app.stop()
+
+    # The settings stay in their window, and a notice says so.
+    app = App(d, a, title="a.env — Neu Edit")
+    app.keys("Control_L", "comma")
+    opened = wait_for(lambda: app.title_has("設定 — Neu Edit"))
+    x, y = app.origin()
+    middle = app.size()[0] // 2
+    before = app.pixel(middle, 50)
+    app.drag(app.last_tab_close_button()[0] - 40, 17, to_x, to_y)
+    told = wait_for(lambda: OTHER(app.pixel(middle, 50), before))
+    results.append(check("the settings dragged out of the window stay, and a notice says so",
+                         opened and told and app.title_has("設定 — Neu Edit"), f"{opened} {told}"))
     app.stop()
 
     # 60. Dragging a tab onto another tab puts it there; the selection stays on its tab.

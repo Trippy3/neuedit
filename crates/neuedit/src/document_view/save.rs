@@ -2,11 +2,13 @@
 //! without asking.
 
 use gpui_kit::*;
-use ne_core::disk::{self, Expected, SaveError, Stamp};
+use ne_core::access::Access;
+use ne_core::disk::{Expected, SaveError, Stamp};
 use ne_core::document;
 use ne_core::kind::FileKind;
 
-use super::{DiskStatus, DocumentView, file_name, may_hold};
+use super::target::{Agreed, SaveTo};
+use super::{DiskStatus, DocumentView, file_name, target};
 use crate::actions::Save;
 
 impl DocumentView {
@@ -17,6 +19,10 @@ impl DocumentView {
         if cfg!(target_os = "macos") && self.is_composing(cx) {
             return;
         }
+        if self.path().is_none() {
+            self.save_elsewhere(window, cx).detach();
+            return;
+        }
         // There is nothing in a picture to save, not even to make a deleted one again.
         if self.kind == FileKind::Picture {
             return;
@@ -25,23 +31,32 @@ impl DocumentView {
         if !self.dirty && self.disk != DiskStatus::Deleted {
             return;
         }
-        if let Some(expected) = self.expected_on_disk() {
-            self.save_expecting(expected, window, cx);
+        if !self.leads_elsewhere() {
+            self.save_unless_changed(window, cx);
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let agreed = Self::agree_on_file(&this, cx).await;
+            let _ = this.update_in(cx, |this, window, cx| match agreed {
+                Agreed::Stays => {}
+                Agreed::AsKnown => this.save_unless_changed(window, cx),
+                Agreed::Over(to) => this.save_to(to, window, cx),
+                Agreed::Discard => this.discard_and_reload(window, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn save_unless_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(to) = self.own_file() {
+            self.save_to(to, window, cx);
         }
     }
 
-    /// The file on disk as last read or saved.
-    pub(super) fn expected_on_disk(&self) -> Option<Expected> {
-        self.opened
-            .as_ref()
-            .ok()
-            .map(|opened| Expected::Unchanged(opened.stamp))
-    }
-
-    fn save_expecting(&mut self, expected: Expected, window: &mut Window, cx: &mut Context<Self>) {
-        match self.write(expected, window, cx) {
+    pub(super) fn save_to(&mut self, to: SaveTo, window: &mut Window, cx: &mut Context<Self>) {
+        match self.write(&to, window, cx) {
             Ok(()) => {}
-            Err(SaveError::Changed { now }) => self.confirm_overwrite(now, window, cx),
+            Err(SaveError::Changed { now }) => self.confirm_overwrite(to, now, window, cx),
             Err(error) => self.report(&save_error_message(&error), window, cx),
         }
     }
@@ -50,11 +65,12 @@ impl DocumentView {
     /// while the user decides, the save is refused again and the question asked again.
     fn confirm_overwrite(
         &mut self,
+        to: SaveTo,
         now: Option<Stamp>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = file_name(&self.path);
+        let name = self.name();
         // Overwriting loses the other program's changes and discarding loses the user's:
         // no `Ok` button, so the prompt opens on cancel and Enter alone loses nothing.
         let path = self.shown_path();
@@ -86,12 +102,12 @@ impl DocumentView {
             window,
             cx,
         );
-        let expected = now.map_or(Expected::Missing, Expected::Unchanged);
+        let to = to.expecting(now.map_or(Expected::Missing, Expected::Unchanged));
         let can_reload = now.is_some();
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             this.update_in(cx, |this, window, cx| match answer {
-                Some(0) => this.save_expecting(expected, window, cx),
+                Some(0) => this.save_to(to, window, cx),
                 Some(1) if can_reload => this.discard_and_reload(window, cx),
                 _ => {}
             })
@@ -100,30 +116,27 @@ impl DocumentView {
         .detach();
     }
 
-    /// Save the editor's text in the file's original shape, if the file on disk is as
-    /// `expected`.
+    /// Save the editor's text in the file's original shape, if what is on disk is as `to` says.
     pub(super) fn write(
         &mut self,
-        expected: Expected,
+        to: &SaveTo,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), SaveError> {
         let not_open = || SaveError::Io(std::io::Error::other("ファイルを開けていません"));
         let text = self.current_text(cx).ok_or_else(not_open)?;
+        let path = self.path().ok_or_else(not_open)?.to_path_buf();
         let Ok(opened) = &mut self.opened else {
             return Err(not_open());
         };
         let bytes = document::encode(&text, opened.format);
-        // Asked about the file the save writes, wherever the link leads by now.
-        let kind = self.kind;
-        opened.stamp = disk::save_if(&self.path, &bytes, expected, |file| may_hold(kind, file))?;
+        let saved = target::write(&path, to, self.kind, &bytes, Access::OwnerOnly)?;
+        opened.file = Some(to.file.clone());
+        opened.may_be_beside = false;
+        opened.stamp = saved.stamp;
+        opened.rights = saved.rights;
         opened.text = text;
-        if self.kind == FileKind::Svg {
-            let text = opened.text.clone();
-            self.draw_svg_of(&text);
-        } else if let Some(page) = &self.page {
-            page.set(bytes);
-        }
+        self.page_is_of(bytes);
         self.refresh_counts(cx);
         self.now_in_sync(cx);
         // The page shows what was saved: made again from the new file if the link has
@@ -132,6 +145,19 @@ impl DocumentView {
         self.page_shows_disk(true, window, cx);
         self.set_dirty(false, window, cx);
         Ok(())
+    }
+
+    /// The page is to show `bytes`, which are those of the document and were just saved.
+    pub(super) fn page_is_of(&mut self, bytes: Vec<u8>) {
+        if self.kind == FileKind::Svg {
+            // It is also looked through, and measured, anew.
+            if let Ok(opened) = &self.opened {
+                let text = opened.text.clone();
+                self.draw_svg_of(&text);
+            }
+        } else if let Some(page) = &self.page {
+            page.set(bytes);
+        }
     }
 
     pub(super) fn report(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {

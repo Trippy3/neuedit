@@ -3,6 +3,7 @@
 //! The picture shows the text as it is in the editor, saved or not. When the text changes the
 //! page stays and only its picture is replaced, so that the zoom and the place are kept.
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use futures::StreamExt as _;
@@ -76,7 +77,7 @@ impl DocumentView {
             Ok((preview, told)) => {
                 self.show_preview(preview, window, cx);
                 self.follow_svg_page(told, window, cx);
-                self.preview_from = Some(self.identity.clone());
+                self.preview_from = self.file().map(Path::to_path_buf);
                 self.page = Some(svg);
                 self.drawing = Some(drawing);
             }

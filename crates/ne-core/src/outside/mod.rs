@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use crate::disk::{self, OpenSize, Stamp};
 use crate::document::{self, Decoded};
+use crate::rights::Rights;
 
 pub use folders::Folders;
 pub use place::carry;
@@ -31,7 +32,11 @@ pub enum Reaction {
     /// The file holds what the document was read from or last saved as.
     InSync,
     /// The document is unedited: take the file's new contents.
-    Reload { decoded: Decoded, stamp: Stamp },
+    Reload {
+        decoded: Decoded,
+        stamp: Stamp,
+        rights: Option<Rights>,
+    },
     /// The document is edited and the file changed too: keep the edits, mark the tab.
     /// Saving then asks whether to overwrite or to discard the edits.
     Conflict,
@@ -71,6 +76,7 @@ pub fn check(path: &Path, held: Stamp, dirty: bool) -> Reaction {
         Ok(decoded) => Reaction::Reload {
             decoded,
             stamp: loaded.stamp,
+            rights: loaded.rights,
         },
         Err(error) => Reaction::Unreadable(error.to_string()),
     }
@@ -210,7 +216,7 @@ mod tests {
         fs::write(&path, "old\n").unwrap();
         let held = stamp_of(&path);
         fs::write(&path, "\u{feff}新しい\r\n行\r\n").unwrap();
-        let Reaction::Reload { decoded, stamp } = check(&path, held, false) else {
+        let Reaction::Reload { decoded, stamp, .. } = check(&path, held, false) else {
             panic!("expected a reload");
         };
         assert_eq!(decoded.text, "新しい\n行\n");

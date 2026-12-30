@@ -55,6 +55,15 @@ pub fn launch(
     args: impl IntoIterator<Item = OsString>,
     patience: Duration,
 ) -> Outcome {
+    launch_command(Command::new(program), args, patience)
+}
+
+/// [`launch`] what `command` runs, with the arguments it already has before the others.
+fn launch_command(
+    mut command: Command,
+    args: impl IntoIterator<Item = OsString>,
+    patience: Duration,
+) -> Outcome {
     keep_from_children();
     let errors = nameless_file().ok();
     let started = UnixStream::pair().and_then(|(ours, theirs)| {
@@ -62,14 +71,15 @@ pub fn launch(
             Some(file) => Stdio::from(file.try_clone()?),
             None => Stdio::null(),
         };
-        // This process's copy of `theirs` closes with the `Command`, here.
-        Command::new(program)
+        command
             .arg(LAUNCHED)
             .args(args)
             .stdin(OwnedFd::from(theirs))
             .stdout(Stdio::null())
             .stderr(stderr)
             .spawn()?;
+        // This process's copy of `theirs` closes with it.
+        drop(command);
         Ok(ours)
     });
     let answer = match started {
@@ -298,17 +308,23 @@ mod tests {
         assert_eq!(answer.unwrap(), b"\0said");
     }
 
-    /// Launch a shell in place of Neu Edit: it has the socket as its standard input.
+    /// Launch a shell in place of Neu Edit: it has the socket as its standard input. (Not a
+    /// script in a file: another test that starts a program just then can hold the file open
+    /// for writing, and it does not run.)
     fn launch_script(script: &str, patience: Duration) -> Outcome {
-        let folder = tempfile::tempdir().unwrap();
-        let program = folder.path().join("neuedit");
-        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
-        launch(&program, ["a b.md".into()], patience)
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script, "neuedit"]);
+        launch_command(command, ["a b.md".into()], patience)
+    }
+
+    /// Answers with its number, and goes on for far longer than any of these tests waits. As
+    /// Neu Edit does, it lets go of the socket.
+    const GOES_ON: &str = r#"printf '\000%s' $$ >&0; exec sleep 60 < /dev/null"#;
+
+    fn end(launched: &Outcome) {
+        assert_eq!(launched.code, 0, "{}", launched.said);
+        // SAFETY: only sends a signal, to the program started here, which still runs.
+        unsafe { libc::kill(launched.said.parse().unwrap(), libc::SIGKILL) };
     }
 
     const LONG: Duration = Duration::from_secs(10);
@@ -330,16 +346,30 @@ mod tests {
 
     #[test]
     fn a_program_that_goes_on_is_not_waited_for() {
-        let started = Instant::now();
-        // As Neu Edit does: the socket is let go, not the process.
-        let outcome = launch_script(r#"printf '\000' >&0; exec sleep 5 < /dev/null"#, LONG);
-        assert_eq!(outcome.code, 0);
-        assert!(started.elapsed() < Duration::from_secs(4));
+        end(&launch_script(GOES_ON, LONG));
     }
 
-    /// As with `3>&1`: the one who reads the pipe is not to wait for the program's end.
+    /// As with `3>&1`: the one who reads the pipe is not to wait for the program's end. In a
+    /// process of its own, where no other test starts a program that gets the pipe too, or
+    /// keeps this one from getting it.
     #[test]
     fn a_program_gets_none_of_the_callers_other_files() {
+        const ALONE: &str = "NE_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let name = "launch::tests::a_program_gets_none_of_the_callers_other_files";
+            let alone = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--nocapture"])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&alone.stdout);
+            let errors = String::from_utf8_lossy(&alone.stderr);
+            assert!(
+                alone.status.success() && said.contains("1 passed"),
+                "{said}{errors}"
+            );
+            return;
+        }
         let (mut reader, writer) = io::pipe().unwrap();
         // SAFETY: Only sets a flag: the file is now one that programs started here get.
         assert_eq!(
@@ -347,11 +377,15 @@ mod tests {
             0
         );
         let started = Instant::now();
-        let outcome = launch_script(r#"printf '\000' >&0; exec sleep 5 < /dev/null"#, LONG);
-        assert_eq!(outcome.code, 0);
+        let launched = launch_script(GOES_ON, LONG);
+        let answered = started.elapsed();
         drop(writer);
-        assert_eq!(reader.read(&mut [0]).unwrap(), 0);
-        assert!(started.elapsed() < Duration::from_secs(4));
+        let (ended, end_of_pipe) = std::sync::mpsc::channel();
+        std::thread::spawn(move || ended.send(reader.read(&mut [0]).unwrap()));
+        let read = end_of_pipe.recv_timeout(LONG);
+        let all = started.elapsed();
+        end(&launched);
+        assert_eq!(read, Ok(0), "answered after {answered:?}, read for {all:?}");
     }
 
     #[test]
@@ -363,10 +397,14 @@ mod tests {
 
     #[test]
     fn a_program_that_hangs_is_waited_for_only_so_long() {
-        let started = Instant::now();
         let outcome = launch_script("exec sleep 5", Duration::from_millis(300));
         assert_eq!(outcome.code, 1);
-        assert!(started.elapsed() < Duration::from_secs(4));
+        // Had it been waited for, it would have ended without an answer.
+        assert!(
+            outcome.said.contains("応答がありません"),
+            "{}",
+            outcome.said
+        );
     }
 
     #[test]

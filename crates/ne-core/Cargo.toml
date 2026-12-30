@@ -16,6 +16,8 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 serde.workspace = true
 toml.workspace = true
+# Already built for GPUI Kit; changes one setting and leaves the rest of the file as it is.
+toml_edit = "0.25.21"
 # Already built for GPUI; splits text into what shows as one character.
 unicode-segmentation = "1.14"
 

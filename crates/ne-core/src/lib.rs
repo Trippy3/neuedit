@@ -1,5 +1,7 @@
 //! Neu Edit's core, free of GPUI so it can be tested on its own.
 
+pub mod access;
+pub mod agreed;
 pub mod anchor;
 pub mod bridge;
 pub mod clause;
@@ -21,10 +23,15 @@ pub mod menu;
 pub mod outside;
 pub mod picture;
 pub mod placement;
+pub mod rights;
 pub mod serve;
+pub mod settings;
+pub mod settings_file;
 pub mod shortcut;
 pub mod status;
 pub mod syntax;
 pub mod tabs;
 pub mod told;
 pub mod unsaved;
+pub mod untitled;
+pub mod update;

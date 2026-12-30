@@ -18,12 +18,11 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui_kit::*;
-use ne_core::config::WindowMode;
 use ne_core::instance::{Reply, Request, Stopper};
 use ne_core::told;
 use workspace::Dropped;
 
-use crate::{front, theme, workspace};
+use crate::{front, settings, workspace};
 
 /// Takes the answer to a request.
 pub type Done = Box<dyn FnOnce(Reply) + Send>;
@@ -37,6 +36,10 @@ pub enum Job {
         /// None if nobody waits for the answer.
         done: Option<Done>,
     },
+    /// The settings, asked for while there may be no window.
+    Settings,
+    /// A new file, asked for while there may be no window.
+    NewFile,
     WindowClosed,
     /// The user wants to quit.
     Quit,
@@ -82,6 +85,21 @@ pub fn open_window(cx: &App) {
     });
 }
 
+/// Open the settings in a window of their own, if there is none to have them. A window opens
+/// them itself, or does not because it is asking something.
+pub fn open_settings(cx: &App) {
+    if cx.windows().is_empty() {
+        let _ = cx.global::<Jobs>().0.unbounded_send(Job::Settings);
+    }
+}
+
+/// Open a new file in a window of its own, if there is none to have it, as `open_settings` does.
+pub fn new_file(cx: &App) {
+    if cx.windows().is_empty() {
+        let _ = cx.global::<Jobs>().0.unbounded_send(Job::NewFile);
+    }
+}
+
 /// Ask for `paths` to be opened, in the window `into` if they were chosen there.
 pub fn send(jobs: &UnboundedSender<Job>, paths: Vec<PathBuf>, into: Option<AnyWindowHandle>) {
     if paths.is_empty() {
@@ -117,13 +135,7 @@ pub fn stays_open(foreground: bool) -> bool {
 }
 
 /// Work through `jobs` until the app quits. Once it had a window it `stays` without one.
-pub fn run(
-    mut jobs: UnboundedReceiver<Job>,
-    mode: WindowMode,
-    stays: bool,
-    stopper: Option<Stopper>,
-    cx: &mut App,
-) {
+pub fn run(mut jobs: UnboundedReceiver<Job>, stays: bool, stopper: Option<Stopper>, cx: &mut App) {
     if stays {
         cx.set_quit_mode(QuitMode::Explicit);
     }
@@ -139,12 +151,13 @@ pub fn run(
                     done,
                 } => {
                     if let Some(choice) = request.theme {
-                        cx.update(|cx| theme::set(choice, cx));
+                        cx.update(|cx| settings::show_for_now(choice, cx));
                     }
                     let from_outside = into.is_none();
                     let opened = if request.paths.is_empty() {
                         workspace::open_blank(cx).await
                     } else {
+                        let mode = cx.update(|cx| settings::current(cx).window);
                         workspace::open_paths(request.paths, into, mode, cx).await
                     };
                     let reply = match opened {
@@ -159,6 +172,17 @@ pub fn run(
                     }
                     if let Some(done) = done {
                         done(reply);
+                    }
+                }
+                Job::Settings => {
+                    if let Err(error) = workspace::open_with_settings(cx).await {
+                        eprintln!("cannot open a window for the settings: {error:#}");
+                    }
+                }
+                Job::NewFile => {
+                    let opening = cx.update(|cx| workspace::open_untitled(None, cx));
+                    if let Err(error) = opening.await {
+                        eprintln!("cannot open a window for a new file: {error:#}");
                     }
                 }
                 Job::WindowClosed => {}

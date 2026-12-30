@@ -80,6 +80,8 @@ pub enum Refusal {
     TooLarge(String),
     /// It was read, but is damaged or of a kind that is not shown.
     Broken(String),
+    /// The document it is in has no file yet, and so no folder to find it from.
+    NoFolder,
 }
 
 impl Refusal {
@@ -88,14 +90,19 @@ impl Refusal {
             Self::Unreadable(_) => "画像を読み込めません",
             Self::TooLarge(_) => "画像が大きすぎます",
             Self::Broken(_) => "この画像は表示できません",
+            Self::NoFolder => "保存すると表示されます",
         }
     }
 }
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (Self::Unreadable(why) | Self::TooLarge(why) | Self::Broken(why)) = self;
-        write!(f, "{}: {why}", self.told())
+        match self {
+            Self::Unreadable(why) | Self::TooLarge(why) | Self::Broken(why) => {
+                write!(f, "{}: {why}", self.told())
+            }
+            Self::NoFolder => f.write_str(self.told()),
+        }
     }
 }
 

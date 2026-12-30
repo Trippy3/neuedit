@@ -47,19 +47,27 @@ const PAGE_SCROLL_WAIT: Duration = Duration::from_millis(300);
 const KEYBOARD_WAITS: (usize, Duration) = (10, Duration::from_millis(100));
 
 const ONLY_TAB: &str = "タブが 1 つだけなので、新しいウィンドウには移しません";
+const SETTINGS_STAY: &str = "設定は新しいウィンドウに移せません";
 const COMPOSING: &str = "変換中の文字を確定してから、もう一度タブを移してください";
 const NOT_MOVED: &str = "タブを新しいウィンドウに移せませんでした。もう一度試してください";
 
 /// A tab being dragged.
 #[derive(Clone)]
 pub(super) struct DraggedTab {
-    document: Entity<DocumentView>,
+    tab: EntityId,
+    /// `None` for the settings, which stay in their window.
+    document: Option<Entity<DocumentView>>,
     label: SharedString,
 }
 
 impl DraggedTab {
-    pub(super) fn new(document: Entity<DocumentView>, label: impl Into<SharedString>) -> Self {
+    pub(super) fn new(
+        tab: EntityId,
+        document: Option<Entity<DocumentView>>,
+        label: impl Into<SharedString>,
+    ) -> Self {
         Self {
+            tab,
             document,
             label: label.into(),
         }
@@ -96,32 +104,35 @@ impl Workspace {
     /// Note that `dragged` started, to know it when the button is released outside the
     /// window.
     pub(super) fn start_tab_drag(&mut self, dragged: &DraggedTab) {
-        self.dragging = Some(dragged.document.clone());
+        self.dragging = Some(dragged.clone());
     }
 
     /// A tab dropped on the tab at `index` takes its place. (A tab of another window is
     /// not taken: windows are not joined.)
     pub(super) fn drop_tab(&mut self, dragged: &DraggedTab, index: usize, cx: &mut Context<Self>) {
-        if let Some(from) = self.tabs.position(|tab| tab.document == dragged.document) {
+        if let Some(from) = self.position_of(dragged.tab) {
             self.tabs.move_item(from, index);
             cx.notify();
         }
     }
 
     /// The left button released outside the window: a tab of this window being dragged
-    /// moves into a window of its own there.
+    /// moves into a window of its own there. The settings stay, and a notice says so.
     pub(super) fn on_mouse_up_outside(
         &mut self,
         event: &MouseUpEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(document) = self.dragging.take() else {
+        let Some(dragged) = self.dragging.take() else {
             return;
         };
         if !cx.has_active_drag() {
             return;
         }
+        let Some(document) = dragged.document else {
+            return self.notify_user(SETTINGS_STAY, cx);
+        };
         let origin = window.bounds().origin + event.position - GRAB;
         self.detach(document, origin, window, cx);
     }
@@ -132,8 +143,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(tab) = self.tabs.active_item() {
-            let document = tab.document.clone();
+        if let Some(document) = self.active_document().cloned() {
             let origin = window.bounds().origin + point(CASCADE, CASCADE);
             self.detach(document, origin, window, cx);
         }
@@ -149,7 +159,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let in_this_window = self.tabs.position(|tab| tab.document == document).is_some();
+        let in_this_window = self.position_of(document.entity_id()).is_some();
         if !in_this_window || !self.accepts_files() || window.has_active_prompt() {
             return;
         }
@@ -164,7 +174,7 @@ impl Workspace {
         let title = {
             let document = document.read(cx);
             window_title(
-                Some(document.path()),
+                Some(&document.name()),
                 document.is_dirty(),
                 document.disk_status(),
             )
@@ -302,7 +312,7 @@ impl Source {
     fn carry(&self, scroll: Option<PageScroll>, cx: &App) -> Result<Carried, NotMoved> {
         let workspace = self.workspace.upgrade().ok_or(NotMoved::NotNow)?;
         let workspace = workspace.read(cx);
-        let is_here = workspace.tabs.position(|tab| tab.document == self.document);
+        let is_here = workspace.position_of(self.document.entity_id());
         if is_here.is_none() || workspace.prompts > 0 {
             return Err(NotMoved::NotNow);
         }
@@ -313,7 +323,7 @@ impl Source {
     /// The document is in its new window: its tab leaves this one.
     fn tab_left(&self, cx: &mut App) {
         self.update(cx, |workspace, window, cx| {
-            workspace.remove_document(&self.document, window, cx);
+            workspace.remove_tab(self.document.entity_id(), window, cx);
         });
     }
 

@@ -27,6 +27,7 @@ use gpui_kit::*;
 use ne_core::kind::{FileKind, Mode};
 
 use super::pictured::Pictured;
+use super::place::Place;
 use super::svg::Drawing;
 use super::{DiskStatus, DocumentView, Opened};
 use crate::html::{self, PageScroll};
@@ -36,9 +37,7 @@ use crate::svg_page::{self, Told};
 
 /// A document's state, on its way to another window.
 pub struct Carried {
-    path: PathBuf,
-    opened_by: PathBuf,
-    identity: PathBuf,
+    place: Place,
     kind: FileKind,
     mode: Mode,
     opened: Result<Opened, String>,
@@ -176,9 +175,10 @@ impl DocumentView {
     }
 
     /// Whether the document may move into another window now: not while text is being
-    /// composed, which belongs to this window's input method.
+    /// composed, which belongs to this window's input method, or while this view waits to be
+    /// told where to save.
     pub fn can_move(&self, cx: &App) -> bool {
-        !self.is_composing(cx)
+        !self.is_composing(cx) && !self.choosing_place
     }
 
     /// The document's state, to move it into another window; `None` when it may not move
@@ -196,9 +196,7 @@ impl DocumentView {
             }
         });
         Some(Carried {
-            path: self.path.clone(),
-            opened_by: self.opened_by.clone(),
-            identity: self.identity.clone(),
+            place: self.place.clone(),
             kind: self.kind,
             mode: self.mode,
             opened: self.opened.clone(),
@@ -221,9 +219,7 @@ impl DocumentView {
     /// there ([`Carried::take_page`]).
     pub fn adopt(carried: Carried, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Carried {
-            path,
-            opened_by,
-            identity,
+            place,
             kind,
             mode,
             opened,
@@ -240,9 +236,8 @@ impl DocumentView {
             preview,
             told,
         } = carried;
-        let mut this = Self::empty(path, identity, kind, opened, cx);
+        let mut this = Self::empty(place, kind, opened, cx);
         this.watch_keys(window, cx);
-        this.opened_by = opened_by;
         this.mode = mode;
         this.dirty = dirty;
         this.disk = disk;
@@ -276,7 +271,9 @@ impl DocumentView {
             this.show_picture(pictured, window, cx);
         } else if this.opened.is_ok() {
             this.refresh_counts(cx);
-            this.follow_disk(window, cx);
+            if this.path().is_some() {
+                this.follow_disk(window, cx);
+            }
         }
         // Plain text is always in the editor (`FileKind::initial_mode`).
         if this.mode == Mode::Source && this.editor.is_some() {
