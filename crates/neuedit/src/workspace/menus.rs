@@ -7,6 +7,7 @@ use ne_core::kind::Mode;
 use ne_core::menu::State;
 
 use super::Workspace;
+use crate::update;
 
 /// Keep the menu bar right: when something changes in the window in use, and when another one
 /// becomes that. Without any window, `macos::init_menus` does it.
@@ -36,6 +37,7 @@ impl Workspace {
                     .is_some_and(|document| document.read(cx).mode() == Mode::Source),
             sidebar: self.folders_shown(),
             dark: cx.theme().mode.is_dark(),
+            newer: update::newer(cx),
         }
     }
 

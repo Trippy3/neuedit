@@ -15,6 +15,11 @@ pub fn folder() -> &'static str {
     folder_of(program.as_deref())
 }
 
+/// Whether this is the copy that is being tried.
+pub fn is_trial() -> bool {
+    folder() == TRIAL
+}
+
 fn folder_of(program: Option<&Path>) -> &'static str {
     match program.and_then(Path::file_name) {
         Some(name) if name == TRIAL => TRIAL,

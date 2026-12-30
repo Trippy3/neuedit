@@ -12,6 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::update::guide;
 use crate::{assets, theme};
 
 actions!(prompt, [SelectNextAnswer, SelectPreviousAnswer]);
@@ -40,6 +41,9 @@ fn build(
     window: &mut Window,
     cx: &mut App,
 ) -> RenderablePromptHandle {
+    if let Some(guide) = guide::take(cx) {
+        return handle.with_view(guide, window, cx);
+    }
     let view = cx.new(|cx| Prompt {
         message: message.into(),
         detail: detail.map(Into::into),

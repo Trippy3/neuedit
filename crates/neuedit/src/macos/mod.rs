@@ -8,5 +8,5 @@ mod quit;
 
 pub use alert::alert;
 pub use clause::{clause, init as init_clauses};
-pub use menu::{init as init_menus, tell as tell_menus, window_actions};
+pub use menu::{init as init_menus, tell as tell_menus, tell_newer, window_actions};
 pub use quit::{init as init_quit, leave, stay};

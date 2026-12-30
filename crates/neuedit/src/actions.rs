@@ -25,7 +25,8 @@ actions!(
         PreviousTab,
         MoveToNewWindow,
         Quit,
-        OpenMenu
+        OpenMenu,
+        ShowUpdate
     ]
 );
 

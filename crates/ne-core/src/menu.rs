@@ -3,6 +3,7 @@
 //! added in one place. How a menu looks and what can be used in it is the app's.
 
 use crate::shortcut::Shortcut;
+use crate::update::Version;
 
 /// What an item does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -10,6 +11,8 @@ pub enum Command {
     /// One of Neu Edit's own, which has a shortcut.
     Own(Shortcut),
     About,
+    /// How to get the newer version. Only there while one is known.
+    Update,
     Undo,
     Redo,
     Cut,
@@ -34,6 +37,8 @@ pub struct State {
     pub source: bool,
     pub sidebar: bool,
     pub dark: bool,
+    /// The version that Neu Edit can be updated to.
+    pub newer: Option<Version>,
 }
 
 const fn own(shortcut: Shortcut) -> Item {
@@ -86,6 +91,7 @@ pub const WINDOW: &[Item] = &[
     Item::Line,
     own(Shortcut::Settings),
     Item::Do(Command::About),
+    Item::Do(Command::Update),
     Item::Line,
     own(Shortcut::Quit),
 ];
@@ -96,6 +102,7 @@ impl Command {
         let words = |on_mac, elsewhere| if mac { on_mac } else { elsewhere };
         match self {
             Command::About => words("Neu Editについて", "Neu Edit について"),
+            Command::Update => "更新があります",
             Command::Undo => "取り消す",
             Command::Redo => "やり直す",
             Command::Cut => words("カット", "切り取り"),
@@ -130,6 +137,20 @@ impl Command {
         }
     }
 
+    /// The label, with what else the item tells.
+    pub fn says(self, state: State, mac: bool) -> String {
+        let label = self.label(state, mac);
+        match (self, state.newer) {
+            (Command::Update, Some(newer)) => format!("{label}　{newer}"),
+            _ => label.into(),
+        }
+    }
+
+    /// Whether the item is in the menu at all.
+    pub fn is_there(self, state: State) -> bool {
+        self != Command::Update || state.newer.is_some()
+    }
+
     /// Whether the item has a check mark. `None`: it never has one.
     pub fn checked(self, state: State) -> Option<bool> {
         (self == Command::Own(Shortcut::ToggleTheme)).then_some(state.dark)
@@ -162,6 +183,7 @@ mod tests {
             source: bits & 1 != 0,
             sidebar: bits & 2 != 0,
             dark: bits & 4 != 0,
+            newer: None,
         })
     }
 
@@ -176,6 +198,20 @@ mod tests {
         }
         let all: HashSet<_> = found.iter().map(|(_, command)| command).collect();
         assert_eq!(all.len(), found.len());
+    }
+
+    #[test]
+    fn an_update_is_offered_once_there_is_one() {
+        let without = State::default();
+        let with = State {
+            newer: Version::parse("0.5.1"),
+            ..without
+        };
+        assert!(!Command::Update.is_there(without));
+        assert!(Command::Update.is_there(with));
+        assert_eq!(Command::Update.says(with, false), "更新があります　0.5.1");
+        assert!(Command::About.is_there(without));
+        assert_eq!(Command::About.says(with, true), "Neu Editについて");
     }
 
     #[test]
@@ -228,6 +264,7 @@ mod tests {
             source: true,
             sidebar: true,
             dark: true,
+            newer: None,
         };
         assert_eq!(mode.label(plain, false), "ソースを表示");
         assert_ne!(mode.label(other, false), mode.label(plain, false));

@@ -16,13 +16,16 @@ use ne_core::shortcut::Shortcut;
 
 use super::Workspace;
 use super::controls::tip;
-use crate::actions::{OpenMenu, action_for};
+use crate::actions::{OpenMenu, ShowUpdate, action_for};
 use crate::document_view::DocumentView;
+use crate::update;
 
 actions!(app_menu, [About, EnterSubmenu]);
 
 const CONTEXT: &str = "AppMenu";
 const WIDTH: Pixels = px(240.);
+/// The mark at the button that something in the menu is new.
+const NEW: u32 = 0x268bd2;
 const REPOSITORY: &str = "https://github.com/Trippy3/neuedit";
 
 /// The menu of a window.
@@ -57,6 +60,7 @@ fn action(command: Command) -> Box<dyn Action> {
     match command {
         Command::Own(shortcut) => action_for(shortcut),
         Command::About => Box::new(About),
+        Command::Update => Box::new(ShowUpdate),
         Command::Undo => Box::new(Undo),
         Command::Redo => Box::new(Redo),
         Command::Cut => Box::new(Cut),
@@ -93,8 +97,9 @@ impl Now {
         let menu = menu.action_context(self.from.clone());
         items.iter().fold(menu, |menu, item| match *item {
             Item::Line => menu.separator(),
+            Item::Do(command) if !command.is_there(self.state) => menu,
             Item::Do(command) => {
-                let label = command.label(self.state, false);
+                let label = command.says(self.state, false);
                 let can = self.can(command, window, cx);
                 match command.checked(self.state) {
                     Some(checked) => {
@@ -162,6 +167,7 @@ impl Workspace {
             _dismissed: dismissed,
         });
         self.page_makes_room(true, cx);
+        update::saw(cx);
         cx.notify();
     }
 
@@ -207,14 +213,8 @@ impl Workspace {
         let title = format!("Neu Edit {}", env!("CARGO_PKG_VERSION"));
         let detail = format!("ライセンス: {}\n{REPOSITORY}", env!("CARGO_PKG_LICENSE"));
         let answers = [PromptButton::cancel("閉じる")];
-        self.prompt_shown(true, cx);
-        let answer = window.prompt(PromptLevel::Info, &title, Some(&detail), &answers, cx);
-        cx.spawn(async move |this, cx| {
-            // Closed in whatever way.
-            let _ = answer.await;
-            let _ = this.update(cx, |this, cx| this.prompt_shown(false, cx));
-        })
-        .detach();
+        let closed = window.prompt(PromptLevel::Info, &title, Some(&detail), &answers, cx);
+        self.covered_until(closed, cx);
     }
 
     /// The actions of the menu itself.
@@ -252,7 +252,18 @@ impl Workspace {
                             .child(menu.clone())
                     })
             });
+        // There is something new in it.
+        let dot = update::is_unseen(cx).then(|| {
+            div()
+                .absolute()
+                .top(px(2.))
+                .right(px(2.))
+                .size(px(6.))
+                .rounded_full()
+                .bg(rgb(NEW))
+        });
         div()
+            .relative()
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::enter_submenu))
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
@@ -262,6 +273,7 @@ impl Workspace {
                 });
             }))
             .child(popover)
+            .children(dot)
     }
 
     fn menu_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -136,7 +136,8 @@ settings stay as they are. macOS may ask you to allow Neu Edit again after an up
 does, do the same as the first time.
 
 To remove it, move Neu Edit from Applications to the Trash, and delete
-`/usr/local/bin/neuedit` if you made the link. Settings are in `~/.config/neuedit`.
+`/usr/local/bin/neuedit` if you made the link. Settings are in `~/.config/neuedit`,
+and when it last looked for a new version in `~/.local/state/neuedit`.
 
 #### Opening files from Finder
 
@@ -222,7 +223,15 @@ theme = "dark"       # "system" (default: as the desktop is), "light" or "dark"
 font_size = 18       # of Markdown and source, 12 to 24 (default: 16)
 window = "windows"   # "tabs" (default) or "windows": one window per file
 new_file = "text"    # what Ctrl+N makes: "markdown" (default) or "text"
+
+[update]
+check = true         # look for a new version, at most once a day (default: false)
 ```
+
+The settings also have a button that looks for a new version. If there is one, the menu says
+so, and Neu Edit shows how to update the way you installed it; it never updates itself. It
+asks GitHub, and sends neither the version you use nor anything about your system or files.
+It does not ask by itself until you switch that on.
 
 ### Pictures
 

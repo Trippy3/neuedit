@@ -5246,10 +5246,12 @@ name = "neuedit"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "block2 0.6.2",
  "data-url",
  "flate2",
  "futures",
  "gdkx11",
+ "glib",
  "gpui-fast-linux",
  "gpui-kit",
  "gpui-webview",
@@ -5266,6 +5268,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "soup3",
  "tempfile",
  "usvg",
  "webkit2gtk",

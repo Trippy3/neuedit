@@ -11,7 +11,7 @@ with XTest only while Neu Edit's window is the active one, so a focus mix-up sto
 the run instead of typing into another application. The app runs without an input
 method (XMODIFIERS=@im=none) so keys arrive as typed.
 """
-import ctypes, fcntl, json, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time, zlib
+import ctypes, fcntl, http.server, json, os, re, select, shutil, signal, subprocess, sys, tempfile, termios, threading, time, zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -133,7 +133,9 @@ def active_window():
 RUNNING = []
 # A private instance folder, so `neuedit` never hands files to the user's Neu Edit.
 INSTANCE_DIR = tempfile.mkdtemp(prefix="ne-smoke-")
-NE_ENV = dict(os.environ, XMODIFIERS="@im=none", NE_INSTANCE_DIR=INSTANCE_DIR)
+# Nothing listens there: GitHub is never asked for a new version from here.
+NOBODY = "http://127.0.0.1:9/"
+NE_ENV = dict(os.environ, XMODIFIERS="@im=none", NE_INSTANCE_DIR=INSTANCE_DIR, NE_UPDATE_URL=NOBODY)
 DARK = lambda color: color is not None and sum((color >> shift) & 0xFF for shift in (16, 8, 0)) < 3 * 0x60
 LIGHT = lambda color: color is not None and not DARK(color)
 # Not for a pixel that could not be read, which is no other color.
@@ -2034,7 +2036,8 @@ def main():
         code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown,
         closing_long_texts, settings_tab, settings_and_documents, changing_settings,
         following_the_desktop, new_files, closing_new_files, saving_as, nothing_is_lost,
-        saving_where_a_link_led, saving_where_a_link_led_twice, saving_into_a_folder_that_moved, typing_while_closing)}
+        saving_where_a_link_led, saving_where_a_link_led_twice, saving_into_a_folder_that_moved, typing_while_closing, updates, updates_by_themselves,
+        updates_not_there)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -3537,6 +3540,207 @@ def saving_into_a_folder_that_moved(d, work):
         wait_for(lambda: not window_titles())
     finally:
         dialog.stop()
+    return results
+
+
+class Releases:
+    """What GitHub answers about the latest release, and what it was asked."""
+    PAGE = "https://github.com/Trippy3/neuedit/releases/tag/v"
+
+    def __init__(self, leads_to, after=0.0):
+        self.leads_to, self.after, self.asked = leads_to, after, []
+        releases = self
+
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                releases.asked.append((self.command, self.path, dict(self.headers)))
+                time.sleep(releases.after)
+                self.send_response(302)
+                self.send_header("Location", releases.leads_to)
+                self.end_headers()
+
+            do_GET = do_POST = do_HEAD
+
+            def log_message(self, *_):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}/latest"
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Updates:
+    """Neu Edit with settings and a record of its own, and what is seen of a new version."""
+
+    def __init__(self, d, root, releases):
+        self.d, self.root, self.releases = d, root, releases
+        root.mkdir()
+        self.note = root / "note.md"
+        self.note.write_text("text\n")
+        # In place of the browser: what it is to open is written down.
+        self.opened = root / "opened"
+        browser = root / "bin" / "xdg-open"
+        browser.parent.mkdir()
+        browser.write_text(f"#!/bin/sh\necho \"$1\" >> '{self.opened}'\n")
+        browser.chmod(0o700)
+        self.path = f"{browser.parent}:{os.environ['PATH']}"
+
+    def start(self, name, check=False, url=None, record=None):
+        """Its settings and its record are in folders called `name`: the same name, the same ones."""
+        config, state = self.root / name / "config", self.root / name / "state"
+        for folder in (config / "neuedit", state / "neuedit"):
+            folder.mkdir(parents=True, exist_ok=True)
+        (config / "neuedit" / "config.toml").write_text(f'theme = "light"\n[update]\ncheck = {str(check).lower()}\n')
+        if record is not None:
+            (state / "neuedit" / "update.toml").write_text(record)
+        app = App(self.d, self.note, env={"XDG_CONFIG_HOME": str(config), "XDG_STATE_HOME": str(state), "NE_UPDATE_URL": url or self.releases.url, "PATH": self.path})
+        app.record = state / "neuedit" / "update.toml"
+        return app
+
+    @staticmethod
+    def stop(app):
+        error = app.stop()
+        wait_for(lambda: not window_titles())
+        return error
+
+    @staticmethod
+    def dot(app):
+        """The mark at the corner of the menu's button."""
+        x = app.size()[0] - MENU_BUTTON
+        return any(color == 0x268bd2 for y in range(2, 14) for color in app.row(y, x, MENU_BUTTON))
+
+    @staticmethod
+    def told(app):
+        """How much is written under the version. Each answer is told in other words."""
+        return sum(1 for y in range(664, 686, 2) for color in app.row(y, 210, 420) if OTHER(color, 0xfdf6e3))
+
+    @staticmethod
+    def settings(app):
+        app.keys("Control_L", "comma")
+        wait_for(lambda: app.title_has("設定 — Neu Edit"))
+
+    def look(self, app):
+        """Go to the button that asks, without pressing it."""
+        self.settings(app)
+        app.click(*AS_TEXT)
+        app.keys("Tab")
+        app.keys("Tab")
+
+
+def updates(d, work):
+    """Asking for a new version by hand, and how it is told."""
+    results = []
+    releases = Releases(Releases.PAGE + "99.0.0", after=1.0)
+    updates = Updates(d, work / "updates", releases)
+    start, stop, dot, told, look = updates.start, updates.stop, updates.dot, updates.told, updates.look
+    kept = lambda app, text: wait_for(lambda: app.record.exists() and text in app.record.read_text())
+    shaded = lambda app: wait_for(lambda: OTHER(app.pixel(60, 500), 0xfdf6e3))
+    clear = lambda app: wait_for(lambda: app.pixel(60, 500) == 0xfdf6e3)
+
+    app = start("by-hand")
+    time.sleep(6)
+    results.append(check("nobody is asked as long as that is not switched on", not releases.asked and not app.record.exists(), releases.asked))
+    look(app)
+    before, marked = told(app), dot(app)
+    app.keys("Return")
+    app.keys("Return")  # While it is asked, that does nothing.
+    results.append(check("asked by hand, a newer version is told there and marked on the menu",
+                         before == 0 and not marked and wait_for(lambda: told(app) > 0) and wait_for(lambda: dot(app)), f"{before} {marked} {told(app)}"))
+    asked = releases.asked[:]
+    names = {name.lower(): value for name, value in asked[0][2].items()} if asked else {}
+    results.append(check("it was asked once, for the head alone, and told no more than who asks",
+                         len(asked) == 1 and asked[0][0] == "HEAD" and names.pop("user-agent", None) == "neuedit"
+                         and names.keys() <= {"host", "connection", "accept-encoding"}, f"{asked}"))
+    app.keys("Return")
+    guide = shaded(app)
+    app.keys("Return")
+    page = wait_for(lambda: updates.opened.exists() and updates.opened.read_text() == Releases.PAGE + "99.0.0\n")
+    app.keys("Escape")
+    results.append(check("the same button then tells how to get it, with a link to the release, and Escape closes that",
+                         guide and page and clear(app), f"{guide} {page}"))
+    app.keys("Return")
+    shaded(app)
+    app.keys("Tab")
+    app.keys("Return")
+    results.append(check("so does its button, by keys alone", clear(app)))
+    app.keys("F10")
+    unmarked = wait_for(lambda: not dot(app))
+    app.keys("Up")
+    app.keys("Up")  # Above "quit".
+    app.keys("Return")
+    results.append(check("the menu has it too, and once that was opened the mark is gone",
+                         unmarked and shaded(app) and kept(app, 'seen = "99.0.0"'), f"{unmarked} {app.record.read_text()!r}"))
+    app.keys("Escape")
+    error = stop(app)
+    app = start("by-hand")
+    look(app)
+    results.append(check("both are remembered, and nobody is asked again",
+                         wait_for(lambda: told(app) > 0) and not dot(app) and len(releases.asked) == 1 and not error, f"{len(releases.asked)} {error}"))
+    stop(app)
+
+    releases.stop()
+    return results
+
+
+def updates_by_themselves(d, work):
+    """Asking once a day, if that is switched on."""
+    results = []
+    releases = Releases(Releases.PAGE + "99.0.0")
+    updates = Updates(d, work / "updates-by-themselves", releases)
+    start, stop, dot, told, look = updates.start, updates.stop, updates.dot, updates.told, updates.look
+    app = start("daily", check=True)
+    marked = wait_for(lambda: dot(app), 10)
+    stop(app)
+    app = start("daily", check=True)
+    time.sleep(6)
+    results.append(check("switched on, it is asked soon after the start, and once a day only",
+                         marked and dot(app) and len(releases.asked) == 1, f"{marked} {len(releases.asked)}"))
+    stop(app)
+    app = start("daily", check=True, record=f"asked = {int(time.time()) - 24 * 60 * 60 - 5}\n")
+    results.append(check("a day later it is asked again", wait_for(lambda: len(releases.asked) == 2, 10)))
+    stop(app)
+    app = start("switched-on")
+    updates.settings(app)
+    app.click(*CHECK_FOR_UPDATES)
+    results.append(check("switching it on asks at once", wait_for(lambda: len(releases.asked) == 3)))
+    stop(app)
+
+    app = start("silent", check=True, url=NOBODY)
+    tried = wait_for(lambda: app.record.exists(), 10)
+    time.sleep(1)
+    look(app)
+    results.append(check("asked without being told to, a failure is not told", tried and told(app) == 0 and not dot(app), f"{tried} {told(app)}"))
+    stop(app)
+    releases.stop()
+    return results
+
+
+def updates_not_there(d, work):
+    """Asked by hand, and there is none or no answer."""
+    results = []
+    releases = Releases("")
+    updates = Updates(d, work / "updates-not-there", releases)
+    start, stop, dot, told, look = updates.start, updates.stop, updates.dot, updates.told, updates.look
+    # Each is told in words of its own, which differ in length.
+    lengths = {}
+    for name, leads_to, url in (("latest", Releases.PAGE + "0.0.1", None), ("unclear", "https://example.com/v99.0.0", None),
+                                ("unreachable", "", NOBODY)):
+        releases.leads_to = leads_to
+        app = start(name, url=url)
+        look(app)
+        app.keys("Return")
+        wait_for(lambda: told(app) > 0)
+        lengths[name] = told(app)
+        marked = dot(app)
+        results.append(check(f"{name}: told when asked by hand, and nothing is marked", lengths[name] > 0 and not marked, f"{lengths} {marked}"))
+        stop(app)
+    results.append(check("…each in words of its own", len(set(lengths.values())) == 3, f"{lengths}"))
+    releases.stop()
     return results
 
 

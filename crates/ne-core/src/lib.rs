@@ -34,3 +34,4 @@ pub mod tabs;
 pub mod told;
 pub mod unsaved;
 pub mod untitled;
+pub mod update;

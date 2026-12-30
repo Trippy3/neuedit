@@ -33,6 +33,7 @@ mod svg_page;
 mod syntax_colors;
 mod theme;
 mod timing;
+mod update;
 mod workspace;
 
 use std::cell::RefCell;
@@ -153,6 +154,7 @@ fn main() -> ExitCode {
         #[cfg(not(target_os = "linux"))]
         let dark_desktop = None;
         settings::init(config_path, config, theme_for_now, dark_desktop, cx);
+        update::init(cx);
         actions::bind_keys(cx);
         // macOS has handed over the files the app was started for by now. Any that come later
         // take the window without a file.
@@ -203,6 +205,8 @@ fn main() -> ExitCode {
         cx.on_action(|_: &actions::OpenFiles, cx| workspace::choose_without_window(cx));
         cx.on_action(|_: &actions::NewFile, cx| opener::new_file(cx));
         cx.on_action(|_: &actions::OpenSettings, cx| opener::open_settings(cx));
+        // They have it too.
+        cx.on_action(|_: &actions::ShowUpdate, cx| opener::open_settings(cx));
         #[cfg(target_os = "macos")]
         macos::init_menus(cx);
         opener::run(queue, stays, stopper, cx);

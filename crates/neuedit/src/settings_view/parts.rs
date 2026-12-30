@@ -13,6 +13,7 @@ use super::{CONTROLS, Control, Frame, SettingsView};
 use crate::assets::{ICON_MINUS, ICON_PLUS, ICON_TICK};
 use crate::look::{icon, small_shadow};
 use crate::settings;
+use crate::update::News;
 
 /// How much of what is behind it covers what cannot be used now.
 const VEIL: f32 = 0.51;
@@ -387,20 +388,29 @@ impl SettingsView {
 
     pub(super) fn check_now(
         &self,
+        news: News,
         frame: &Frame,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> impl IntoElement + use<> {
         let look = &frame.look;
         // Asking has nothing to do with the settings file.
-        self.pressable(Control::CheckNow, "更新を確認", true, cx)
+        let enabled = news != News::Asking;
+        let does = match news {
+            News::Unasked | News::None => "更新を確認",
+            News::Asking => "確認中…",
+            News::Newer(_) => "更新方法を見る",
+            News::Failed(_) => "もう一度確認",
+        };
+        self.pressable(Control::CheckNow, does, enabled, cx)
             .min_h(px(32.))
             .px(px(12.))
             .rounded(BUTTON_RADIUS)
             .border_1()
             .border_color(look.line)
-            .hover(|style| style.bg(look.panel))
-            .child("更新を確認")
+            .when(enabled, |this| this.hover(|style| style.bg(look.panel)))
+            .child(does)
+            .children(veil(enabled, look.ground, px(1.), BUTTON_RADIUS))
             .children(look.ring(
                 self.handle(Control::CheckNow),
                 &self.keyboard,
@@ -408,6 +418,7 @@ impl SettingsView {
                 px(1.),
                 window,
             ))
+            .a11y_disabled(!enabled)
     }
 }
 

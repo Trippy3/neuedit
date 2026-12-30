@@ -15,6 +15,7 @@ mod open;
 mod pane;
 mod quit;
 mod status;
+mod update;
 
 pub use controls::tip;
 
@@ -533,6 +534,7 @@ impl Render for Workspace {
             .id("workspace")
             .on_action(cx.listener(Self::choose_files))
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::show_update))
             .on_action(cx.listener(Self::new_file))
             .when(settings.is_none(), |this| {
                 this.on_action(cx.listener(Self::toggle_folders))

@@ -122,7 +122,7 @@ sudo ln -s "/Applications/Neu Edit.app/Contents/MacOS/neuedit" /usr/local/bin/ne
 
 更新するときは、Neu Edit を終了してから、新しい DMG のものを同じようにドラッグして置き換えます。リンクと設定はそのまま使えます。更新後、macOS からもう一度起動の許可を求められることがあります。その場合は、初回と同じ手順で許可してください。
 
-削除するときは、Applications の Neu Edit をゴミ箱に入れます。リンクを作った場合は `/usr/local/bin/neuedit` も消してください。設定は `~/.config/neuedit` にあります。
+削除するときは、Applications の Neu Edit をゴミ箱に入れます。リンクを作った場合は `/usr/local/bin/neuedit` も消してください。設定は `~/.config/neuedit`、更新を確認した記録は `~/.local/state/neuedit` にあります。
 
 #### Finder から開くとき
 
@@ -223,7 +223,12 @@ theme = "dark"       # "system"（既定、OS の設定に合わせる）、"lig
 font_size = 18       # Markdown とソースの文字サイズ。12 から 24（既定は 16）
 window = "windows"   # "tabs"（既定）か "windows"（1 ファイル 1 ウィンドウ）
 new_file = "text"    # Ctrl+N で作る形式。"markdown"（既定）か "text"
+
+[update]
+check = true         # 新しいバージョンを 1 日 1 回まで自動で確認（既定は false）
 ```
+
+新しいバージョンは、設定の「更新を確認」で調べられます。見つかるとメニューに「更新があります」と表示し、入れ方に合った更新方法を案内します。自動では更新しません。問い合わせ先は GitHub で、使っているバージョンや OS、ファイルの情報は送りません。自動の確認は、設定で有効にするまで行いません。
 
 ## できないこと
 
