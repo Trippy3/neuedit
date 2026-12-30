@@ -327,18 +327,16 @@ impl DocumentView {
             page.set(document::encode(&text, decoded.format));
         }
         self.has_read_its_file();
-        let file = self
-            .opened
-            .as_ref()
-            .ok()
-            .and_then(|opened| opened.file.clone());
-        self.opened = Ok(Opened {
-            text: text.clone(),
-            format: decoded.format,
-            stamp,
-            rights,
-            file,
-        });
+        if let Ok(opened) = &mut self.opened {
+            *opened = Opened {
+                text: text.clone(),
+                format: decoded.format,
+                stamp,
+                rights,
+                file: opened.file.take(),
+                may_be_beside: opened.may_be_beside,
+            };
+        }
         self.show_text(text, window, cx);
         self.refresh_counts(cx);
         self.now_in_sync(cx);

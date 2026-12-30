@@ -19,24 +19,38 @@ use crate::workspace;
 
 const MOVED: &str = "保存先のリンクが別のファイルを指すようになりました。もう一度保存してください";
 
-/// Write `bytes` to `path`, if it leads to `file` then, which a document of `kind` may hold.
+/// What a save may write: `file` alone, while that is as `expected`.
+pub(super) struct SaveTo {
+    pub(super) file: PathBuf,
+    pub(super) expected: Expected,
+}
+
+impl SaveTo {
+    pub(super) fn expecting(self, expected: Expected) -> Self {
+        Self { expected, ..self }
+    }
+}
+
+/// Write `bytes` to `path`, if it leads to the file of `to` then, which a document of `kind` may
+/// hold.
 pub(super) fn write(
     path: &Path,
-    file: &Path,
+    to: &SaveTo,
     kind: FileKind,
     bytes: &[u8],
-    expected: Expected,
     access: Access,
 ) -> Result<Saved, SaveError> {
     let moved = Cell::new(false);
     // Asked about the file the save writes, wherever a link leads by now.
     let may_replace = |written: &Path| {
-        moved.set(disk::identity(written) != file && may_hold(kind, written));
+        moved.set(disk::identity(written) != to.file && may_hold(kind, written));
         !moved.get() && may_hold(kind, written)
     };
-    disk::save_new(path, bytes, expected, access, may_replace).map_err(|error| match moved.get() {
-        true => SaveError::Io(std::io::Error::other(MOVED)),
-        false => error,
+    disk::save_new(path, bytes, to.expected, access, may_replace).map_err(|error| {
+        match moved.get() {
+            true => SaveError::Io(std::io::Error::other(MOVED)),
+            false => error,
+        }
     })
 }
 
@@ -44,10 +58,11 @@ pub(super) fn write(
 pub(super) enum Agreed {
     /// Nothing is saved, and the edits stay.
     Stays,
-    /// To the file as the document knows it.
+    /// To its own file, as the document knows it.
     AsKnown,
-    /// Over what the user was told is there.
-    Over(Expected),
+    /// To another one, over what the user was told is there. The document is that file only once
+    /// it is saved there.
+    Over(SaveTo),
     /// The edits are dropped instead.
     Discard,
 }
@@ -55,7 +70,7 @@ pub(super) enum Agreed {
 /// A file that a document's path has come to lead to.
 struct Elsewhere {
     file: PathBuf,
-    /// The document has read it, unedited as it was then.
+    /// It is the one that the document has read since, unedited as it was then.
     read: bool,
 }
 
@@ -64,11 +79,18 @@ impl DocumentView {
     /// hold is not asked about: the save refuses it.
     fn elsewhere(&self) -> Option<Elsewhere> {
         let file = disk::identity(self.path()?);
-        let own = self.opened.as_ref().ok()?.file.as_ref();
-        let other = own != Some(&file) && may_hold(self.kind, &file);
-        other.then(|| Elsewhere {
-            file,
-            read: own.is_none(),
+        let opened = self.opened.as_ref().ok()?;
+        let read = opened.file.as_ref() == Some(&file);
+        let other = (!read || opened.may_be_beside) && may_hold(self.kind, &file);
+        other.then_some(Elsewhere { file, read })
+    }
+
+    /// Its own file, as last read or saved.
+    pub(super) fn own_file(&self) -> Option<SaveTo> {
+        let opened = self.opened.as_ref().ok()?;
+        Some(SaveTo {
+            file: opened.file.clone()?,
+            expected: Expected::Unchanged(opened.stamp),
         })
     }
 
@@ -76,27 +98,23 @@ impl DocumentView {
         self.elsewhere().is_some()
     }
 
-    /// Whether the text was read from the file `name` leads to, or last saved to it.
+    /// Whether the text was read from the file `name` leads to, or last saved to it, and no other
+    /// tab may hold that file.
     pub(super) fn holds(&self, name: &FileName) -> bool {
-        let file = self
-            .opened
-            .as_ref()
-            .ok()
-            .and_then(|opened| opened.file.as_ref());
-        file == Some(&name.identity)
+        self.opened.as_ref().is_ok_and(|opened| {
+            opened.file.as_ref() == Some(&name.identity) && !opened.may_be_beside
+        })
     }
 
     /// The document has taken in the file its path leads to now. Whether that is open in another
     /// tab is looked at when it is to be saved.
     pub(super) fn has_read_its_file(&mut self) {
-        let same = self.file()
-            == self
-                .opened
-                .as_ref()
-                .ok()
-                .and_then(|own| own.file.as_deref());
-        if !same && let Ok(opened) = &mut self.opened {
-            opened.file = None;
+        let file = self.file().map(Path::to_path_buf);
+        if let Ok(opened) = &mut self.opened
+            && opened.file != file
+        {
+            opened.file = file;
+            opened.may_be_beside = true;
         }
     }
 
@@ -107,7 +125,7 @@ impl DocumentView {
         this: &WeakEntity<Self>,
         cx: &mut AsyncWindowContext,
     ) -> Agreed {
-        let mut agreed = None;
+        let mut agreed: Option<SaveTo> = None;
         loop {
             let Ok(elsewhere) = this.read_with(cx, |this, _| this.elsewhere()) else {
                 return Agreed::Stays;
@@ -120,24 +138,22 @@ impl DocumentView {
             if refused.unwrap_or(true) {
                 return Agreed::Stays;
             }
-            let over = match agreed.take() {
-                Some((agreed, expected)) if agreed == file => Agreed::Over(expected),
-                _ if read => Agreed::AsKnown,
-                _ => {
-                    match Self::ask_to_overwrite(this, &file, cx).await {
-                        // It may lead elsewhere again since, or the file have been opened.
-                        Agreed::Over(expected) => agreed = Some((file, expected)),
-                        otherwise => return otherwise,
+            if read {
+                let _ = this.update(cx, |this, _| {
+                    if let Ok(opened) = &mut this.opened {
+                        opened.may_be_beside = false;
                     }
-                    continue;
-                }
-            };
-            let _ = this.update(cx, |this, _| {
-                if let Ok(opened) = &mut this.opened {
-                    opened.file = Some(file);
-                }
-            });
-            return over;
+                });
+                return Agreed::AsKnown;
+            }
+            if let Some(to) = agreed.take().filter(|to| to.file == file) {
+                return Agreed::Over(to);
+            }
+            match Self::ask_to_overwrite(this, &file, cx).await {
+                // It may lead elsewhere again since, or the file have been opened.
+                Agreed::Over(to) => agreed = Some(to),
+                otherwise => return otherwise,
+            }
         }
     }
 
@@ -162,7 +178,10 @@ impl DocumentView {
             return Agreed::Stays;
         };
         match answer.await {
-            Some(0) => Agreed::Over(expected),
+            Some(0) => Agreed::Over(SaveTo {
+                file: file.to_path_buf(),
+                expected,
+            }),
             Some(1) => Agreed::Discard,
             _ => Agreed::Stays,
         }

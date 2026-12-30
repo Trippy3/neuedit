@@ -2034,7 +2034,7 @@ def main():
         code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown,
         closing_long_texts, settings_tab, settings_and_documents, changing_settings,
         following_the_desktop, new_files, closing_new_files, saving_as, nothing_is_lost,
-        saving_where_a_link_led, typing_while_closing)}
+        saving_where_a_link_led, saving_where_a_link_led_twice, typing_while_closing)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -3425,6 +3425,86 @@ def saving_where_a_link_led(d, work):
         stop(app)
     finally:
         dialog.stop()
+    return results
+
+
+def saving_where_a_link_led_twice(d, work):
+    """A link leads to a file that the document takes, and then to one more that holds the same."""
+    results = []
+    root = work / "saving-where-a-link-led-twice"
+    folder = root / "folder"
+    folder.mkdir(parents=True)
+    link, first, second, third = root / "link.txt", root / "first.txt", root / "second.txt", folder / "third.txt"
+    texts = lambda: (first.read_text(), second.read_text(), third.read_text())
+    same = ("first\n", "same\n", "same\n")
+
+    def taken(*others):
+        """The document has taken the second file and is edited since."""
+        for file, text in zip((first, second, third), same):
+            file.write_text(text)
+        replace_link(link, first)
+        app = App(d, *others, link, title=titled(link.name))
+        replace_link(link, second)
+        time.sleep(1.4)
+        write_text(app, "x")
+        return app
+
+    def stop(app):
+        app.stop()
+        wait_for(lambda: not window_titles())
+
+    def keys(app, *pressed):
+        for key in pressed:
+            if app.proc.poll() is None:
+                app.keys(*key.split("+"))
+                time.sleep(0.5)
+
+    app = taken()
+    keys(app, "Control_L+s")
+    results.append(check("what a document has taken from where its link leads is saved there unasked",
+                         texts() == ("first\n", "xsame\n", "same\n") and app.title_has(titled(link.name)),
+                         f"{texts()} {window_titles()}"))
+    stop(app)
+
+    app = taken(second)
+    keys(app, "Control_L+s", "Return")
+    results.append(check("…unless that is open in another tab",
+                         texts() == same and app.title_has("• link.txt"), f"{texts()} {window_titles()}"))
+    stop(app)
+
+    app = taken()
+    replace_link(link, third)
+    time.sleep(1)
+    keys(app, "Control_L+s")
+    unasked = texts()
+    keys(app, "Return")  # The question opens on "cancel".
+    results.append(check("a third file is asked about, though it holds the same",
+                         unasked == texts() == same and app.title_has("• link.txt"), f"{unasked} {texts()} {window_titles()}"))
+    keys(app, "Control_L+w", "Return")  # save and close
+    unasked = texts()
+    keys(app, "Return")
+    results.append(check("…also when it is saved to close it, and the tab stays if that is cancelled",
+                         unasked == texts() == same and app.proc.poll() is None and app.title_has("• link.txt"),
+                         f"{unasked} {texts()} {window_titles()}"))
+    folder.chmod(0o500)
+    keys(app, "Control_L+s", "Tab", "Tab", "Return", "Return")  # overwrite; the report
+    folder.chmod(0o700)
+    failed = texts() == same
+    keys(app, "Control_L+s")
+    unasked = texts()
+    keys(app, "Tab", "Tab", "Return")
+    results.append(check("a save that failed is asked about again",
+                         failed and unasked == same and texts() == ("first\n", "same\n", "xsame\n"),
+                         f"{failed} {unasked} {texts()} {window_titles()}"))
+    stop(app)
+
+    app = taken(third)
+    replace_link(link, third)
+    time.sleep(1)
+    keys(app, "Control_L+s", "Return")
+    results.append(check("a third file that is open in another tab is not written",
+                         texts() == same and app.title_has("• link.txt"), f"{texts()} {window_titles()}"))
+    stop(app)
     return results
 
 

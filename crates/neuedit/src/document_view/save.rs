@@ -3,11 +3,11 @@
 
 use gpui_kit::*;
 use ne_core::access::Access;
-use ne_core::disk::{self, Expected, SaveError, Stamp};
+use ne_core::disk::{Expected, SaveError, Stamp};
 use ne_core::document;
 use ne_core::kind::FileKind;
 
-use super::target::Agreed;
+use super::target::{Agreed, SaveTo};
 use super::{DiskStatus, DocumentView, file_name, target};
 use crate::actions::Save;
 
@@ -40,7 +40,7 @@ impl DocumentView {
             let _ = this.update_in(cx, |this, window, cx| match agreed {
                 Agreed::Stays => {}
                 Agreed::AsKnown => this.save_unless_changed(window, cx),
-                Agreed::Over(expected) => this.save_expecting(expected, window, cx),
+                Agreed::Over(to) => this.save_to(to, window, cx),
                 Agreed::Discard => this.discard_and_reload(window, cx),
             });
         })
@@ -48,28 +48,15 @@ impl DocumentView {
     }
 
     fn save_unless_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(expected) = self.expected_on_disk() {
-            self.save_expecting(expected, window, cx);
+        if let Some(to) = self.own_file() {
+            self.save_to(to, window, cx);
         }
     }
 
-    /// The file on disk as last read or saved.
-    pub(super) fn expected_on_disk(&self) -> Option<Expected> {
-        self.opened
-            .as_ref()
-            .ok()
-            .map(|opened| Expected::Unchanged(opened.stamp))
-    }
-
-    pub(super) fn save_expecting(
-        &mut self,
-        expected: Expected,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match self.write(expected, window, cx) {
+    pub(super) fn save_to(&mut self, to: SaveTo, window: &mut Window, cx: &mut Context<Self>) {
+        match self.write(&to, window, cx) {
             Ok(()) => {}
-            Err(SaveError::Changed { now }) => self.confirm_overwrite(now, window, cx),
+            Err(SaveError::Changed { now }) => self.confirm_overwrite(to, now, window, cx),
             Err(error) => self.report(&save_error_message(&error), window, cx),
         }
     }
@@ -78,6 +65,7 @@ impl DocumentView {
     /// while the user decides, the save is refused again and the question asked again.
     fn confirm_overwrite(
         &mut self,
+        to: SaveTo,
         now: Option<Stamp>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -114,12 +102,12 @@ impl DocumentView {
             window,
             cx,
         );
-        let expected = now.map_or(Expected::Missing, Expected::Unchanged);
+        let to = to.expecting(now.map_or(Expected::Missing, Expected::Unchanged));
         let can_reload = now.is_some();
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             this.update_in(cx, |this, window, cx| match answer {
-                Some(0) => this.save_expecting(expected, window, cx),
+                Some(0) => this.save_to(to, window, cx),
                 Some(1) if can_reload => this.discard_and_reload(window, cx),
                 _ => {}
             })
@@ -128,11 +116,10 @@ impl DocumentView {
         .detach();
     }
 
-    /// Save the editor's text in the file's original shape, if the file on disk is as
-    /// `expected`.
+    /// Save the editor's text in the file's original shape, if what is on disk is as `to` says.
     pub(super) fn write(
         &mut self,
-        expected: Expected,
+        to: &SaveTo,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), SaveError> {
@@ -143,10 +130,9 @@ impl DocumentView {
             return Err(not_open());
         };
         let bytes = document::encode(&text, opened.format);
-        // If it is not settled which, it is where the path leads (`agree_on_file`).
-        let file = opened.file.get_or_insert_with(|| disk::identity(&path));
-        let access = Access::OwnerOnly;
-        let saved = target::write(&path, file, self.kind, &bytes, expected, access)?;
+        let saved = target::write(&path, to, self.kind, &bytes, Access::OwnerOnly)?;
+        opened.file = Some(to.file.clone());
+        opened.may_be_beside = false;
         opened.stamp = saved.stamp;
         opened.rights = saved.rights;
         opened.text = text;

@@ -66,9 +66,11 @@ struct Opened {
     stamp: Stamp,
     /// Who could read the file then, for a copy of it. `None`: not known.
     rights: Option<Rights>,
-    /// The file it was read from or last saved to (`target`). `None`: where its path leads,
-    /// which may be open in another tab.
+    /// The file it was read from or last saved to (`target`). `None`: it is not of a file.
     file: Option<PathBuf>,
+    /// It was read from there as the path had come to lead there, and nobody has looked yet
+    /// whether that file is open in another tab.
+    may_be_beside: bool,
 }
 
 /// Whether a document of `kind` may hold the file `file` (where its path leads): read
@@ -99,6 +101,7 @@ fn open(path: &Path) -> Result<Opened, String> {
         stamp: loaded.stamp,
         rights: loaded.rights,
         file: Some(path.to_path_buf()),
+        may_be_beside: false,
     })
 }
 
@@ -111,6 +114,7 @@ impl Opened {
             stamp: Stamp::of(&[]),
             rights: None,
             file: None,
+            may_be_beside: false,
         }
     }
 }

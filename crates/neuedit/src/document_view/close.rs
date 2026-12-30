@@ -3,9 +3,9 @@
 use futures::channel::oneshot;
 use gpui_kit::*;
 
-use ne_core::disk::{Expected, SaveError, Stamp};
+use ne_core::disk::{Expected, SaveError};
 
-use super::target::Agreed;
+use super::target::{Agreed, SaveTo};
 use super::{DocumentEvent, DocumentView, save};
 
 /// What not saving costs, said under the question.
@@ -108,9 +108,7 @@ impl DocumentView {
                 let closing = this.update_in(cx, |this, window, cx| match agreed {
                     Agreed::Stays => Err(Closing::Stays),
                     Agreed::AsKnown => Ok(this.save_for_close(window, cx)),
-                    Agreed::Over(expected) => {
-                        Err(Closing::saved(this.write_or_report(expected, window, cx)))
-                    }
+                    Agreed::Over(to) => Err(Closing::saved(this.write_or_report(&to, window, cx))),
                     Agreed::Discard => Err(Closing::Dropped(this.edits())),
                 });
                 let closing = match closing {
@@ -124,22 +122,23 @@ impl DocumentView {
             return decision;
         }
         // Asked only about unsaved edits: with nothing to save them against, they stay.
-        let Some(expected) = self.expected_on_disk() else {
+        let Some(to) = self.own_file() else {
             self.report_over_tab("保存できないので、閉じませんでした。", window, cx);
             let _ = decided.send(Closing::Stays);
             return decision;
         };
-        match self.write(expected, window, cx) {
+        match self.write(&to, window, cx) {
             Ok(()) => {
                 let _ = decided.send(Closing::Saved);
             }
             // Deleted meanwhile: saving makes it again, which is what the user chose.
             Err(SaveError::Changed { now: None }) => {
-                let saved = self.write_or_report(Expected::Missing, window, cx);
+                let saved = self.write_or_report(&to.expecting(Expected::Missing), window, cx);
                 let _ = decided.send(Closing::saved(saved));
             }
             Err(SaveError::Changed { now: Some(now) }) => {
-                self.confirm_overwrite_on_close(now, decided, window, cx)
+                let to = to.expecting(Expected::Unchanged(now));
+                self.confirm_overwrite_on_close(to, decided, window, cx)
             }
             Err(error) => {
                 self.report_unsaved(&error, window, cx);
@@ -153,7 +152,7 @@ impl DocumentView {
     /// The prompt opens on cancel, as when saving (no `Ok` button): both lose something.
     fn confirm_overwrite_on_close(
         &mut self,
-        now: Stamp,
+        to: SaveTo,
         decided: oneshot::Sender<Closing>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -183,9 +182,7 @@ impl DocumentView {
             let answer = answer.await;
             let close = this
                 .update_in(cx, |this, window, cx| match answer {
-                    Some(0) => {
-                        Closing::saved(this.write_or_report(Expected::Unchanged(now), window, cx))
-                    }
+                    Some(0) => Closing::saved(this.write_or_report(&to, window, cx)),
                     Some(1) => Closing::Dropped(this.edits()),
                     _ => Closing::Stays,
                 })
@@ -195,14 +192,14 @@ impl DocumentView {
         .detach();
     }
 
-    /// Save as `expected`; on failure, say why and keep the tab.
+    /// Save, if what is on disk is as `to` says; on failure, say why and keep the tab.
     fn write_or_report(
         &mut self,
-        expected: Expected,
+        to: &SaveTo,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        match self.write(expected, window, cx) {
+        match self.write(to, window, cx) {
             Ok(()) => true,
             Err(error) => {
                 self.report_unsaved(&error, window, cx);

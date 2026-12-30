@@ -13,7 +13,8 @@ use ne_core::kind::{FileKind, Mode};
 use ne_core::{document, untitled};
 
 use super::place::{FilePlace, Place};
-use super::{DocumentEvent, DocumentView, FileName, save, target};
+use super::target::{self, SaveTo};
+use super::{DocumentEvent, DocumentView, FileName, save};
 use crate::actions::SaveAs;
 
 const NO_DIALOG: &str = "保存先を選ぶ画面を開けませんでした。";
@@ -116,14 +117,17 @@ impl DocumentView {
                 return false;
             }
         }
-        let expected = there.map_or(Expected::Missing, |there| Expected::Unchanged(there.stamp));
+        let to = SaveTo {
+            file: name.identity.clone(),
+            expected: there.map_or(Expected::Missing, |there| Expected::Unchanged(there.stamp)),
+        };
         let saved = cx.update(|window, cx| {
             // It may have been opened while the question above waited.
             if Self::refuse_open_file(this, &name, window, cx) {
                 return false;
             }
             let saved = this.update(cx, |this, cx| {
-                let saved = this.become_file(path, &name, expected, window, cx);
+                let saved = this.become_file(path, to, window, cx);
                 if let Err(error) = &saved {
                     this.report(&save::save_error_message(error), window, cx);
                 }
@@ -154,13 +158,12 @@ impl DocumentView {
         cx.spawn(async move |_, _| answer.await == Some(0))
     }
 
-    /// Write the text to the file `path`, if that still is the one `name` tells, and be that
-    /// file from now on.
+    /// Write the text to the file `path`, if that still leads to the one of `to`, and be
+    /// that file from now on.
     fn become_file(
         &mut self,
         path: PathBuf,
-        name: &FileName,
-        expected: Expected,
+        to: SaveTo,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), SaveError> {
@@ -176,13 +179,14 @@ impl DocumentView {
                 read: opened.rights.as_ref(),
                 path,
             });
-        let saved = target::write(&path, &name.identity, kind, &bytes, expected, access)?;
+        let saved = target::write(&path, &to, kind, &bytes, access)?;
         self.opened = Ok(super::Opened {
             text,
             format,
             stamp: saved.stamp,
             rights: saved.rights,
-            file: Some(name.identity.clone()),
+            file: Some(to.file),
+            may_be_beside: false,
         });
         self.place = Place::File(FilePlace::of(path));
         self.recolor(cx);
@@ -228,7 +232,7 @@ impl DocumentView {
     }
 }
 
-/// Whether the dialog that opened at `asked` has asked about replacing the file at `path`. On
+/// Whether the dialog that opened at `asked` has surely asked about replacing the file at `path`. On
 /// macOS that is never certain: GPUI may give another name than the one that was asked about, as
 /// it takes off an ending that a bug of the system adds.
 fn was_agreed_to(path: &Path, asked: SystemTime) -> bool {
