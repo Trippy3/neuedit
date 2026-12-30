@@ -2034,7 +2034,7 @@ def main():
         code_block_colors, colors_by_size, quitting, staying, app_menu, pictures, drawings, pictures_in_markdown,
         closing_long_texts, settings_tab, settings_and_documents, changing_settings,
         following_the_desktop, new_files, closing_new_files, saving_as, nothing_is_lost,
-        saving_where_a_link_led, saving_where_a_link_led_twice, typing_while_closing)}
+        saving_where_a_link_led, saving_where_a_link_led_twice, saving_into_a_folder_that_moved, typing_while_closing)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -3505,6 +3505,38 @@ def saving_where_a_link_led_twice(d, work):
     results.append(check("a third file that is open in another tab is not written",
                          texts() == same and app.title_has("• link.txt"), f"{texts()} {window_titles()}"))
     stop(app)
+    return results
+
+
+def saving_into_a_folder_that_moved(d, work):
+    """The folder of the file chosen came to its name while the dialog was open, and was changed too."""
+    root = work / "saving-into-a-folder-that-moved"
+    before, after = root / "before", root / "after"
+    before.mkdir(parents=True)
+    note, (old, new) = root / "note.txt", (folder / "dest.txt" for folder in (before, after))
+    note.write_text("original\n")
+    old.write_text("unrelated\n")
+    dialog = FileDialog(work / "saving-into-a-folder-that-moved-dialog")
+    try:
+        app = App(d, note, title=titled(note.name), env=dialog.env)
+        write_text(app, "x")
+        asked = dialog.asked()
+        app.keys("Control_L", "Shift_L", "s")
+        dialog.asked_again(asked)
+        before.rename(after)
+        (after / "another.txt").write_text("")
+        dialog.answer(new)
+        time.sleep(0.7)
+        unasked = new.read_text()
+        app.keys("Return")  # The question opens on "cancel".
+        time.sleep(0.5)
+        results = [check("a file that came with its folder is asked about, though the folder was changed too",
+                         unasked == new.read_text() == "unrelated\n" and app.title_has("• note.txt"),
+                         f"{unasked!r} {new.read_text()!r} {window_titles()}")]
+        app.stop()
+        wait_for(lambda: not window_titles())
+    finally:
+        dialog.stop()
     return results
 
 

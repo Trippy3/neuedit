@@ -460,7 +460,7 @@ impl Temporary {
         }
     }
 
-    /// If this fails halfway, an empty file stays: by its name, a file of others that has come
+    /// If this fails halfway, a file that is empty or not whole may stay: by its name, a file of others that has come
     /// in its place could be removed.
     fn write_new(&self, target: &Path) -> io::Result<()> {
         let mut new = create_private(target)?;
