@@ -177,8 +177,9 @@ neuedit [--light | --dark] [--foreground] [--] [FILE...]
 ```
 
 Files open as tabs in one window. Starting `neuedit` again adds tabs to the window that is
-already open. Without a file it opens an empty window, to choose files from. The files in the
-same folder can be shown beside the document; those Neu Edit cannot open are grey.
+already open. Without a file it opens an empty window, to choose files from or start a new
+one. The files in the same folder can be shown beside the document; those Neu Edit cannot
+open are grey.
 
 `neuedit` ends as soon as the files are open, so the terminal, or the agent working in it,
 can go on. Closing the terminal leaves Neu Edit and unsaved edits as they are. The exit code
@@ -211,6 +212,9 @@ On macOS, use `⌘` in place of `Ctrl`, except for `Ctrl+Tab`.
 | `F10` | Open the menu (Linux only) |
 
 On macOS, Neu Edit stays when its last window closes; `⌘Q` quits.
+
+`Ctrl+N` opens an untitled tab. You choose its name and place when you first save it; for
+Markdown, the first heading is offered as the name.
 
 The rendered views of Markdown and SVG show your unsaved edits. The rendered view of HTML
 shows the file as last loaded or saved: press `Ctrl+S` to see your edits.

@@ -105,6 +105,8 @@ def main():
     parser.add_argument("cases", nargs="+")
     args = parser.parse_args()
     binary = str(Path(args.binary).resolve(strict=True))
+    if subprocess.run([sys.executable, "-I", str(ROOT / "tools/built_from_here.py"), binary]).returncode:
+        sys.exit(1)
     assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
     # One at a time on this machine: the cases are timed, and the person here needs it too.
     RUNS.mkdir(parents=True, exist_ok=True)
