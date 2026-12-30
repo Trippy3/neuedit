@@ -6,6 +6,8 @@ that means before 1.0.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-30
+
 - **Changed:** follow the light or dark appearance of the desktop by default. Neu Edit was light until now unless `config.toml` said otherwise; `theme = "light"` keeps it so. `"light"` and `"dark"` work as before, and so does `Ctrl+Shift+T`, which switches until Neu Edit ends
 - Create a file with `Ctrl+N` (`⌘N` on macOS), the menu or the button of an empty window. It is a tab named 「無題」 until it is saved; the name offered then is its first heading. `new_file = "text"` in the settings makes plain text instead of Markdown
 - Save under another name with `Ctrl+Shift+S` (`⇧⌘S`). A new file made this way takes the permissions of the one it came from into account, and is not executable; a file that is replaced keeps its own. A file open in another tab is not written over
