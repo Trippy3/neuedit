@@ -4,6 +4,7 @@
 //! Only the number of a version is taken from outside. The page opened for it is put together
 //! here.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,9 @@ use crate::edition;
 /// never to one of a draft or a candidate.
 pub const LATEST: &str = "https://github.com/Trippy3/neuedit/releases/latest";
 const RELEASE: &str = "https://github.com/Trippy3/neuedit/releases/tag/v";
+const APT_URL: &str = "https://github.com/Trippy3/neuedit/releases";
+/// What apt calls the list of that repository.
+const APT_LIST: &str = "github.com_Trippy3_neuedit_releases_latest_download_Packages";
 /// Asked without being told to, no more often than this.
 pub const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// A number of a version is no longer than this.
@@ -61,9 +65,35 @@ impl fmt::Display for Version {
     }
 }
 
-/// The version whose page GitHub leads to from [`LATEST`].
-pub fn released(location: &str) -> Option<Version> {
-    Version::parse(location.strip_prefix(RELEASE)?)
+/// Where to ask. `for_tests` takes the place of GitHub, and can only be this computer.
+pub fn place_to_ask(for_tests: Option<&OsStr>) -> Option<String> {
+    let Some(url) = for_tests else {
+        return Some(LATEST.into());
+    };
+    let url = url.to_str()?;
+    let (port, _) = url.strip_prefix("http://127.0.0.1:")?.split_once('/')?;
+    port.parse::<u16>().is_ok().then(|| url.into())
+}
+
+/// What a server says before anything it leads to is asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    pub location: Option<String>,
+}
+
+impl Answer {
+    /// The version to whose page it leads. An error can name a page too, but does not lead there.
+    pub fn version(&self) -> Result<Version, Failure> {
+        let leads_on = matches!(self.status, 301 | 302 | 303 | 307 | 308);
+        let page = self.location.as_deref().filter(|_| leads_on);
+        page.and_then(released).ok_or(Failure::Unclear)
+    }
+}
+
+/// The version whose page this is.
+fn released(page: &str) -> Option<Version> {
+    Version::parse(page.strip_prefix(RELEASE)?)
 }
 
 /// Why there is no answer.
@@ -195,11 +225,15 @@ impl Way {
             return Way::Page;
         };
         let casks = ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"].map(Path::new);
-        Self::of(&program, Path::new("/var/lib/apt/lists"), &casks)
+        let apt = Apt {
+            lists: Path::new("/var/lib/apt/lists"),
+            sources: Path::new("/etc/apt/sources.list.d"),
+        };
+        Self::of(&program, &apt, &casks)
     }
 
-    fn of(program: &Path, apt_lists: &Path, casks: &[&Path]) -> Self {
-        if program == Path::new("/usr/bin/neuedit") && apt_knows(apt_lists) {
+    fn of(program: &Path, apt: &Apt, casks: &[&Path]) -> Self {
+        if program == Path::new("/usr/bin/neuedit") && apt.knows() {
             return Way::Apt;
         }
         // …/Neu Edit.app/Contents/MacOS/neuedit
@@ -213,18 +247,53 @@ impl Way {
     }
 }
 
-/// Whether apt has read the list of Neu Edit's repository: a package installed by hand is not
-/// updated by apt without one.
-fn apt_knows(lists: &Path) -> bool {
-    std::fs::read_dir(lists)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .any(|list| {
-            let name = list.file_name();
-            let name = name.to_string_lossy();
-            name.starts_with("github.com_Trippy3_neuedit_releases_") && name.ends_with("_Packages")
-        })
+/// Where apt keeps what it knows.
+struct Apt<'a> {
+    lists: &'a Path,
+    sources: &'a Path,
+}
+
+impl Apt<'_> {
+    /// Whether apt updates Neu Edit: its repository is switched on, and its list has been read. A
+    /// list stays for a while when the repository is taken out.
+    fn knows(&self) -> bool {
+        let is_read = self.lists.join(APT_LIST).is_file();
+        is_read
+            && std::fs::read_dir(self.sources)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|file| has_repository(&file.path()))
+    }
+}
+
+/// Whether a file of apt's has Neu Edit's repository, and it is switched on.
+fn has_repository(file: &Path) -> bool {
+    let ending = file.extension().and_then(OsStr::to_str);
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return false;
+    };
+    match ending {
+        // One to a line: `deb [options] https://… latest/download/`
+        Some("list") => text.lines().any(|line| {
+            let mut words = line.split_whitespace();
+            words.next() == Some("deb") && words.any(|word| word.trim_end_matches('/') == APT_URL)
+        }),
+        // Several lines to one, with an empty line between them.
+        Some("sources") => text.split("\n\n").any(|one| {
+            let has = |name: &str, value: &str| {
+                one.lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .filter(|(this, _)| this.trim().eq_ignore_ascii_case(name))
+                    .flat_map(|(_, values)| values.split_whitespace())
+                    .any(|this| this.trim_end_matches('/').eq_ignore_ascii_case(value))
+            };
+            has("Types", "deb")
+                && has("URIs", APT_URL)
+                && !["no", "false"].iter().any(|no| has("Enabled", no))
+        }),
+        _ => false,
+    }
 }
 
 /// Whether Homebrew installed `app`: it leaves a link to the app in a folder of the version.
@@ -309,6 +378,45 @@ mod tests {
     }
 
     #[test]
+    fn only_an_answer_that_leads_on_tells_a_version() {
+        let page = version("0.5.1").page();
+        let of = |status, location: Option<&str>| {
+            let location = location.map(Into::into);
+            Answer { status, location }.version()
+        };
+        for status in [301, 302, 303, 307, 308] {
+            assert_eq!(of(status, Some(&page)), Ok(version("0.5.1")), "{status}");
+            assert_eq!(of(status, None), Err(Failure::Unclear));
+            let elsewhere = Some("https://example.com/v0.5.1");
+            assert_eq!(of(status, elsewhere), Err(Failure::Unclear));
+        }
+        for status in [0, 200, 201, 300, 304, 403, 404, 429, 500, 503] {
+            assert_eq!(of(status, Some(&page)), Err(Failure::Unclear), "{status}");
+        }
+    }
+
+    #[test]
+    fn tests_can_ask_only_this_computer() {
+        let of = |url: &str| place_to_ask(Some(OsStr::new(url)));
+        assert_eq!(place_to_ask(None).as_deref(), Some(LATEST));
+        let here = "http://127.0.0.1:8080/latest";
+        assert_eq!(of(here).as_deref(), Some(here));
+        for url in [
+            "",
+            LATEST,
+            "http://127.0.0.1/latest",
+            "http://127.0.0.1:8080",
+            "http://127.0.0.1:80@example.com/",
+            "http://127.0.0.1:99999/",
+            "http://127.0.0.1.example.com:80/",
+            "http://localhost:8080/",
+            "file:///etc/hostname",
+        ] {
+            assert_eq!(of(url), None, "{url}");
+        }
+    }
+
+    #[test]
     fn asks_once_a_day() {
         let day = EVERY.as_secs();
         let asked = |asked| Record {
@@ -351,20 +459,60 @@ mod tests {
     }
 
     #[test]
-    fn apt_is_named_only_where_it_has_the_repository() {
-        let lists = tempfile::tempdir().unwrap();
-        let of = |program: &str| Way::of(Path::new(program), lists.path(), &[]);
-        fs::write(lists.path().join("archive.ubuntu.com_x_Packages"), "").unwrap();
-        assert_eq!(of("/usr/bin/neuedit"), Way::Page);
-        let ours = "github.com_Trippy3_neuedit_releases_latest_download_Packages";
-        fs::write(lists.path().join(ours), "").unwrap();
-        assert_eq!(of("/usr/bin/neuedit"), Way::Apt);
+    fn apt_is_named_only_where_it_updates_neu_edit() {
+        let folder = tempfile::tempdir().unwrap();
+        let (lists, sources) = (folder.path().join("lists"), folder.path().join("sources"));
+        for folder in [&lists, &sources] {
+            fs::create_dir(folder).unwrap();
+        }
+        let of = |program: &str| {
+            let apt = Apt {
+                lists: &lists,
+                sources: &sources,
+            };
+            Way::of(Path::new(program), &apt, &[])
+        };
+        let installed = || of("/usr/bin/neuedit");
+        let line = "deb [arch=amd64 signed-by=/etc/apt/keyrings/neuedit.gpg] https://github.com/Trippy3/neuedit/releases latest/download/\n";
+        let ours = sources.join("neuedit.list");
+        fs::write(&ours, line).unwrap();
+        fs::write(lists.join("archive.ubuntu.com_x_Packages"), "").unwrap();
+        assert_eq!(installed(), Way::Page, "never read");
+        fs::write(lists.join(APT_LIST), "").unwrap();
+        assert_eq!(installed(), Way::Apt);
         assert_eq!(of("/home/a/neuedit/target/release/neuedit"), Way::Page);
-        let nowhere = lists.path().join("none");
-        assert_eq!(
-            Way::of(Path::new("/usr/bin/neuedit"), &nowhere, &[]),
-            Way::Page
-        );
+
+        // Taken out, but what was read is still there.
+        for text in [
+            format!("# {line}"),
+            format!("#{line}"),
+            line.replace("Trippy3", "another"),
+            String::new(),
+        ] {
+            fs::write(&ours, &text).unwrap();
+            assert_eq!(installed(), Way::Page, "{text}");
+        }
+        fs::rename(&ours, sources.join("neuedit.list.save")).unwrap();
+        fs::write(sources.join("neuedit.list.save"), line).unwrap();
+        assert_eq!(installed(), Way::Page, "apt does not read that file");
+    }
+
+    #[test]
+    fn apt_can_have_it_in_the_newer_form() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("neuedit.sources");
+        let ours = "Types: deb\nURIs: https://github.com/Trippy3/neuedit/releases/\nSuites: latest/download/\n";
+        let has = |text: &str| {
+            fs::write(&file, text).unwrap();
+            has_repository(&file)
+        };
+        assert!(has(ours));
+        assert!(has(&format!(
+            "Types: deb\nURIs: http://a/\nEnabled: no\n\nEnabled: yes\n{ours}"
+        )));
+        assert!(!has(&format!("Enabled: no\n{ours}")));
+        assert!(!has(&ours.replace("URIs", "# URIs")));
+        assert!(!has("Types: deb\nURIs: http://a/\n"));
     }
 
     #[cfg(unix)]
@@ -378,7 +526,11 @@ mod tests {
         );
         let program = app.join("Contents/MacOS/neuedit");
         fs::create_dir_all(program.parent().unwrap()).unwrap();
-        let of = |program: &Path| Way::of(program, &root, &[&root.join("none"), &casks]);
+        let apt = Apt {
+            lists: &root,
+            sources: &root,
+        };
+        let of = |program: &Path| Way::of(program, &apt, &[&root.join("none"), &casks]);
         assert_eq!(of(&program), Way::Page);
         let version = casks.join("neuedit/0.5.0");
         fs::create_dir_all(&version).unwrap();

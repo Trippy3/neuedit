@@ -10,6 +10,7 @@ use gpui_kit::*;
 use ne_core::config::{Config, NewFile, ThemeChoice, ThemeSetting, WindowMode};
 use ne_core::disk;
 use ne_core::settings_file::{Change, NotChanged};
+use ne_core::update::Version;
 
 use crate::actions::ShowUpdate;
 use crate::disk_watch::{self, WatchId};
@@ -28,11 +29,14 @@ enum Control {
     Window(WindowMode),
     NewFile(NewFile),
     Automatic,
+    /// Only beside a newer version that is known: there may be another by now.
+    CheckAgain,
+    /// Tells how to get that version, if there is one.
     CheckNow,
 }
 
 /// Each with the row it is in, to scroll there.
-const CONTROLS: [(Control, usize); 12] = [
+const CONTROLS: [(Control, usize); 13] = [
     (Control::OpenFile, 0),
     (Control::Theme(ThemeSetting::System), 1),
     (Control::Theme(ThemeSetting::Light), 1),
@@ -44,6 +48,7 @@ const CONTROLS: [(Control, usize); 12] = [
     (Control::NewFile(NewFile::Markdown), 5),
     (Control::NewFile(NewFile::Text), 5),
     (Control::Automatic, 6),
+    (Control::CheckAgain, 7),
     (Control::CheckNow, 7),
 ];
 
@@ -54,7 +59,7 @@ pub struct SettingsView {
     keyboard: KeyboardPlace,
     scroll: ScrollHandle,
     /// What was told of a new version when this was last drawn.
-    news: News,
+    told: (News, Option<Version>),
 }
 
 /// What a frame is drawn with.
@@ -76,7 +81,7 @@ impl SettingsView {
             handles,
             keyboard: KeyboardPlace::default(),
             scroll: ScrollHandle::new(),
-            news: update::news(cx),
+            told: (update::news(cx), update::newer(cx)),
         }
     }
 
@@ -134,10 +139,14 @@ impl SettingsView {
             Control::NewFile(kind) => Some(Change::NewFile(kind)),
             Control::Automatic => Some(Change::CheckForUpdates(!config.update.check)),
             Control::CheckNow => {
-                match update::news(cx) {
-                    News::Newer(_) => window.dispatch_action(Box::new(ShowUpdate), cx),
-                    _ => update::ask(true, cx),
+                match update::newer(cx) {
+                    Some(_) => window.dispatch_action(Box::new(ShowUpdate), cx),
+                    None => update::ask(true, cx),
                 }
+                None
+            }
+            Control::CheckAgain => {
+                update::ask(true, cx);
                 None
             }
             Control::OpenFile => {
@@ -310,17 +319,21 @@ impl SettingsView {
     }
 
     fn version(&self, frame: &Frame, window: &Window, cx: &mut Context<Self>) -> Div {
-        let told = match self.news {
-            News::Unasked | News::Asking => None,
-            News::None => Some("最新のバージョンです".into()),
-            News::Newer(version) => Some(format!("{version} が利用できます")),
-            News::Failed(failure) => Some(failure.told().into()),
+        let (news, newer) = self.told;
+        let known = match (newer, news) {
+            (Some(version), _) => Some(format!("{version} が利用できます")),
+            (None, News::Answered) => Some("最新のバージョンです".into()),
+            _ => None,
         };
-        let told = told.map(|told| {
-            parts::note(told.clone(), frame)
-                .id("settings-news")
-                .role(Role::Status)
-                .aria_label(told)
+        let failed = match news {
+            News::Failed(failure) => Some(failure.told().into()),
+            _ => None,
+        };
+        let told = [("settings-known", known), ("settings-failed", failed)];
+        let told = told.into_iter().filter_map(|(id, told)| {
+            let told: String = told?;
+            let line = parts::note(told.clone(), frame);
+            Some(line.id(id).role(Role::Status).aria_label(told))
         });
         parts::row(frame)
             .mt(px(17.))
@@ -330,7 +343,12 @@ impl SettingsView {
                     .child(format!("Neu Edit {}", update::OWN))
                     .children(told),
             )
-            .child(self.check_now(self.news, frame, window, cx))
+            .child(
+                h_flex()
+                    .gap(px(7.))
+                    .children(newer.map(|_| self.check_again(news, frame, window, cx)))
+                    .child(self.check_now(news, newer, frame, window, cx)),
+            )
     }
 }
 
@@ -342,9 +360,13 @@ impl Focusable for SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let news = update::news(cx);
+        let news = (update::news(cx), update::newer(cx));
         // More words can push the button further down.
-        let told = std::mem::replace(&mut self.news, news) != news;
+        let told = std::mem::replace(&mut self.told, news) != news;
+        // The one button may have gone, with the keyboard on it.
+        if self.told.1.is_none() && self.handle(Control::CheckAgain).is_focused(window) {
+            self.handle(Control::CheckNow).focus(window, cx);
+        }
         if self.keyboard.look(window, cx) || told {
             self.reveal_control(window);
         }

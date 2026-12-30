@@ -225,7 +225,7 @@ window = "windows"   # "tabs" (default) or "windows": one window per file
 new_file = "text"    # what Ctrl+N makes: "markdown" (default) or "text"
 
 [update]
-check = true         # look for a new version, at most once a day (default: false)
+check = false        # true: look for a new version, at most once a day (default: false)
 ```
 
 The settings also have a button that looks for a new version. If there is one, the menu says

@@ -7,6 +7,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ne_core::config::{FontSize, ThemeSetting};
+use ne_core::update::Version;
 
 use super::theme_picture::{Shown, picture};
 use super::{CONTROLS, Control, Frame, SettingsView};
@@ -386,7 +387,8 @@ impl SettingsView {
             .a11y_disabled(!enabled)
     }
 
-    pub(super) fn check_now(
+    /// A quiet one: what is to be done next is beside it.
+    pub(super) fn check_again(
         &self,
         news: News,
         frame: &Frame,
@@ -394,12 +396,41 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let look = &frame.look;
-        // Asking has nothing to do with the settings file.
         let enabled = news != News::Asking;
+        let does = if enabled { "再確認" } else { ASKING };
+        self.pressable(Control::CheckAgain, does, enabled, cx)
+            .min_h(px(32.))
+            .px(px(8.))
+            .rounded(BUTTON_RADIUS)
+            .text_size(px(13.))
+            .text_color(look.note)
+            .when(enabled, |this| this.hover(|style| style.bg(look.panel)))
+            .child(does)
+            .children(look.ring(
+                self.handle(Control::CheckAgain),
+                &self.keyboard,
+                BUTTON_RADIUS,
+                px(0.),
+                window,
+            ))
+            .a11y_disabled(!enabled)
+    }
+
+    pub(super) fn check_now(
+        &self,
+        news: News,
+        newer: Option<Version>,
+        frame: &Frame,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let look = &frame.look;
+        // Asking has nothing to do with the settings file.
+        let enabled = newer.is_some() || news != News::Asking;
         let does = match news {
-            News::Unasked | News::None => "更新を確認",
-            News::Asking => "確認中…",
-            News::Newer(_) => "更新方法を見る",
+            _ if newer.is_some() => "更新方法を見る",
+            News::Unasked | News::Answered => "更新を確認",
+            News::Asking => ASKING,
             News::Failed(_) => "もう一度確認",
         };
         self.pressable(Control::CheckNow, does, enabled, cx)
@@ -421,6 +452,8 @@ impl SettingsView {
             .a11y_disabled(!enabled)
     }
 }
+
+const ASKING: &str = "確認中…";
 
 fn toggled(on: bool) -> Toggled {
     if on { Toggled::True } else { Toggled::False }

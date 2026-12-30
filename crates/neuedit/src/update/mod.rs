@@ -28,14 +28,12 @@ const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
 /// GitHub has this long to answer.
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// What there is to tell.
+/// How the last question went, beside the version that is known ([`newer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum News {
     Unasked,
     Asking,
-    /// This is the latest version.
-    None,
-    Newer(Version),
+    Answered,
     Failed(Failure),
 }
 
@@ -43,7 +41,6 @@ struct Updates {
     record: Record,
     /// `None`: the system does not say where this goes.
     path: Option<PathBuf>,
-    /// Anything but `Newer`, which the record tells.
     news: News,
     /// Held while the record is written: one after the other, or an older one could stay.
     turn: Rc<futures::lock::Mutex<()>>,
@@ -77,7 +74,7 @@ pub fn newer(cx: &App) -> Option<Version> {
 }
 
 pub fn news(cx: &App) -> News {
-    newer(cx).map_or(cx.global::<Updates>().news, News::Newer)
+    cx.global::<Updates>().news
 }
 
 /// Whether there is a newer version that the menu has not shown yet.
@@ -98,11 +95,15 @@ pub fn saw(cx: &mut App) {
     cx.spawn(async move |cx| keep(cx).await).detach();
 }
 
-/// Ask without being told to, if the user has switched that on and the last time was long ago.
-/// Never for the copy that is being tried beside Neu Edit: it has no versions.
+/// Whether the user has switched it on to ask without being told to. Never for the copy that is
+/// being tried beside Neu Edit: it has no versions.
+fn is_automatic(cx: &App) -> bool {
+    settings::current(cx).update.check && !edition::is_trial()
+}
+
+/// Ask without being told to, if that is switched on and the last time was long ago.
 pub fn ask_if_due(cx: &mut App) {
-    let on = settings::current(cx).update.check && !edition::is_trial();
-    if on && cx.global::<Updates>().record.is_due(now()) {
+    if is_automatic(cx) && cx.global::<Updates>().record.is_due(now()) {
         ask(false, cx);
     }
 }
@@ -123,19 +124,29 @@ pub fn ask(by_hand: bool, cx: &mut App) {
     }
     updates.news = News::Asking;
     // That it was tried counts, or it would be tried on and on without a connection.
-    updates.record.asked = Some(now());
+    let before = updates.record.asked.replace(now());
     changed(cx);
     cx.spawn(async move |cx| {
         // If that cannot be kept, every start of Neu Edit would ask.
         let kept = keep(cx).await;
-        let answer = match kept || by_hand {
-            true => latest().await,
-            false => Err(Failure::Unreachable),
-        };
+        // It can have been switched off meanwhile.
+        if !by_hand && !(kept && cx.update(|cx| is_automatic(cx))) {
+            cx.update(|cx| {
+                let updates = cx.global_mut::<Updates>();
+                updates.news = News::Unasked;
+                updates.record.asked = before;
+                changed(cx);
+            });
+            if kept {
+                keep(cx).await;
+            }
+            return;
+        }
+        let answer = latest().await;
         cx.update(|cx| {
             let updates = cx.global_mut::<Updates>();
             updates.news = match answer {
-                Ok(_) => News::None,
+                Ok(_) => News::Answered,
                 Err(failure) if by_hand => News::Failed(failure),
                 Err(_) => News::Unasked,
             };
@@ -151,16 +162,13 @@ pub fn ask(by_hand: bool, cx: &mut App) {
 
 async fn latest() -> Result<Version, Failure> {
     // `NE_UPDATE_URL` is for tests, which must not ask GitHub.
-    let url = std::env::var("NE_UPDATE_URL").unwrap_or_else(|_| update::LATEST.into());
+    let for_tests = std::env::var_os("NE_UPDATE_URL");
+    let url = update::place_to_ask(for_tests.as_deref()).ok_or(Failure::Unreachable)?;
     let (tell, told) = oneshot::channel();
     let asking = std::thread::Builder::new()
         .name("update".into())
         .spawn(move || {
-            let leads_to = ask::where_it_leads(&url);
-            let _ = tell.send(leads_to.and_then(|page| {
-                page.and_then(|page| update::released(&page))
-                    .ok_or(Failure::Unclear)
-            }));
+            let _ = tell.send(ask::ask(&url).and_then(|answer| answer.version()));
         });
     match asking {
         Ok(_) => told.await.unwrap_or(Err(Failure::Unreachable)),
@@ -200,4 +208,59 @@ fn now() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    use ne_core::update::Answer;
+
+    use super::ask;
+
+    /// A server of this computer. Returns its address, and the lines it is asked with.
+    fn server(status: u16, location: &str) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/latest", listener.local_addr().unwrap());
+        let head = format!(
+            "HTTP/1.1 {status} x\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                let lines = lines
+                    .map_while(Result::ok)
+                    .take_while(|line| !line.is_empty());
+                seen.lock().unwrap().extend(lines);
+                let _ = stream.write_all(head.as_bytes());
+            }
+        });
+        (url, asked)
+    }
+
+    /// What is asked is written for each system, so this is to run on both.
+    #[test]
+    fn the_first_answer_is_told_and_not_followed() {
+        let (elsewhere, asked_elsewhere) = server(200, "");
+        for status in [200, 302, 307, 404, 503] {
+            let (url, asked) = server(status, &elsewhere);
+            let answer = Answer {
+                status,
+                location: Some(elsewhere.clone()),
+            };
+            assert_eq!(ask::ask(&url), Ok(answer), "{status}");
+            let asked = asked.lock().unwrap();
+            assert_eq!(asked[0], "HEAD /latest HTTP/1.1");
+            let heads = asked.iter().filter(|line| line.starts_with("HEAD"));
+            assert_eq!(heads.count(), 1, "{asked:?}");
+            let names = asked.iter().any(|line| line == "User-Agent: neuedit");
+            assert!(names, "{asked:?}");
+        }
+        assert!(asked_elsewhere.lock().unwrap().is_empty());
+    }
 }

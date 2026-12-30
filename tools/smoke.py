@@ -2037,7 +2037,7 @@ def main():
         closing_long_texts, settings_tab, settings_and_documents, changing_settings,
         following_the_desktop, new_files, closing_new_files, saving_as, nothing_is_lost,
         saving_where_a_link_led, saving_where_a_link_led_twice, saving_into_a_folder_that_moved, typing_while_closing, updates, updates_by_themselves,
-        updates_not_there)}
+        updates_not_there, updates_asked_again)}
     if sys.argv[1:] == ["--list"]:
         print(*groups, sep="\n")
         return
@@ -3548,14 +3548,14 @@ class Releases:
     PAGE = "https://github.com/Trippy3/neuedit/releases/tag/v"
 
     def __init__(self, leads_to, after=0.0):
-        self.leads_to, self.after, self.asked = leads_to, after, []
+        self.leads_to, self.after, self.asked, self.status = leads_to, after, [], 302
         releases = self
 
         class Answer(http.server.BaseHTTPRequestHandler):
             def do_HEAD(self):
                 releases.asked.append((self.command, self.path, dict(self.headers)))
                 time.sleep(releases.after)
-                self.send_response(302)
+                self.send_response(releases.status)
                 self.send_header("Location", releases.leads_to)
                 self.end_headers()
 
@@ -3618,6 +3618,11 @@ class Updates:
     def told(app):
         """How much is written under the version. Each answer is told in other words."""
         return sum(1 for y in range(664, 686, 2) for color in app.row(y, 210, 420) if OTHER(color, 0xfdf6e3))
+
+    @staticmethod
+    def told_below(app):
+        """How much is written under that: a failure, if a newer version is known."""
+        return sum(1 for y in range(692, 710, 2) for color in app.row(y, 210, 420) if OTHER(color, 0xfdf6e3))
 
     @staticmethod
     def settings(app):
@@ -3740,6 +3745,94 @@ def updates_not_there(d, work):
         results.append(check(f"{name}: told when asked by hand, and nothing is marked", lengths[name] > 0 and not marked, f"{lengths} {marked}"))
         stop(app)
     results.append(check("…each in words of its own", len(set(lengths.values())) == 3, f"{lengths}"))
+
+    # Only an answer that leads on tells a version, whatever else it names.
+    releases.leads_to = Releases.PAGE + "99.0.0"
+    wrong = []
+    for status in (200, 404, 503):
+        releases.status = status
+        app = start(f"status-{status}")
+        look(app)
+        app.keys("Return")
+        wait_for(lambda: told(app) > 0)
+        record = app.record.read_text()
+        if told(app) != lengths["unclear"] or dot(app) or "latest" in record or "asked" not in record:
+            wrong.append(f"{status}: {told(app)} {dot(app)} {record!r}")
+        stop(app)
+    results.append(check("an error that names a release is a failure, and only the time is kept", not wrong, wrong))
+
+    releases.status = 302
+    elsewhere = Releases(Releases.PAGE + "99.0.0")
+    releases.leads_to = elsewhere.url
+    app = start("elsewhere")
+    look(app)
+    app.keys("Return")
+    failed = wait_for(lambda: told(app) == lengths["unclear"])
+    results.append(check("led to somewhere else, it does not go there", failed and not elsewhere.asked and not dot(app), f"{failed} {elsewhere.asked}"))
+    stop(app)
+    app = start("not-this-computer", url=elsewhere.url.replace("127.0.0.1", "localhost"))
+    look(app)
+    app.keys("Return")
+    failed = wait_for(lambda: told(app) == lengths["unreachable"])
+    results.append(check("the address for tests is one of this computer, or nobody is asked", failed and not elsewhere.asked, f"{failed} {elsewhere.asked}"))
+    stop(app)
+    elsewhere.stop()
+    releases.stop()
+    return results
+
+
+def updates_asked_again(d, work):
+    """A newer version is known but not installed, and then there is another."""
+    results = []
+    releases = Releases(Releases.PAGE + "99.0.1", after=0.5)
+    updates = Updates(d, work / "updates-asked-again", releases)
+    start, stop, dot, told, look = updates.start, updates.stop, updates.dot, updates.told, updates.look
+    has = lambda app, *texts: wait_for(lambda: app.record.exists() and all(text in app.record.read_text() for text in texts))
+    shaded = lambda app: wait_for(lambda: OTHER(app.pixel(60, 500), 0xfdf6e3))
+    opened = lambda version: wait_for(lambda: updates.opened.exists() and updates.opened.read_text().split()[-1:] == [Releases.PAGE + version])
+
+    app = start("again")
+    look(app)
+    app.keys("Return")
+    has(app, 'latest = "99.0.1"')
+    app.keys("F10")
+    first = has(app, 'latest = "99.0.1"', 'seen = "99.0.1"')
+    stop(app)
+
+    releases.leads_to = Releases.PAGE + "99.0.2"
+    app = start("again")
+    look(app)  # "Ask again" comes before "how to get it".
+    time.sleep(1)
+    quiet = len(releases.asked) == 1 and told(app) > 0 and not dot(app)
+    results.append(check("a version found before is told, without asking again", first and quiet, f"{first} {len(releases.asked)} {told(app)}"))
+    app.keys("Return")
+    app.keys("Return")  # While it is asked, that does nothing.
+    found = has(app, 'latest = "99.0.2"')
+    results.append(check("asked again, the next one is found and marked anew, with one question",
+                         found and wait_for(lambda: dot(app)) and len(releases.asked) == 2, f"{app.record.read_text()!r} {len(releases.asked)}"))
+    app.keys("Tab")
+    app.keys("Return")
+    guide = shaded(app)
+    app.keys("Return")
+    results.append(check("…and it is the one shown how to get", guide and opened("99.0.2"), f"{guide}"))
+    app.keys("Escape")
+    wait_for(lambda: app.pixel(60, 500) == 0xfdf6e3)
+
+    releases.status, releases.leads_to = 503, Releases.PAGE + "99.0.3"
+    before = updates.told_below(app)
+    app.keys("Shift_L", "Tab")
+    app.keys("Return")
+    failed = wait_for(lambda: len(releases.asked) == 3) and wait_for(lambda: updates.told_below(app) > 0) and before == 0
+    record = app.record.read_text()
+    results.append(check("a failure is told beside the version known, which stays", failed and 'latest = "99.0.2"' in record, f"{before} {updates.told_below(app)} {record!r}"))
+    updates.opened.unlink(missing_ok=True)
+    app.keys("Tab")
+    app.keys("Return")
+    guide = shaded(app)
+    app.keys("Return")
+    results.append(check("…and can still be got", guide and opened("99.0.2"), f"{guide}"))
+    error = stop(app)
+    results.append(check("nothing went wrong meanwhile", not error, error))
     releases.stop()
     return results
 
