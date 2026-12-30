@@ -274,8 +274,10 @@ jobs:
           tools/try-dmg-update.sh dmg/*.dmg ${older[@]+"${older[@]}"}
       - name: Offered by Finder, the default for nothing
         if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
+        env: # The version before and this one, or this one alone.
+          STEPS: ${{ needs.check.outputs.older_image == 'true' && '2' || '1' }}
         run: |
-          python3 -I tools/default_apps.py compare "/Applications/Neu Edit.app" "$RUNNER_TEMP"/defaults/[0-9].json
+          python3 -I tools/default_apps.py compare "/Applications/Neu Edit.app" "$RUNNER_TEMP/defaults" "$STEPS"
       - name: Japanese input
         if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
         run: |
