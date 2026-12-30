@@ -8,15 +8,15 @@ that means before 1.0.
 
 - **Changed:** follow the light or dark appearance of the desktop by default. Neu Edit was light until now unless `config.toml` said otherwise; `theme = "light"` keeps it so. `"light"` and `"dark"` work as before, and so does `Ctrl+Shift+T`, which switches until Neu Edit ends
 - Create a file with `Ctrl+N` (`⌘N` on macOS), the menu or the button of an empty window. It is a tab named 「無題」 until it is saved; the name offered then is its first heading. `new_file = "text"` in the settings makes plain text instead of Markdown
-- Save under another name with `Ctrl+Shift+S` (`⇧⌘S`). The new file can be read and written by no more people than the one it was made from, and is not executable. A file open in another tab is not written over
+- Save under another name with `Ctrl+Shift+S` (`⇧⌘S`). A new file made this way takes the permissions of the one it came from into account, and is not executable; a file that is replaced keeps its own. A file open in another tab is not written over
 - Add a settings tab, opened with `Ctrl+,` (`⌘,` on macOS) or from the menu. Changes take effect at once in every window and are written to `config.toml`, where comments and the order of the lines are kept. Changes made to the file by hand are followed too
 - Add `font_size` for the text of Markdown and source, from 12 to 24
 - Look for a new version from the settings, or once a day if that is switched on; it is off by default. The menu then offers it, marked with a dot on Linux, and Neu Edit shows how to update for the way it was installed. It does not update itself, and tells GitHub neither its version nor anything about the system
 - In a narrow window, show the × of a tab that is not selected only while the pointer is on it, so that more of the names can be read
-- Fixed saving a file with an access control list (ACL) or another group than usual: who can read and write it now stays as it was. If the system does not let Neu Edit keep that, it says so and leaves the file as it is
+- Fixed saving over a file with an access control list (ACL) or another group than usual: its permissions and ACL are kept. If the system does not let Neu Edit keep them, it says so and leaves the file as it is
 - Ask before saving through a symbolic link that has come to lead to another file, even one with the same contents, and never save over a file open in another tab that way
 - Fixed saving files whose names are longer than about 230 bytes
-- On Linux, another program of the same user can no longer use up Neu Edit's memory or cut it off from the desktop through D-Bus (RUSTSEC-2026-0740, RUSTSEC-2026-0741)
+- Updated zbus to 5.19.2 and 6.10.0, and zvariant to 5.15.2, on Linux ([RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740), [RUSTSEC-2026-0741](https://rustsec.org/advisories/RUSTSEC-2026-0741)). macOS is not affected
 
 ## 0.4.0 - 2026-12-29
 
