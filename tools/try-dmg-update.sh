@@ -3,6 +3,8 @@
 #
 #     tools/try-dmg-update.sh DMG [OLDER_DMG]
 #
+# With RECORDS, a folder, it notes there after each of them which apps macOS offers for files, for
+# `tools/default_apps.py compare`: 1.json, and 2.json after an update.
 # Leaves the app in Applications. For Macs that are thrown away afterwards: it stops where Neu
 # Edit or its settings are already. Written for the bash 3.2 of macOS.
 set -euo pipefail
@@ -32,13 +34,19 @@ put() { # DMG: into Applications, as Finder does it: what was there is gone
     python3 -I "$tools/start_check.py" "$app/Contents/MacOS/neuedit"
     echo "PASS  $version is in Applications, and starts"
 }
+step=0
+note() { # What macOS offers for files now
+    step=$((step + 1))
+    [ -z "${RECORDS:-}" ] || python3 -I "$tools/default_apps.py" record "$RECORDS/$step.json" "$app"
+}
 sums() { (cd "$settings" && find . -type f -exec shasum -a 256 {} + | sort); }
 
 mkdir -p "$settings"
 printf '# Kept by an update.\n' > "$settings/config.toml"
 before=$(sums)
-if [ -n "$older" ]; then put "$older"; fi
+if [ -n "$older" ]; then put "$older"; note; fi
 put "$new"
+note
 [ "$(sums)" = "$before" ] || { sums; fail "the settings are not what they were"; }
 echo "PASS  the settings are as before${older:+, after the update}"
 rm -r "$settings"

@@ -244,6 +244,12 @@ jobs:
         run: |
           echo "$SUMS  SHA256SUMS" | shasum -a 256 --check -
           shasum -a 256 --check --strict SHA256SUMS
+      # Before anything of Neu Edit is opened on this Mac. Told to forget an app that is in Applications,
+      # macOS takes it in again by itself.
+      - name: Note which apps open files
+        run: |
+          mkdir "$RUNNER_TEMP/defaults"
+          python3 -I tools/default_apps.py record "$RUNNER_TEMP/defaults/0.json"
       - name: Look at it as someone who installs from it
         run: tools/try-dmg.sh dmg/*.dmg "$RUNNER_TEMP/pictures"
       # What people do with it, on the same Mac, also if something was wrong with how it looks.
@@ -258,6 +264,7 @@ jobs:
         if: ${{ !cancelled() && steps.verified.outcome == 'success' && steps.older.outcome != 'failure' }}
         env:
           OLDER: ${{ needs.check.outputs.older_image }}
+          RECORDS: ${{ runner.temp }}/defaults
         run: |
           older=()
           if [ "$OLDER" = true ]; then
@@ -267,7 +274,10 @@ jobs:
           tools/try-dmg-update.sh dmg/*.dmg ${older[@]+"${older[@]}"}
       - name: Offered by Finder, the default for nothing
         if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
-        run: python3 -I tools/default_apps.py "/Applications/Neu Edit.app"
+        env: # The version before and this one, or this one alone.
+          STEPS: ${{ needs.check.outputs.older_image == 'true' && '2' || '1' }}
+        run: |
+          python3 -I tools/default_apps.py compare "/Applications/Neu Edit.app" "$RUNNER_TEMP/defaults" "$STEPS"
       - name: Japanese input
         if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
         run: |
