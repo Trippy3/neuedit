@@ -6,6 +6,8 @@ that means before 1.0.
 
 ## Unreleased
 
+- On Linux, another program of the same user can no longer use up Neu Edit's memory or cut it off from the desktop through D-Bus (RUSTSEC-2026-0740, RUSTSEC-2026-0741)
+
 ## 0.4.0 - 2026-12-29
 
 - Open PNG, JPEG, WebP and GIF images in tabs. Zoom with `Ctrl` (`⌘` on macOS) and the mouse wheel, `+` or `-`; `0` fits the image to the window and `1` shows it at its actual size. The same controls appear over the image when the mouse moves. Neu Edit never modifies these files
