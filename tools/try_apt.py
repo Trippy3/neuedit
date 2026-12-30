@@ -47,7 +47,7 @@ apt-get install -y neuedit > /tmp/said 2>&1; is "it is installed" "$(has neuedit
 newest v0.3.1; update; is "a new version is seen" $? 0
 newest v0.3.2
 apt-get upgrade -y > /tmp/said 2>&1; is "the index before still leads to its version" "$(has neuedit)" 0.3.1-1
-update; apt-get upgrade -y > /tmp/said 2>&1; is "it is updated" "$(has neuedit)" 0.3.2-1
+update; apt-get install -y --only-upgrade neuedit > /tmp/said 2>&1; is "it is updated, as Neu Edit says how" "$(has neuedit)" 0.3.2-1
 newest changed; update; is "a changed index is refused" "$([ $? != 0 ] && echo yes)" yes
 newest foreign; update; is "one with another signature is refused" "$([ $? != 0 ] && echo yes)" yes
 newest renamed; update; is "one that calls itself Ubuntu is refused" "$([ $? != 0 ] && echo yes)" yes
