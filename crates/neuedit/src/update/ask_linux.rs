@@ -4,6 +4,7 @@ use std::pin::pin;
 
 use futures::future::{Either, select};
 use ne_core::update::{Answer, Failure};
+use soup::glib;
 use soup::prelude::*;
 
 use super::{PATIENCE, USER_AGENT};

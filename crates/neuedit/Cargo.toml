@@ -108,8 +108,6 @@ gtk = "0.18"
 # Same as webkit2gtk's.
 javascriptcore-rs = "1.1"
 soup = { package = "soup3", version = "0.5" }
-# Same as gtk's.
-glib = "0.18"
 # Same as gpui-webview's.
 gdkx11 = "0.18"
 x11 = "2.21"

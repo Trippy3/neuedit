@@ -5251,7 +5251,6 @@ dependencies = [
  "flate2",
  "futures",
  "gdkx11",
- "glib",
  "gpui-fast-linux",
  "gpui-kit",
  "gpui-webview",
