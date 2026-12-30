@@ -89,6 +89,66 @@ class Ask(unittest.TestCase):
             self.assertIn(f"{count} answers for {len(default_apps.KINDS)} files", str(stopped.exception))
 
 
+class Update(unittest.TestCase):
+    """From a Mac without Neu Edit, over an older version, to the newer one."""
+    clean = answers(XCODE, [XCODE, TEXTEDIT])
+    there = answers(XCODE, [XCODE, TEXTEDIT, APP])
+
+    def test_all_as_before(self):
+        self.assertEqual(default_apps.compare([self.clean, self.there, self.there], APP), ([], []))
+
+    def test_what_is_wrong_names_the_step(self):
+        taken = answers(XCODE, [XCODE, TEXTEDIT, APP], png=(APP, [APP]))
+        wrong, _ = default_apps.compare([self.clean, self.there, taken], APP)
+        self.assertEqual(wrong, ["step 2: .png opens with Neu Edit.app, before with Xcode.app"])
+
+    def test_the_older_version_alone_is_wrong(self):
+        taken = answers(XCODE, [XCODE, TEXTEDIT, APP], png=(APP, [APP]))
+        wrong, _ = default_apps.compare([self.clean, taken, self.there], APP)
+        self.assertEqual(wrong, ["step 1: .png opens with Neu Edit.app, before with Xcode.app"])
+
+    def test_it_was_there_at_the_start(self):
+        """Then nothing is known about the time before it."""
+        wrong, _ = default_apps.compare([self.there, self.there], APP)
+        self.assertEqual(len(wrong), len(default_apps.KINDS))
+
+    def test_a_copy_in_another_place_was_there_at_the_start(self):
+        copy = answers(XCODE, [XCODE, TEXTEDIT, "/Volumes/Neu Edit/Neu Edit.app"])
+        wrong, _ = default_apps.compare([copy, self.there], APP)
+        self.assertEqual(len(wrong), len(default_apps.KINDS))
+
+    def test_a_copy_in_another_place_becomes_the_default(self):
+        copy = "/private/tmp/work/Neu Edit.app"
+        wrong, _ = default_apps.compare([self.clean, answers(XCODE, [XCODE, TEXTEDIT, APP], md=(copy, [copy, APP]))], APP)
+        self.assertEqual(wrong, ["step 1: .md opens with Neu Edit.app, before with Xcode.app"])
+
+    def test_a_record_comes_back_as_it_was(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(default_apps, "ask", return_value=self.there):
+            file = Path(folder, "after.json")
+            default_apps.record(file)
+            self.assertEqual(default_apps.read(file), self.there)
+
+    def test_a_record_waits_until_macos_offers_the_app(self):
+        told = mock.Mock(side_effect=[self.clean, self.clean, self.there, self.there])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(default_apps, "ask", told), \
+                mock.patch.object(default_apps.time, "sleep"):
+            default_apps.record(Path(folder, "1.json"), APP)
+            self.assertEqual(default_apps.read(Path(folder, "1.json")), self.there)
+
+    def test_a_record_of_an_app_that_is_never_offered_is_made(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(default_apps, "ask", return_value=self.clean), \
+                mock.patch.object(default_apps.time, "sleep"):
+            default_apps.record(Path(folder, "1.json"), APP)
+            self.assertEqual(default_apps.read(Path(folder, "1.json")), self.clean)
+
+    def test_a_record_without_every_kind_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "before.json")
+            file.write_text(json.dumps({"png": [XCODE, [XCODE]]}))
+            with self.assertRaises(SystemExit):
+                default_apps.read(file)
+
+
 class Declaration(unittest.TestCase):
     def test_no_type_is_declared(self):
         """With one, macOS forgets which app someone chose for the files of that type."""
