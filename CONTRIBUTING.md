@@ -55,7 +55,7 @@ happen for it to be removed. `patched = "deny"` stays, so that a version with a 
 
 ## Tests that need a screen
 
-These are not run in CI. Build with `cargo build --release` first, and choose by what changed:
+These are not run in CI. Build with `cargo build --release` first, and see that it ended well: a build that fails leaves the binary of the one before. The smoke and input method tests refuse one with other libraries than `Cargo.lock`, but cannot tell an old Neu Edit with the same ones. To test another version on purpose, set `NE_ANY_BINARY=1`. Choose by what changed:
 
 | What changed | What to run |
 |---|---|

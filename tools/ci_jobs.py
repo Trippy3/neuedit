@@ -58,6 +58,7 @@ RULES = [
     ("tools/try_apt.py", set()),
     ("tools/smoke.py", set()),
     ("tools/smoke-parallel.sh", set()),
+    ("tools/built_from_here.py", set()),
     ("tools/fake_portal.py", set()),
     ("tools/check_vendor.py", set()),
     ("tools/measure.py", set()),

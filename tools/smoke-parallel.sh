@@ -23,6 +23,7 @@ else
         { echo "cannot list the groups of smoke.py" >&2; exit 1; }
     mapfile -t groups <<< "$listing"
 fi
+python3 -I "$here/built_from_here.py" "${NE_BINARY:-$here/../target/release/neuedit}" || exit 1
 wm=${NE_TEST_WM:-fluxbox}
 command -v "${wm%% *}" > /dev/null || { echo "no window manager: $wm" >&2; exit 2; }
 
