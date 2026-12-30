@@ -16,6 +16,7 @@ that means before 1.0.
 - Add `font_size` for the text of Markdown and source, from 12 to 24
 - Look for a new version from the settings, or once a day if that is switched on; it is off by default. The menu then offers it, marked with a dot on Linux, and Neu Edit shows how to update for the way it was installed. It does not update itself, and tells GitHub neither its version nor anything about the system
 - In a narrow window, show the × of a tab that is not selected only while the pointer is on it, so that more of the names can be read
+- On Linux, another program of the same user can no longer use up Neu Edit's memory or cut it off from the desktop through D-Bus (RUSTSEC-2026-0740, RUSTSEC-2026-0741)
 
 ## 0.4.0 - 2026-12-29
 
