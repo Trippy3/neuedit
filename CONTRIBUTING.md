@@ -24,6 +24,7 @@ them lightly; language servers, completion and the like are out of scope.
    python3 -I tools/test_apt_index.py
    python3 -I tools/test_ci_jobs.py
    python3 -I tools/test_ci_again.py
+   python3 -I tools/test_ci_elsewhere.py
    python3 -I tools/test_ci_earlier.py
    python3 -I tools/test_default_apps.py
    python3 -I tools/licenses.py target/licenses
@@ -32,7 +33,7 @@ them lightly; language servers, completion and the like are out of scope.
    ```
 
 4. If users will notice the change, add a line to [CHANGELOG.md](CHANGELOG.md) under **Unreleased**. Leave the version as it is ([RELEASING.md](RELEASING.md)).
-5. Open a pull request. Say what you changed, why, and how you tried it. GitHub has few Macs: a draft waits for none, and `tools/ci_jobs.py` tells which changes need one. A new file that no Mac has to see gets a rule there. A job that GitHub gave up because no Mac was free is run again by itself, up to five times.
+5. Open a pull request. Say what you changed, why, and how you tried it. GitHub has few Macs: a draft waits for none, and `tools/ci_jobs.py` tells which changes need one. A new file that no Mac has to see gets a rule there. A job that GitHub gave up because no Mac was free is run again by itself, up to five times. The first time, the label `codemagic` also has Codemagic try the pull request on its Mac, unless it comes from another repository; what fails there counts as much as what fails on GitHub.
 
 Code, comments and commit messages are in English; the user interface and the documents in
 `docs/` are in Japanese. Commit subjects start with a type: `feat:`, `fix:`, `refactor:`,

@@ -49,6 +49,9 @@ RULES = [
     (".github/workflows/ci.yml", set()),
     (".github/workflows/advisories.yml", set()),
     (".github/workflows/macs-again.yml", set()),
+    # Of no use on GitHub's Macs.
+    ("codemagic.yaml", set()),
+    ("tools/codemagic_allow.py", set()),
     # For Linux alone. On a Mac, nothing depends on the vendored crate.
     ("packaging/linux/*", {DEB}),
     ("tools/package-deb.sh", {DEB}),

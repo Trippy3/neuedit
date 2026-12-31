@@ -1,7 +1,8 @@
 name: Macs again
 
 # GitHub gives up jobs that wait 15 minutes for a Mac. They are run again here, a few times at
-# most: tools/ci_again.py. This has the right to do so, and therefore runs the code of `main`
+# most: tools/ci_again.py. The first time, Codemagic is asked to try the pull request as well:
+# tools/ci_elsewhere.py. This has the right to do so, and therefore runs the code of `main`
 # alone, never that of the run it looks at.
 on:
   workflow_run:
@@ -32,3 +33,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ github.event.workflow_run.id }}
         run: python3 -I tools/ci_again.py "$RUN"
+
+  # On its own: whatever becomes of it, GitHub goes on trying.
+  elsewhere:
+    if: >-
+      contains(fromJSON('["cancelled", "failure"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.name == 'macOS'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: write # The label.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: python3 -I tools/ci_elsewhere.py "$RUN"

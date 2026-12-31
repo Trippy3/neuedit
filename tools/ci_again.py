@@ -57,14 +57,19 @@ def never_got_a_mac(job):
     return bool(reasons) and all(GIVEN_UP in reason for reason in reasons)
 
 
+def pull_of(run):
+    """The open pull request that stands at the commit of the run and is no draft, or None."""
+    owner, name = run["head_repository"]["owner"]["login"], run["head_branch"]
+    pulls = ask(f"pulls?state=open&head={owner}:{quote(name, safe='')}")
+    return next((pull for pull in pulls if pull["head"]["sha"] == run["head_sha"] and not pull["draft"]), None)
+
+
 def is_newest(run):
     """Whether the commit is still what the pull request, the branch or the tag stands at."""
     commit, name = run["head_sha"], run["head_branch"]
     match run["event"]:
         case "pull_request":
-            owner = run["head_repository"]["owner"]["login"]
-            pulls = ask(f"pulls?state=open&head={owner}:{quote(name, safe='')}")
-            return any(pull["head"]["sha"] == commit and not pull["draft"] for pull in pulls)
+            return pull_of(run) is not None
         case "push":  # The Release workflow, for a tag.
             return stands_at("tags", name) == commit
         case "workflow_dispatch":
