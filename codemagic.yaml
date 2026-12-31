@@ -1,0 +1,38 @@
+# A trial of what starts Codemagic. It builds nothing, and is never merged.
+workflows:
+  trial-labeled:
+    name: Trial, labeled
+    instance_type: mac_mini_m2
+    max_build_duration: 5
+    triggering:
+      events:
+        - pull_request_labeled
+      branch_patterns:
+        - pattern: "*"
+          include: true
+          source: true
+        - pattern: "dependabot/*"
+          include: false
+          source: true
+    when:
+      condition: (event.label.name == "codemagic") and (event.pull_request.head.repo.full_name == "Trippy3/neuedit")
+    scripts:
+      - name: What was fetched
+        script: |
+          git log -1 --format='RESULT commit %H, parents %P'
+          echo "RESULT shallow: $(git rev-parse --is-shallow-repository), pull request ${CM_PULL_REQUEST_NUMBER:-none}, commit ${CM_COMMIT:-none}"
+
+  trial-opened:
+    name: Trial, opened
+    instance_type: mac_mini_m2
+    max_build_duration: 5
+    triggering:
+      events:
+        - pull_request
+      branch_patterns:
+        - pattern: "*"
+          include: true
+          source: true
+    scripts:
+      - name: Started
+        script: echo "RESULT started by a pull request"
