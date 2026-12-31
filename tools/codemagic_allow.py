@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Lets the checks see the screen and use other apps, on a Mac of Codemagic's that is thrown away.
 
+NEVER RUN THIS ON A MAC THAT SOMEONE USES. It writes to the privacy settings of macOS and does not
+set them back. It stops before it changes anything unless it is asked to by name, everything
+Codemagic says about a build is there, and System Integrity Protection is off, which it is not on
+a usual Mac. That guards against mistakes, and proves nothing about where it runs.
+
 Their images have System Integrity Protection off for tests of apps, and allow Xcode's own test
 runner alone. Their commands come in over SSH, so macOS asks about sshd's helper in place of each
-of them: this allows that one the same. It does nothing on any other Mac.
+of them: this allows that one the same.
 """
 
 import os
@@ -13,6 +18,8 @@ import tempfile
 import time
 from pathlib import Path
 
+ASKED = "--change-this-throwaway-mac"
+ROOT = Path(__file__).resolve().parent.parent
 STORE = "Library/Application Support/com.apple.TCC/TCC.db"
 SYSTEM, USER = Path("/", STORE), Path.home() / STORE
 EVENTS = 'tell application "System Events" to get name of first process whose frontmost is true'
@@ -84,10 +91,25 @@ def tell_of_questions():
     print("RESULT approved now:", " ".join(run("defaults", "read", str(APPROVED))[1].split())[:900], flush=True)
 
 
-def main():
-    if not os.environ.get("CM_BUILD_ID") or sys.platform != "darwin":
-        sys.exit("only on a Mac of Codemagic's")
-    print("RESULT protection:", run("csrutil", "status")[1])
+def reason_to_stop(arguments):
+    """Why this is not the place, or None. Changes nothing."""
+    if arguments != [ASKED]:
+        return f"it changes the privacy settings of this Mac, and has to be asked to: {ASKED}"
+    if sys.platform != "darwin" or os.environ.get("CI") != "true":
+        return "only on a Mac of a CI service"
+    if missing := [name for name in ("CM_BUILD_ID", "CM_PROJECT_ID", "CM_BUILD_DIR") if not os.environ.get(name)]:
+        return f"only on a Mac of Codemagic's: no {', '.join(missing)}"
+    if Path(os.environ["CM_BUILD_DIR"]).resolve() != ROOT:
+        return "only from the folder that Codemagic builds in"
+    code, said = run("csrutil", "status")
+    if code != 0 or not said.endswith("status: disabled."):
+        return f"only where System Integrity Protection is off: {said[:200]}"
+    return None
+
+
+def main(arguments):
+    if reason := reason_to_stop(arguments):
+        sys.exit(f"nothing was changed: {reason}")
     print("RESULT sudo without a password:", run("sudo", "-n", "true")[0] == 0)
     allow()  # Before the first try: a question left open on the screen would cover the checks.
     approve_pictures()
@@ -100,4 +122,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

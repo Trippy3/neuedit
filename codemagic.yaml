@@ -1,7 +1,8 @@
-# The macOS checks on a Mac of Codemagic's, for when GitHub has none: the label `codemagic` on a pull
-# request starts them. tools/ci_elsewhere.py puts it there when GitHub gave up waiting, and so may
-# whoever maintains this. It publishes nothing and has no secrets, and the Mac is thrown away.
-# Codemagic takes this file from the branch of the pull request.
+# The macOS checks on a Mac of Codemagic's, for when GitHub has none: CONTRIBUTING.md. A push to a
+# branch codemagic/... of this repository starts them, and nothing else may. Codemagic takes this
+# file from the branch it tries, so a condition in here keeps nobody out: what does is that GitHub
+# tells Codemagic of pushes alone, and that only maintainers can push here. It publishes nothing and
+# has no secrets, and the Mac is thrown away.
 workflows:
   neu-test:
     name: macOS on Codemagic
@@ -9,24 +10,26 @@ workflows:
     max_build_duration: 30
     triggering:
       events:
-        - pull_request_labeled
+        - push
       branch_patterns:
-        - pattern: "*"
+        - pattern: "codemagic/*"
           include: true
           source: true
-        - pattern: "dependabot/**"
-          include: false
-          source: true
-      # Any other label starts this as well, and is only then sent away: it must not end the checks.
-      cancel_previous_builds: false
-    when:
-      condition: (event.label.name == "codemagic") and (event.pull_request.head.repo.full_name == "Trippy3/neuedit")
     environment:
       xcode: "26.6"
       vars:
         CARGO_TERM_COLOR: never
         CARGO_PROFILE_DEV_DEBUG: line-tables-only
     scripts:
+      - name: What is tried
+        script: |
+          #!/bin/bash
+          # As on GitHub: what `main` would be after the merge.
+          set -euo pipefail
+          [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow origin
+          git fetch --quiet origin main
+          git -c user.name=check -c user.email=check@localhost merge --quiet --no-edit FETCH_HEAD
+          echo "commit $CM_COMMIT with main at $(git rev-parse FETCH_HEAD)"
       - name: Rust
         script: |
           #!/bin/bash
@@ -48,12 +51,9 @@ workflows:
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
           [ "$(sw_vers -productVersion | cut -d. -f1)" = 26 ]
-          # The build number counts the commits.
-          [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow origin
-          git log -1 --format='commit %H, parents %P'
           cargo build -p neuedit --locked
       - name: May the checks see the screen and use other apps
-        script: python3 -I tools/codemagic_allow.py
+        script: python3 -I tools/codemagic_allow.py --change-this-throwaway-mac
       - name: The checks of .github/workflows/macos.yml
         script: |
           #!/bin/bash

@@ -33,7 +33,6 @@ class Files(unittest.TestCase):
             ".github/workflows/macs-again.yml": NOTHING,
             "codemagic.yaml": NOTHING,
             "tools/codemagic_allow.py": NOTHING,
-            "tools/ci_elsewhere.py": NOTHING,
             "deny.toml": NOTHING,
             "tools/smoke.py": NOTHING,
             "tools/ci_jobs.py": NOTHING,

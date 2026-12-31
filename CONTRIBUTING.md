@@ -24,8 +24,8 @@ them lightly; language servers, completion and the like are out of scope.
    python3 -I tools/test_apt_index.py
    python3 -I tools/test_ci_jobs.py
    python3 -I tools/test_ci_again.py
-   python3 -I tools/test_ci_elsewhere.py
    python3 -I tools/test_ci_earlier.py
+   python3 -I tools/test_codemagic.py
    python3 -I tools/test_default_apps.py
    python3 -I tools/licenses.py target/licenses
    tools/ime/unit.sh
@@ -33,7 +33,26 @@ them lightly; language servers, completion and the like are out of scope.
    ```
 
 4. If users will notice the change, add a line to [CHANGELOG.md](CHANGELOG.md) under **Unreleased**. Leave the version as it is ([RELEASING.md](RELEASING.md)).
-5. Open a pull request. Say what you changed, why, and how you tried it. GitHub has few Macs: a draft waits for none, and `tools/ci_jobs.py` tells which changes need one. A new file that no Mac has to see gets a rule there. A job that GitHub gave up because no Mac was free is run again by itself, up to five times. The first time, the label `codemagic` also has Codemagic try the pull request on its Mac, unless it comes from another repository; what fails there counts as much as what fails on GitHub.
+5. Open a pull request. Say what you changed, why, and how you tried it. GitHub has few Macs: a draft waits for none, and `tools/ci_jobs.py` tells which changes need one. A new file that no Mac has to see gets a rule there. A job that GitHub gave up because no Mac was free is run again by itself, up to five times.
+
+### When GitHub has no Mac
+
+A maintainer can have Codemagic run the same checks as well (`codemagic.yaml`), by a push of the
+commit of the pull request to the branch `codemagic/NUMBER`. The branch is deleted afterwards.
+Look at the changes first: they run there. The result appears in the pull request as `macOS on
+Codemagic`. It does not replace GitHub's, and GitHub does not hold a merge back for either, so
+whoever merges looks at both, for the newest commit:
+
+| GitHub | Codemagic | Merge |
+|---|---|---|
+| passed | not run | yes |
+| no Mac was free | passed | yes |
+| passed | a check failed | no |
+| a check failed | passed | no |
+| no Mac was free | not run | no |
+
+That no Mac was free is not a failure: GitHub cancelled the job before it had a machine. A check
+that failed is looked into, and not run elsewhere until it passes.
 
 Code, comments and commit messages are in English; the user interface and the documents in
 `docs/` are in Japanese. Commit subjects start with a type: `feat:`, `fix:`, `refactor:`,
