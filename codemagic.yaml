@@ -30,7 +30,15 @@ workflows:
           { [ "${CI:-}" = true ] && [ -n "${CM_BUILD_ID:-}" ]; } || exit 1
           git remote set-url origin https://github.com/Trippy3/neuedit.git
           printf 'protocol=https\nhost=github.com\n\n' | git credential reject
+          git credential-cache exit # It keeps them in memory.
           rm -f ~/.netrc ~/.git-credentials ~/.config/gh/hosts.yml ~/.ssh/id_*
+          for scope in local global system; do
+              as=(); [ $scope = system ] && as=(sudo)
+              for name in $(git config --$scope --name-only --get-regexp '^credential\.' | sort -u); do
+                  ${as[@]+"${as[@]}"} git config --$scope --unset-all "$name"
+              done
+          done
+          [ -z "$(git config --name-only --get-regexp '^credential\.')" ]
       - name: What is tried
         script: |
           #!/bin/bash

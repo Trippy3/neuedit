@@ -82,8 +82,10 @@ class Configuration(unittest.TestCase):
         self.assertTrue(second.startswith("What is tried"))
         lines = [line.strip() for line in first.splitlines()]
         guard = lines.index('{ [ "${CI:-}" = true ] && [ -n "${CM_BUILD_ID:-}" ]; } || exit 1')
-        for begin in ("git remote set-url origin https://github.com/", "printf", "rm -f ~/.netrc "):
+        for begin in ("git remote set-url origin https://github.com/", "printf", "git credential-cache exit",
+                      "rm -f ~/.netrc ", "for scope in local global system"):
             self.assertGreater([line.startswith(begin) for line in lines].index(True), guard)
+        self.assertEqual(lines[-1], "[ -z \"$(git config --name-only --get-regexp '^credential\\.')\" ]")
 
 
 if __name__ == "__main__":
