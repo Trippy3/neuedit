@@ -1,0 +1,101 @@
+# The macOS checks on a Mac of Codemagic's, for when GitHub has none: CONTRIBUTING.md. A push to a
+# branch codemagic/... of this repository starts them, and nothing else may. Codemagic takes this
+# file from the branch it tries, so a condition in here keeps nobody out: what does is that GitHub
+# tells Codemagic of pushes alone, and that only maintainers can push here. It publishes nothing and
+# has no secrets, and the Mac is thrown away.
+workflows:
+  neu-test:
+    name: macOS on Codemagic
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: "codemagic/*"
+          include: true
+          source: true
+    environment:
+      xcode: "26.6"
+      vars:
+        CARGO_TERM_COLOR: never
+        CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    scripts:
+      - name: Forget how the repository was fetched
+        script: |
+          #!/bin/bash
+          # Codemagic leaves the access it cloned with on the Mac. The code that is built needs none:
+          # the repository is public. Before anything of it runs, and only on a Mac of Codemagic's.
+          set -euo pipefail
+          { [ "${CI:-}" = true ] && [ -n "${CM_BUILD_ID:-}" ]; } || exit 1
+          git remote set-url origin https://github.com/Trippy3/neuedit.git
+          printf 'protocol=https\nhost=github.com\n\n' | git credential reject
+          git credential-cache exit # It keeps them in memory.
+          rm -f ~/.netrc ~/.git-credentials ~/.config/gh/hosts.yml ~/.ssh/id_*
+          for scope in local global system; do
+              as=(); [ $scope = system ] && as=(sudo)
+              for name in $(git config --$scope --name-only --get-regexp '^credential\.' | sort -u); do
+                  ${as[@]+"${as[@]}"} git config --$scope --unset-all "$name"
+              done
+          done
+          [ -z "$(git config --name-only --get-regexp '^credential\.')" ]
+      - name: What is tried
+        script: |
+          #!/bin/bash
+          # As on GitHub: what `main` would be after the merge.
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$CM_COMMIT" ] # The commit that gets the result.
+          [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow origin
+          git fetch --quiet origin main
+          git -c user.name=check -c user.email=check@localhost merge --quiet --no-edit FETCH_HEAD
+          echo "commit $CM_COMMIT with main at $(git rev-parse FETCH_HEAD)"
+      - name: Rust
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          if ! command -v rustup; then # The version and the checksum are fixed.
+              cd "$(mktemp -d)"
+              curl -fsSLO https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-apple-darwin/rustup-init
+              echo "217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8  rustup-init" | shasum -a 256 --check -
+              chmod +x rustup-init
+              ./rustup-init -y --no-modify-path --default-toolchain none
+              cd "$CM_BUILD_DIR"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install # What rust-toolchain.toml names.
+          rustc -Vv
+      - name: Build
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          [ "$(sw_vers -productVersion | cut -d. -f1)" = 26 ]
+          cargo build -p neuedit --locked
+      - name: May the checks see the screen and use other apps
+        script: python3 -I tools/codemagic_allow.py --change-this-throwaway-mac
+      - name: The checks of .github/workflows/macos.yml
+        script: |
+          #!/bin/bash
+          # Each is told apart from the others, also if one before it fails.
+          set -uo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          app="target/app/Neu Edit.app" pictures=$PWD/target/pictures failed=0 told=""
+          try() {
+              local name=$1 from=$SECONDS; shift
+              echo "== $name"
+              if "$@"; then told+="ok      $name, $((SECONDS - from)) s"$'\n'
+              else failed=1; told+="FAILED  $name, $((SECONDS - from)) s"$'\n'; fi
+          }
+          try "start" python3 -I tools/start_check.py target/debug/neuedit "$pictures"
+          try "package" python3 -I tools/package-app.py target/debug/neuedit
+          try "app" python3 -I tools/app_check.py "$app" "$pictures"
+          try "Finder" python3 -I tools/default_apps.py "$app"
+          try "Japanese input, set up" swift tools/japanese_input.swift
+          try "Japanese input" python3 -I tools/app_check.py "$app" "$pictures/japanese" --japanese
+          try "unit tests" cargo test --workspace --locked --no-fail-fast
+          try "Clippy" cargo clippy --workspace --all-targets --locked -- -D warnings
+          try "Clippy, official GPUI" cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
+          printf '== in short\n%s' "$told"
+          exit $failed
+    artifacts: # The same pictures of the app that GitHub's runs keep.
+      - target/pictures/**/*.png
