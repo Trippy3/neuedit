@@ -1,38 +1,43 @@
 # A trial of what starts Codemagic. It builds nothing, and is never merged.
 workflows:
-  trial-labeled:
-    name: Trial, labeled
+  neu-trial:
+    name: Trial of a push
     instance_type: mac_mini_m2
     max_build_duration: 5
     triggering:
       events:
-        - pull_request_labeled
+        - push
       branch_patterns:
-        - pattern: "*"
+        - pattern: "codemagic/*"
           include: true
           source: true
-        - pattern: "dependabot/*"
-          include: false
-          source: true
-    when:
-      condition: (event.label.name == "codemagic") and (event.pull_request.head.repo.full_name == "Trippy3/neuedit")
     scripts:
-      - name: What was fetched
+      - name: What is tried
         script: |
-          git log -1 --format='RESULT commit %H, parents %P'
-          echo "RESULT shallow: $(git rev-parse --is-shallow-repository), pull request ${CM_PULL_REQUEST_NUMBER:-none}, commit ${CM_COMMIT:-none}"
-
-  trial-opened:
-    name: Trial, opened
-    instance_type: mac_mini_m2
-    max_build_duration: 5
-    triggering:
-      events:
-        - pull_request
-      branch_patterns:
-        - pattern: "*"
-          include: true
-          source: true
-    scripts:
-      - name: Started
-        script: echo "RESULT started by a pull request"
+          #!/bin/bash
+          set -euo pipefail
+          echo "RESULT HEAD $(git rev-parse HEAD), CM_COMMIT ${CM_COMMIT:-none}, CM_BRANCH ${CM_BRANCH:-none}"
+          [ "$(git rev-parse HEAD)" = "$CM_COMMIT" ]
+          [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow origin
+          git fetch --quiet origin main
+          git -c user.name=check -c user.email=check@localhost merge --quiet --no-edit FETCH_HEAD
+          echo "RESULT commit $CM_COMMIT with main at $(git rev-parse FETCH_HEAD)"
+      - name: Is something of the clone's credentials left
+        script: |
+          #!/bin/bash
+          # Yes or no alone: nothing is read out, shown or used.
+          set -uo pipefail
+          [ "${CI:-}" = true ] && [ -n "${CM_BUILD_ID:-}" ] || exit 1
+          yes_if() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+          in_address() { git remote get-url origin | grep -qE '^https?://[^/]*@'; }
+          by_ssh() { git remote get-url origin | grep -qE '^(ssh://|git@)'; }
+          echo "RESULT credentials in the address: $(yes_if in_address)"
+          echo "RESULT the address is one of SSH: $(yes_if by_ssh)"
+          echo "RESULT a credential helper is set: $(yes_if git config --get-regexp '^credential\..*helper$')"
+          echo "RESULT a header is set: $(yes_if git config --get-regexp 'extraheader$')"
+          for file in .netrc .git-credentials .config/gh/hosts.yml .ssh/id_rsa .ssh/id_ed25519; do
+              echo "RESULT ~/$file: $(yes_if test -e "$HOME/$file")"
+          done
+          for name in GITHUB_TOKEN GH_TOKEN CM_API_TOKEN GIT_ASKPASS; do
+              echo "RESULT $name: $(yes_if test -n "${!name:-}")"
+          done
