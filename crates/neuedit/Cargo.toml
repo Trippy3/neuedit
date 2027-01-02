@@ -43,7 +43,7 @@ gpui-kit = { version = "=1.0.0", features = [
     "tree-sitter-yaml",
 ] }
 gpui-webview = "=1.0.0"
-merman = "=0.12.4"
+merman = "=0.13.1"
 # To check pictures before GPUI draws them (`picture`). Same as GPUI's and usvg's: a
 # different version would check something else than what is drawn.
 data-url = "0.3"
