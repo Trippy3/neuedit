@@ -76,6 +76,15 @@ class Configuration(unittest.TestCase):
         self.assertEqual(text.count("triggering:"), 1)
         self.assertEqual(re.findall(r"- (.*)", text[begin:text.index("    environment:\n")]), ["push", 'pattern: "codemagic/*"'])
 
+    def test_the_access_of_the_clone_is_gone_before_anything_else_runs(self):
+        """Read only, never run here: it would remove the access of whoever runs this test."""
+        first, second = without_comments("codemagic.yaml").split("      - name: ")[1:3]
+        self.assertTrue(second.startswith("What is tried"))
+        lines = [line.strip() for line in first.splitlines()]
+        guard = lines.index('{ [ "${CI:-}" = true ] && [ -n "${CM_BUILD_ID:-}" ]; } || exit 1')
+        for begin in ("git remote set-url origin https://github.com/", "printf", "rm -f ~/.netrc "):
+            self.assertGreater([line.startswith(begin) for line in lines].index(True), guard)
+
 
 if __name__ == "__main__":
     unittest.main()

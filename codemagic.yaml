@@ -21,11 +21,22 @@ workflows:
         CARGO_TERM_COLOR: never
         CARGO_PROFILE_DEV_DEBUG: line-tables-only
     scripts:
+      - name: Forget how the repository was fetched
+        script: |
+          #!/bin/bash
+          # Codemagic leaves the access it cloned with on the Mac. The code that is built needs none:
+          # the repository is public. Before anything of it runs, and only on a Mac of Codemagic's.
+          set -euo pipefail
+          { [ "${CI:-}" = true ] && [ -n "${CM_BUILD_ID:-}" ]; } || exit 1
+          git remote set-url origin https://github.com/Trippy3/neuedit.git
+          printf 'protocol=https\nhost=github.com\n\n' | git credential reject
+          rm -f ~/.netrc ~/.git-credentials ~/.config/gh/hosts.yml ~/.ssh/id_*
       - name: What is tried
         script: |
           #!/bin/bash
           # As on GitHub: what `main` would be after the merge.
           set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$CM_COMMIT" ] # The commit that gets the result.
           [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow origin
           git fetch --quiet origin main
           git -c user.name=check -c user.email=check@localhost merge --quiet --no-edit FETCH_HEAD
